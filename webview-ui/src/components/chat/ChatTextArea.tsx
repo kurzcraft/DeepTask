@@ -1571,6 +1571,8 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 						}
 						textAreaRef.current = el
 					}}
+					id={isEditMode ? undefined : "deeptask-chat-input"}
+					data-testid={isEditMode ? undefined : "deeptask-chat-input"}
 					value={displayValue}
 					onChange={(e) => {
 						// During recording, ignore changes to prevent cursor jumping

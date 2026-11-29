@@ -481,6 +481,7 @@ export const ParallelRail = ({
 					aria-label={label}
 					onClick={() => onSelect(session.sessionId)}
 					data-testid="parallel-rail-session"
+					data-session-id={session.sessionId}
 					data-running={session.status === "running" ? "true" : "false"}
 					className={cn(itemClass(selectedId === session.sessionId), nestedClass, "pr-14")}>
 					{session.status === "running" ? (
@@ -548,6 +549,8 @@ export const ParallelRail = ({
 									onSelect(conversationId)
 								}}
 								data-testid="parallel-rail-conversation"
+								data-conversation-id={conversation.id}
+								data-session-id={conversation.sessionId ?? ""}
 								data-active={conversationActive}
 								data-running={runningConversationIds.has(conversation.id) ? "true" : "false"}
 								data-unread={unreadConversationIds.has(conversation.id) ? "true" : "false"}
@@ -740,6 +743,7 @@ export const ParallelRail = ({
 									aria-expanded={!folderCollapsed}
 									data-testid="parallel-rail-folder"
 									data-kind={folder.kind}
+									data-folder-path={folder.path}
 									className="codicon p-1 rounded text-vscode-descriptionForeground hover:bg-vscode-list-hoverBackground shrink-0"
 									onClick={(event) => {
 										event.stopPropagation()
@@ -763,6 +767,7 @@ export const ParallelRail = ({
 										aria-label={folder.name}
 										onClick={() => openNewConversation(folder.path, folder.path)}
 										data-testid="parallel-rail-folder-name"
+										data-folder-path={folder.path}
 										className={cn(itemClass(false), "pl-1 pr-14 flex-1")}>
 										<span className="codicon codicon-folder shrink-0" />
 										<span className="truncate flex-1">{folder.name}</span>

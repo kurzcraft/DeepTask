@@ -28,6 +28,7 @@ import { OpenRouterHandler } from "../../api/providers/openrouter"
 import { TelemetryService } from "@roo-code/telemetry"
 import { t } from "../../i18n"
 import { NativeOllamaHandler } from "../../api/providers/native-ollama"
+import { taskOccupiesWorkspace } from "../kilocode/parallel/workspaceOccupancy"
 
 // Multiplier for fetching extra files when filtering is enabled to ensure enough non-ignored files; only applied when showRooIgnoredFiles is false.
 const FILE_LIST_OVER_FETCH_MULTIPLIER = 3
@@ -400,8 +401,13 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 			} else {
 				const liveTasks =
 					typeof occupancyProvider.getLiveTasks === "function" ? occupancyProvider.getLiveTasks() : []
+				// Idle stacked tasks stay in getLiveTasks() with
+				// isActivelyRunning=false so occupancy consumers can see them.
+				// Environment details must not list those as "live" siblings:
+				// a cancelled/waiting conversation in another window used to
+				// pin this section and eject later work from the cwd.
 				const siblings = liveTasks.filter(
-					(task) => task.taskId !== cline.taskId && !task.abort && !task.abandoned,
+					(task) => task.taskId !== cline.taskId && taskOccupiesWorkspace(task),
 				)
 				if (siblings.length > 0) {
 					details += `\n\n# Parallel Live Tasks`

@@ -200,6 +200,11 @@ describe("ParallelRail", () => {
 		)
 		expect(screen.getByText("Fix the login bug")).toBeInTheDocument()
 		const chevron = screen.getByTestId("parallel-rail-folder")
+		expect(chevron).toHaveAttribute("data-folder-path", "/home/user/my-project")
+		expect(screen.getByTestId("parallel-rail-folder-name")).toHaveAttribute(
+			"data-folder-path",
+			"/home/user/my-project",
+		)
 		expect(chevron).toHaveAttribute("aria-expanded", "true")
 		fireEvent.click(chevron)
 		expect(chevron).toHaveAttribute("aria-expanded", "false")
@@ -653,6 +658,10 @@ describe("ParallelRail", () => {
 
 		const conversationItems = screen.getAllByTestId("parallel-rail-conversation")
 		expect(conversationItems).toHaveLength(2)
+		expect(conversationItems[0]).toHaveAttribute("data-conversation-id", "cv-1")
+		expect(conversationItems[0]).toHaveAttribute("data-session-id", "task-1")
+		expect(conversationItems[1]).toHaveAttribute("data-conversation-id", "cv-2")
+		expect(conversationItems[1]).toHaveAttribute("data-session-id", "")
 		expect(conversationItems[0]).toHaveAttribute("data-active", "true")
 		expect(conversationItems[1]).toHaveAttribute("data-active", "false")
 		expect(screen.getByText("Fix the login bug")).toBeInTheDocument()

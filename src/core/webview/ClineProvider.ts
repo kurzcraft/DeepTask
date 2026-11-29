@@ -1230,11 +1230,11 @@ export class ClineProvider
 					cwd: task.cwd,
 					abort: task.abort,
 					abandoned: task.abandoned,
-					// kilocode_change: trust the writer's flag instead of assuming
-					// every remote snapshot is actively running (ghost "running"
-					// folders in new windows came from this hard-coded true).
-					isStreaming: task.isActivelyRunning !== false,
-					isActivelyRunning: task.isActivelyRunning !== false,
+					// kilocode_change: only an explicit running loop occupies
+					// another window. Older snapshots that omit the flag, and
+					// idle stacked conversations, must not pin occupancy.
+					isStreaming: task.isActivelyRunning === true,
+					isActivelyRunning: task.isActivelyRunning === true,
 				}))
 			: []
 		const byId = new Map(local.map((task) => [task.taskId, task]))

@@ -23,6 +23,7 @@ describe("LiveTaskCoordinator", () => {
 			conversationId: "cv-1",
 			abort: false,
 			abandoned: false,
+			isActivelyRunning: true,
 		})
 
 		const second = new LiveTaskCoordinator({ storageDir, windowId: "win-b", heartbeatMs: 50_000, staleMs: 8_000 })
@@ -39,6 +40,7 @@ describe("LiveTaskCoordinator", () => {
 			cwd: "/repo",
 			abort: false,
 			abandoned: false,
+			isActivelyRunning: true,
 		})
 		await first.dispose()
 
@@ -54,6 +56,7 @@ describe("LiveTaskCoordinator", () => {
 			cwd: "/repo",
 			abort: false,
 			abandoned: false,
+			isActivelyRunning: true,
 		})
 
 		const mirror = new LiveTaskCoordinator({ storageDir, windowId: "win-b", heartbeatMs: 50_000, staleMs: 8_000 })
@@ -64,6 +67,23 @@ describe("LiveTaskCoordinator", () => {
 		expect(leftover.isLiveElsewhere("task-1")).toBe(true)
 		expect(leftover.hasAnyLiveTasks()).toBe(true)
 		await leftover.dispose()
+		await owner.dispose()
+	})
+
+	test("a snapshot that omits isActivelyRunning is not listed as a live remote task", async () => {
+		const owner = new LiveTaskCoordinator({ storageDir, windowId: "win-a", heartbeatMs: 50_000, staleMs: 8_000 })
+		await owner.upsertTask({
+			taskId: "task-legacy",
+			cwd: "/media/kurz/aleber/vscode/deeptask",
+			abort: false,
+			abandoned: false,
+		})
+
+		const observer = new LiveTaskCoordinator({ storageDir, windowId: "win-b", heartbeatMs: 50_000, staleMs: 8_000 })
+		expect(observer.listRemoteTasks()).toEqual([])
+		expect(observer.isLiveElsewhere("task-legacy")).toBe(false)
+		expect(observer.hasAnyLiveTasks()).toBe(false)
+		await observer.dispose()
 		await owner.dispose()
 	})
 

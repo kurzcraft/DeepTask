@@ -9,6 +9,7 @@ import { directoryExists, fileExists } from "../roo-config"
 import { SkillMetadata, SkillContent } from "../../shared/skills"
 import { modes, getAllModes } from "../../shared/modes"
 import { ConfigChangeNotifier } from "../config/ConfigChangeNotifier" // kilocode_change
+import { seedBuiltinSkills } from "./seedBuiltinSkills" // kilocode_change
 
 // Re-export for convenience
 export type { SkillMetadata, SkillContent }
@@ -26,6 +27,13 @@ export class SkillsManager {
 	}
 
 	async initialize(): Promise<void> {
+		// kilocode_change: seed bundled skills (self-wake template) before discovery.
+		if (process.env.NODE_ENV !== "test" && process.env.VITEST !== "true") {
+			const provider = this.providerRef.deref()
+			if (provider?.context) {
+				await seedBuiltinSkills(provider.context)
+			}
+		}
 		await this.discoverSkills()
 		await this.setupFileWatchers()
 	}

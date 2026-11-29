@@ -541,4 +541,71 @@ describe("getEnvironmentDetails", () => {
 		expect(result).toContain("Do not migrate this conversation")
 		expect(result).not.toContain("# Workspace Occupancy")
 	})
+
+	it("should omit Parallel Live Tasks when every sibling is idle stacked", async () => {
+		mockProvider.parallelManager = {
+			occupantsOf: vi.fn().mockResolvedValue([]),
+		}
+		mockProvider.getLiveTasks = vi.fn().mockReturnValue([
+			{
+				taskId: mockTaskId,
+				cwd: mockCwd,
+				abort: false,
+				abandoned: false,
+				isStreaming: false,
+				isActivelyRunning: false,
+			},
+			{
+				taskId: "idle-deeptask",
+				cwd: "/media/kurz/aleber/vscode/deeptask",
+				abort: false,
+				abandoned: false,
+				isStreaming: false,
+				isActivelyRunning: false,
+			},
+		])
+
+		const result = await getEnvironmentDetails(mockCline as Task)
+		expect(result).not.toContain("# Parallel Live Tasks")
+		expect(result).not.toContain("idle-deeptask")
+		expect(result).not.toContain("/media/kurz/aleber/vscode/deeptask")
+	})
+
+	it("should omit idle stacked siblings from Parallel Live Tasks", async () => {
+		mockProvider.parallelManager = {
+			occupantsOf: vi.fn().mockResolvedValue([]),
+		}
+		mockProvider.getLiveTasks = vi.fn().mockReturnValue([
+			{
+				taskId: mockTaskId,
+				cwd: mockCwd,
+				abort: false,
+				abandoned: false,
+				isStreaming: false,
+				isActivelyRunning: false,
+			},
+			{
+				taskId: "idle-stacked",
+				cwd: "/media/kurz/aleber/vscode/deeptask",
+				abort: false,
+				abandoned: false,
+				isStreaming: false,
+				isActivelyRunning: false,
+			},
+			{
+				taskId: "wait-loop",
+				cwd: "/other",
+				abort: false,
+				abandoned: false,
+				isStreaming: false,
+				isActivelyRunning: true,
+			},
+		])
+
+		const result = await getEnvironmentDetails(mockCline as Task)
+		expect(result).toContain("# Parallel Live Tasks")
+		expect(result).toContain("wait-loop @ /other")
+		expect(result).not.toContain("idle-stacked")
+		expect(result).not.toContain("/media/kurz/aleber/vscode/deeptask")
+	})
 })

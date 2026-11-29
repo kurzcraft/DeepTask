@@ -1,5 +1,14 @@
 # Deeptask
 
+## 9.4.0
+
+### Minor Changes
+
+- Stop listing idle stacked siblings as Parallel Live Tasks. `getLiveTasks()` still keeps cancelled/waiting chats for occupancy consumers, but environment details now filter with `taskOccupiesWorkspace()`, so a parked conversation in another window no longer ejects later work from the cwd.
+- Add `deeptask.selectConversation` and `vscode://deeptask.deeptask/selectConversation?id=` so self-wake can switch the left-rail chat by conversation or task id, then focus `#deeptask-chat-input`. Do not OCR-click the folder name; that starts a new chat.
+- Expose a stable `data-conversation-id` on left-rail conversation rows for automation.
+- Ship `deeptask-self-wake` as a bundled skill template. Default trigger is `--on all-windows-closed` (fire only after every VSCodium window is gone). Agents copy the folder, change `--on` / `--task-id` / `--workspace`, and hang a daemon as another self-start entry. First launch seeds `~/.deeptask/skills/deeptask-self-wake/` and never overwrites a user copy.
+
 ## 9.3.9
 
 ### Patch Changes

@@ -9,6 +9,14 @@ export const handleUri = async (uri: vscode.Uri) => {
 	const path = uri.path
 	const query = new URLSearchParams(uri.query.replace(/\+/g, "%2B"))
 
+	// kilocode_change start: switch an existing left-rail conversation by id.
+	// Self-wake must not OCR-click the folder name (that starts a new chat).
+	if (path === "/selectConversation" || path === "/conversation") {
+		const id = query.get("id") ?? query.get("taskId") ?? query.get("conversationId") ?? ""
+		await vscode.commands.executeCommand(`${Package.name}.selectConversation`, id)
+		return
+	}
+
 	// kilocode_change start: Handle /kilocode/chat path specially - it needs to open the extension first
 	// before we can get a provider instance
 	if (path === "/kilocode/chat") {

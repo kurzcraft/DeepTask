@@ -20,8 +20,8 @@ export interface LiveTaskSnapshot {
 	abort: boolean
 	abandoned: boolean
 	/** kilocode_change: true only while the owning task loop is actively running.
-	 * Absent in snapshots written by older builds; readers treat absent as true
-	 * for backward compatibility, but writers always set it explicitly. */
+	 * Absent in snapshots written by older builds; readers treat absent as
+	 * idle so a leftover stacked conversation cannot occupy another window. */
 	isActivelyRunning?: boolean
 	updatedAt: number
 }
@@ -110,11 +110,10 @@ export class LiveTaskCoordinator {
 			.windows.filter((window) => window.windowId !== this.windowId && !this.isStale(window))
 			.flatMap((window) =>
 				window.tasks.filter(
-					// kilocode_change: a completed-but-unremoved snapshot must not
-					// leak as a running task into other windows. Treat snapshots
-					// that explicitly mark isActivelyRunning === false as ended
-					// even while the owning window still heartbeats.
-					(task) => !task.abort && !task.abandoned && task.isActivelyRunning !== false,
+					// Idle stacked conversations and older snapshots that omit
+					// isActivelyRunning must not leak as occupancy. Only an
+					// explicit running loop occupies another window.
+					(task) => !task.abort && !task.abandoned && task.isActivelyRunning === true,
 				),
 			)
 	}
@@ -125,7 +124,7 @@ export class LiveTaskCoordinator {
 			byId.set(task.taskId, task)
 		}
 		for (const task of this.localTasks.values()) {
-			if (!task.abort && !task.abandoned) {
+			if (!task.abort && !task.abandoned && task.isActivelyRunning === true) {
 				byId.set(task.taskId, task)
 			}
 		}

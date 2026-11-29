@@ -271,6 +271,44 @@ const getCommandsMap = ({ context, outputChannel }: RegisterCommandOptions): Rec
 			outputChannel.appendLine(`Error in focusChatInput: ${error}`)
 		}
 	},
+	selectConversation: async (conversationId?: string) => {
+		try {
+			await vscode.commands.executeCommand(`${ClineProvider.sideBarId}.focus`)
+			await delay(100)
+			let visibleProvider = getVisibleProviderOrLog(outputChannel)
+			if (!visibleProvider) {
+				const tabProvider = await openClineInNewTab({ context, outputChannel })
+				await delay(100)
+				visibleProvider = tabProvider
+			}
+			if (!visibleProvider) {
+				return
+			}
+			const raw = typeof conversationId === "string" ? conversationId.trim() : ""
+			const id = raw.startsWith("cv:") ? raw.slice(3) : raw
+			if (!id) {
+				outputChannel.appendLine("selectConversation requires a conversation or task id")
+				return
+			}
+			const manager = visibleProvider.parallelManager
+			const byConversation = await manager.getConversation(id)
+			const target = byConversation ?? manager.conversationForSession(id)
+			if (target?.sessionId) {
+				await visibleProvider.showTaskWithId(target.sessionId)
+			} else if (target) {
+				await manager.setActiveConversation(target.id)
+				await manager.broadcast()
+			} else {
+				await visibleProvider.showTaskWithId(id)
+			}
+			visibleProvider.postMessageToWebview({
+				type: "action",
+				action: "focusChatInput",
+			})
+		} catch (error) {
+			outputChannel.appendLine(`Error in selectConversation: ${error}`)
+		}
+	},
 	generateTerminalCommand: async () => await generateTerminalCommand({ outputChannel, context }), // kilocode_change
 	exportSettings: async () => {
 		const visibleProvider = getVisibleProviderOrLog(outputChannel)

@@ -1,6 +1,6 @@
 {
 	"extension.displayName": "Deeptask: AI Coding Agent, Copilot, and Autocomplete",
-	"extension.description": "Finish long-running software tasks with parallel subagents, git worktree workspaces, visible integrated terminals, live requirement corrections, full-auto or approval-based control, a multi-level task-splitting folder system (native todos bind to light authoritative checklists, per-task subfolders, finished archives) that keeps progress recoverable across sessions, continuous full-history chat (virtualized Virtuoso list of every saved row, not 64-row sliding pages), context continuation, and broad OpenAI-compatible API support.",
+	"extension.description": "Finish long-running software tasks with parallel subagents, git worktree workspaces, visible integrated terminals, live requirement corrections, full-auto or approval-based control, a multi-level task-splitting folder system (native todos bind to light authoritative checklists, per-task subfolders, finished archives) that keeps progress recoverable across sessions, continuous full-history chat (virtualized Virtuoso list of every saved row, not 64-row sliding pages), a bundled self-wake template that relaunches a conversation by ID after every VSCodium window is closed, context continuation, and broad OpenAI-compatible API support.",
 	"views.contextMenu.label": "Deeptask",
 	"views.terminalMenu.label": "Deeptask",
 	"views.activitybar.title": "Deeptask",
@@ -20,6 +20,7 @@
 	"command.improveCode.title": "Improve Code",
 	"command.addToContext.title": "Add To Context",
 	"command.focusInput.title": "Focus Input Field",
+	"command.selectConversation.title": "Select Conversation By ID",
 	"command.setCustomStoragePath.title": "Set Custom Storage Path",
 	"command.importSettings.title": "Import Settings",
 	"command.terminal.addToContext.title": "Add Terminal Content to Context",
