@@ -577,6 +577,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	// LLM Messages & Chat Messages
 	apiConversationHistory: ApiMessage[] = []
 	clineMessages: ClineMessage[] = []
+	// kilocode_change: startTask seeds the user prompt before the first await so
+	// auto-jump cannot paint an empty subagent chat. say() upgrades this seed
+	// instead of inserting a duplicate row.
+	private userPromptSeeded = false
 	// A branch-replacement edit freezes the discarded Task instance before its
 	// histories are rewound. Late stream/tool callbacks may still finish, but they
 	// must never overwrite the persisted prefix that the replacement Task restores.
@@ -1201,16 +1205,27 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// Avoid clobbering a newer value that may have been set while awaiting provider state
 			// (e.g., user switches provider profile immediately after task creation).
 			if (this._taskApiConfigName === undefined) {
-				this._taskApiConfigName = state?.currentApiConfigName ?? "default"
+				if (this.subagent) {
+					// kilocode_change: a nameless subagent must not adopt the
+					// leftover globally-active provider from an unrelated
+					// conversation. Spawn-time identity is locked above when
+					// subagent.providerProfileName is set; otherwise stay
+					// unnamed so restore/inherit can seed from the parent.
+					this._taskApiConfigName = this.subagent.providerProfileName
+				} else {
+					this._taskApiConfigName = state?.currentApiConfigName ?? "default"
+				}
 			}
 			// kilocode_change: capture the model id the task starts with so later
 			// in-profile model switches in another conversation cannot leak here.
-			if (this._taskApiModelId === undefined && state?.apiConfiguration) {
+			// Subagents keep spawn-time identity; do not copy leftover global model.
+			if (this._taskApiModelId === undefined && !this.subagent && state?.apiConfiguration) {
 				this._taskApiModelId = getModelId(state.apiConfiguration)
 			}
 		} catch (error) {
 			// If there's an error getting state, use the default profile (unless a newer value was set).
-			if (this._taskApiConfigName === undefined) {
+			// Subagents stay unnamed rather than adopting leftover global/"default".
+			if (this._taskApiConfigName === undefined && !this.subagent) {
 				this._taskApiConfigName = "default"
 			}
 			// Use the provider's log method for better error visibility
@@ -2028,7 +2043,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			return
 		}
 
-		this.clineMessages.push(message)
+		if (this.clineMessages.at(-1) !== message) {
+			this.clineMessages.push(message)
+		}
 		// kilocode_change start: parallel subagents route messages to their session sink
 		if (this.subagent) {
 			this.subagent.manager.recordMessageCreated(this.subagent.sessionId, message)
@@ -3613,6 +3630,35 @@ ${protocolHint}
 			throw new Error(`[Kilo Code#say] task ${this.taskId}.${this.instanceId} aborted`)
 		}
 
+		// kilocode_change: upgrade the synchronous startTask seed in place so
+		// auto-jump sees the user prompt immediately without a duplicate row.
+		if (this.userPromptSeeded && type === "text" && partial === undefined) {
+			const seed = this.clineMessages[0]
+			if (seed?.type === "say" && seed.say === "text") {
+				this.userPromptSeeded = false
+				seed.text = text
+				seed.images = images
+				if (checkpoint) {
+					seed.checkpoint = checkpoint
+				}
+				if (contextCondense) {
+					seed.contextCondense = contextCondense
+				}
+				if (contextTruncation) {
+					seed.contextTruncation = contextTruncation
+				}
+				if (options.metadata) {
+					seed.metadata = Object.assign(seed.metadata ?? {}, options.metadata)
+				}
+				if (!options.isNonInteractive) {
+					this.lastMessageTs = seed.ts
+				}
+				await this.addToClineMessages(seed)
+				return undefined
+			}
+			this.userPromptSeeded = false
+		}
+
 		if (type === "completion_result" && partial !== true && text) {
 			const completionResultKey = `${this.taskLoopGeneration}:${text}`
 			if (this.lastCompletionResultKey === completionResultKey) {
@@ -3764,6 +3810,30 @@ ${protocolHint}
 
 	private async startTask(task?: string, images?: string[]): Promise<void> {
 		this.hasStartedInference = true
+
+		// kilocode_change: seed the user prompt SYNCHRONOUSLY before any await.
+		// Auto-jump can focus this Task while bridge/mode/profile promises are
+		// still pending; an empty clineMessages array paints a blank subagent
+		// chat that stays blank if say() races. say() later upgrades this seed
+		// (persist + broadcast) instead of inserting a duplicate.
+		this.apiConversationHistory = []
+		if (task || images) {
+			this.clineMessages = [
+				{
+					ts: Date.now(),
+					type: "say",
+					say: "text",
+					text: task,
+					images,
+				},
+			]
+			this.userPromptSeeded = true
+		} else {
+			this.clineMessages = []
+			this.userPromptSeeded = false
+		}
+		this.clineMessagesEpoch += 1
+
 		if (this.enableBridge) {
 			try {
 				await BridgeOrchestrator.subscribeToTask(this)
@@ -3773,16 +3843,6 @@ ${protocolHint}
 				)
 			}
 		}
-
-		// `conversationHistory` (for API) and `clineMessages` (for webview)
-		// need to be in sync.
-		// If the extension process were killed, then on restart the
-		// `clineMessages` might not be empty, so we need to set it to [] when
-		// we create a new Cline client (otherwise webview would show stale
-		// messages from previous session).
-		this.clineMessages = []
-		this.clineMessagesEpoch += 1
-		this.apiConversationHistory = []
 
 		// kilocode_change start: make cold-start state deterministic before the first request.
 		// New conversations have no prior turn to correct a stale mode/profile snapshot, so
@@ -3798,7 +3858,13 @@ ${protocolHint}
 		// focused task file is written only after the model judges new work and
 		// binds native todos with bind_task_progress.
 
-		await this.providerRef.deref()?.postStateToWebview()
+		// kilocode_change: a freshly spawned subagent has an empty transcript until
+		// the first say(). Auto-jump may already have focused this child; posting
+		// state here would paint a blank chat and stay blank if say() races.
+		// The subsequent say() streams the first message via messageUpdated.
+		if (!this.subagent) {
+			await this.providerRef.deref()?.postStateToWebview()
+		}
 
 		await this.say("text", task, images)
 		this.isInitialized = true

@@ -302,6 +302,57 @@ describe("SYSTEM_PROMPT", () => {
 		expect(prompt).toContain("must take a different action instead of paraphrasing the same plan")
 	})
 
+	it("requires bounded log and image reads to prevent context poisoning", async () => {
+		const prompt = await SYSTEM_PROMPT(
+			mockContext,
+			"/test/path",
+			false,
+			undefined,
+			undefined,
+			undefined,
+			defaultModeSlug,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			experiments,
+			true,
+		)
+
+		expect(prompt).toContain("CONTEXT POISONING PREVENTION")
+		expect(prompt).toContain("Do not read an entire EXTRA/output log")
+		expect(prompt).toContain("last 80-200 lines")
+		expect(prompt).toContain(">250KB")
+		expect(prompt).toContain("long edge is >1400px")
+		expect(prompt).toContain("at most 1-2 images per turn")
+		expect(prompt).toContain("Reviewing >=4 images")
+		expect(prompt).toContain("under ~200KB / ~400 lines")
+	})
+
+	it("requires bounded history lookup instead of reading conversation JSON", async () => {
+		const prompt = await SYSTEM_PROMPT(
+			mockContext,
+			"/test/path",
+			false,
+			undefined,
+			undefined,
+			undefined,
+			defaultModeSlug,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			experiments,
+			true,
+		)
+
+		expect(prompt).toContain("HISTORY CONVERSATION LOOKUP")
+		expect(prompt).toContain("deeptask-history-view")
+		expect(prompt).toContain("history_view.py search")
+		expect(prompt).toContain("Never `read_file` `taskHistory.json`")
+		expect(prompt).toContain("api_conversation_history.json")
+	})
+
 	it("should include browser actions when supportsImages is true", async () => {
 		const prompt = await SYSTEM_PROMPT(
 			mockContext,
@@ -1015,7 +1066,11 @@ describe("SYSTEM_PROMPT", () => {
 		expect(enabledPrompt).toContain("light files MUST NOT contain deeptask-task-id")
 		expect(enabledPrompt).not.toContain("about >80 lines")
 		expect(enabledPrompt).not.toContain("longer than 80 lines")
-		expect(enabledPrompt).toContain("every item in THIS host's checklist")
+		expect(enabledPrompt).toContain("every item in THIS host's own files must be done")
+		expect(enabledPrompt).toContain("strictly distinguish THIS host's task files")
+		expect(enabledPrompt).toContain("the root is unfinished until every item on it AND every still-active light file")
+		expect(enabledPrompt).toContain("Completing a child or light file does not complete the root")
+		expect(enabledPrompt).toContain("The root task cannot finish until the whole owned tree is done")
 		expect(enabledPrompt).toContain("ordinary feedback, and edited resends are not new task starts")
 		expect(enabledPrompt).toContain("independently verifiable subtasks, not tool calls")
 		expect(enabledPrompt).toContain("Multiple tools in one subtask do not need repeated progress-file writes")

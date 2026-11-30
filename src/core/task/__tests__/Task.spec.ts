@@ -471,6 +471,9 @@ describe("Cline", () => {
 			const startPromise = (cline as any).startTask("cold start task")
 			await Promise.resolve()
 			expect(initiateSpy).not.toHaveBeenCalled()
+			expect(cline.clineMessages).toEqual([
+				expect.objectContaining({ type: "say", say: "text", text: "cold start task" }),
+			])
 
 			resolveMode()
 			await Promise.resolve()

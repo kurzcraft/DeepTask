@@ -1108,7 +1108,11 @@ describe("addCustomInstructions", () => {
 		expect(result).toContain(
 			"Also update promptly when a tool fails, a blocker appears, or a material decision changes the plan",
 		)
-		expect(result).toContain("Before completion, check every checklist item in THIS host's task Markdown")
+		expect(result).toContain("Before completion, check every checklist item in THIS host's own task Markdown")
+		expect(result).toContain("Strictly distinguish THIS host's task files")
+		expect(result).toContain("the root is unfinished until every item on it AND every still-active light file")
+		expect(result).toContain("completing a child or light file does not complete the root")
+		expect(result).toContain("The root task cannot finish until the whole owned tree is done")
 		expect(result).toContain("move that fully completed Markdown into EXTRA/task/finished/")
 		expect(result).toContain("Sibling conversations' EXTRA/task files must not block this host")
 		expect(result).toContain(

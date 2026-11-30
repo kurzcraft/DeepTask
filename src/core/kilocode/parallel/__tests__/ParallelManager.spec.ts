@@ -88,6 +88,25 @@ describe("ParallelManager conversations", () => {
 		expect(again).toBe(restored)
 	})
 
+	test("restoreSessionFromHistory seeds a nameless child's sticky profile so resume does not adopt the leftover global provider", async () => {
+		const { manager } = setup()
+		await manager.createConversation("/repo/worktree", { sessionId: "child-1", title: "write probe" })
+
+		const restored = manager.restoreSessionFromHistory({
+			taskId: "child-1",
+			parentTaskId: "parent-1",
+			providerProfileName: "parent-profile",
+		})
+		expect(restored?.providerProfileName).toBe("parent-profile")
+
+		const again = manager.restoreSessionFromHistory({
+			taskId: "child-1",
+			parentTaskId: "parent-1",
+			providerProfileName: "parent-profile",
+		})
+		expect(again?.providerProfileName).toBe("parent-profile")
+	})
+
 	test("createConversation reuses an existing session instead of duplicating the rail row", async () => {
 		const { manager } = setup()
 		const first = await manager.createConversation("/repo", { sessionId: "same-task", title: "first" })

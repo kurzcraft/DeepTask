@@ -97,7 +97,8 @@ const TaskItem = ({
 					{/* kilocode_change end */}
 					<div
 						className={cn(
-							"overflow-hidden whitespace-pre-wrap font-light text-vscode-foreground text-ellipsis line-clamp-3",
+							/* kilocode_change: never ellipsize the user prompt; wrap the full text. */
+							"whitespace-pre-wrap break-words break-anywhere font-light text-vscode-foreground",
 							{
 								"text-base": !isCompact,
 							},

@@ -129,4 +129,79 @@ describe("ClineProvider workspace routing", () => {
 		expect(switchWorkspace).toHaveBeenCalledWith(assigned)
 		expect(task.cwd).toBe("/repo")
 	})
+
+	it("focusTask restacks a live subagent from the session map instead of opening empty history", async () => {
+		const child = {
+			taskId: "child-1",
+			cwd: "/repo/.kilocode/worktrees/child",
+			subagent: { sessionId: "child-1" },
+			switchWorkspace: vi.fn(),
+			getTaskApiConfigName: vi.fn().mockResolvedValue(undefined),
+			clineMessages: [{ type: "say", say: "text", text: "child is live" }],
+		}
+		const parent = { taskId: "parent-1", cwd: "/repo" }
+		const getTaskWithId = vi.fn().mockRejectedValue(new Error("Task not found"))
+		const { provider } = makeProvider({
+			clineStack: [parent],
+			getTaskWithId,
+			restoreFocusedTaskProviderProfile: vi.fn(),
+			restoreFocusedTaskMode: vi.fn(),
+			replayFocusedTaskLiveCommands: vi.fn(),
+			postStateToWebview: vi.fn(),
+		})
+		provider.parallelManager.getSession.mockReturnValue({
+			task: child,
+			info: { workspacePath: child.cwd, sessionId: "child-1" },
+		})
+		provider.parallelManager.conversationForSession.mockReturnValue({
+			id: "cv-child",
+			workspacePath: child.cwd,
+			sessionId: "child-1",
+		})
+
+		await provider.focusTask("child-1")
+
+		expect(getTaskWithId).not.toHaveBeenCalled()
+		expect(provider.clineStack.at(-1)).toBe(child)
+		expect(provider.parallelManager.setActiveConversation).toHaveBeenCalledWith("cv-child")
+	})
+
+	it("focusTask keeps the rail row focused when history is missing and no live task exists", async () => {
+		const { provider } = makeProvider({
+			clineStack: [{ taskId: "parent-1" }],
+			getTaskWithId: vi.fn().mockRejectedValue(new Error("Task not found")),
+			restoreFocusedTaskProviderProfile: vi.fn(),
+			restoreFocusedTaskMode: vi.fn(),
+			replayFocusedTaskLiveCommands: vi.fn(),
+			postStateToWebview: vi.fn(),
+		})
+		provider.parallelManager.getSession.mockReturnValue(undefined)
+		provider.parallelManager.conversationForSession.mockReturnValue({
+			id: "cv-child",
+			sessionId: "child-missing",
+		})
+
+		await expect(provider.focusTask("child-missing")).resolves.toBeUndefined()
+
+		expect(provider.parallelManager.setActiveConversation).toHaveBeenCalledWith("cv-child")
+		expect(provider.restoreFocusedTaskProviderProfile).toHaveBeenCalled()
+		expect(provider.restoreFocusedTaskMode).toHaveBeenCalled()
+		expect(provider.postStateToWebview).toHaveBeenCalled()
+		expect(provider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "action",
+			action: "chatButtonClicked",
+		})
+	})
+
+	it("getFocusedChatTask binds session.task when the child is off the stack", () => {
+		const child = { taskId: "child-1", clineMessages: [{ text: "hello" }] }
+		const { provider } = makeProvider({
+			clineStack: [{ taskId: "parent-1" }],
+		})
+		provider.parallelManager.focusedConversationId = "cv-child"
+		provider.parallelManager.getConversationById = vi.fn(() => ({ sessionId: "child-1" }))
+		provider.parallelManager.getSession.mockReturnValue({ task: child })
+
+		expect(provider.getFocusedChatTask()).toBe(child)
+	})
 })

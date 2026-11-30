@@ -104,16 +104,11 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 		details += `\n${allowedOpenTabs}`
 	}
 
-	// Get task-specific and background terminals.
-	const busyTerminals = [
-		...TerminalRegistry.getTerminals(true, cline.taskId),
-		...TerminalRegistry.getBackgroundTerminals(true),
-	]
-
-	const inactiveTerminals = [
-		...TerminalRegistry.getTerminals(false, cline.taskId),
-		...TerminalRegistry.getBackgroundTerminals(false),
-	]
+	// Only this task's terminals. Released/unowned terminals used to be merged
+	// in as "background" output, which let a later conversation consume and
+	// clear another task's unretrieved command results.
+	const busyTerminals = TerminalRegistry.getTerminals(true, cline.taskId)
+	const inactiveTerminals = TerminalRegistry.getTerminals(false, cline.taskId)
 
 	if (busyTerminals.length > 0) {
 		if (cline.didEditFile) {

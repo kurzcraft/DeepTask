@@ -234,7 +234,7 @@ describe("TerminalProcess multi-line stuck-command regression (9.1.4)", () => {
 		// transcript instead of returning the bare echo as the "output".
 		const chunks: Chunk[] = ["grep -rn 'match' src\n"]
 
-		const { process } = setupTerminal(createNeverClosingStream(chunks))
+		const { process, mockTerminal } = setupTerminal(createNeverClosingStream(chunks))
 
 		const screenSpy = vi
 			.spyOn(Terminal, "getTerminalContents")
@@ -256,6 +256,7 @@ describe("TerminalProcess multi-line stuck-command regression (9.1.4)", () => {
 		expect(output).toContain("src/foo.ts:42:const match = 7")
 		expect(output).toContain("terminal screen content used to recover the command output")
 		expect(output).not.toContain("raw terminal output preserved")
+		expect(screenSpy).toHaveBeenCalledWith(1, mockTerminal)
 		screenSpy.mockRestore()
 	}, 8_000)
 
@@ -269,7 +270,7 @@ describe("TerminalProcess multi-line stuck-command regression (9.1.4)", () => {
 			"\x1b]633;D\x07",
 		]
 
-		const { process } = setupTerminal(createNeverClosingStream(chunks))
+		const { process, mockTerminal } = setupTerminal(createNeverClosingStream(chunks))
 
 		const screenSpy = vi
 			.spyOn(Terminal, "getTerminalContents")
@@ -289,6 +290,7 @@ describe("TerminalProcess multi-line stuck-command regression (9.1.4)", () => {
 		expect(output).toBeDefined()
 		expect(output).toContain("hi")
 		expect(output).toContain("terminal screen content used to recover the command output")
+		expect(screenSpy).toHaveBeenCalledWith(1, mockTerminal)
 		screenSpy.mockRestore()
 	}, 8_000)
 	// kilocode_change end

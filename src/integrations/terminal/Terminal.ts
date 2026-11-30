@@ -347,11 +347,21 @@ export class Terminal extends BaseTerminal {
 	// kilocode_change end
 
 	/**
-	 * Gets the terminal contents based on the number of commands to include
+	 * Gets the terminal contents based on the number of commands to include.
+	 * VS Code's select/copy commands operate on the active terminal panel, so
+	 * pass `terminal` whenever the caller owns a specific instance; otherwise a
+	 * later conversation's panel can steal this recovery read.
 	 * @param commands Number of previous commands to include (-1 for all)
+	 * @param terminal Optional terminal to activate before copying
 	 * @returns The selected terminal contents
 	 */
-	public static async getTerminalContents(commands = -1): Promise<string> {
+	public static async getTerminalContents(commands = -1, terminal?: vscode.Terminal): Promise<string> {
+		// kilocode_change start
+		// Activate the owned terminal first so clipboard recovery cannot read a
+		// different conversation's currently focused panel.
+		terminal?.show(true)
+		// kilocode_change end
+
 		// Save current clipboard content
 		const tempCopyBuffer = await vscode.env.clipboard.readText()
 

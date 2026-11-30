@@ -289,13 +289,18 @@ vi.mock("@vscode/webview-ui-toolkit/react", () => ({
 		children,
 		onClick,
 		appearance,
+		...rest
 	}: {
 		children: React.ReactNode
 		onClick?: () => void
 		appearance?: string
+		[key: string]: unknown
 	}) {
 		return (
-			<button onClick={onClick} data-appearance={appearance}>
+			<button
+				onClick={onClick}
+				data-appearance={appearance}
+				data-testid={(rest as { "data-testid"?: string })["data-testid"]}>
 				{children}
 			</button>
 		)
@@ -2146,6 +2151,51 @@ describe("ChatView - Command Execution Status", () => {
 			expect(getByText("chat:startNewTask.title")).toBeInTheDocument()
 		})
 		expect(queryByText("chat:approve.title")).not.toBeInTheDocument()
+	})
+
+	it("does not keep Cancel or force-continue on an idle historical transcript", async () => {
+		const { queryByText, queryByTestId } = renderChatView()
+		const baseTs = Date.now() - 5000
+		const idleAnsweredAsk = [
+			{ type: "say" as const, say: "task" as const, ts: baseTs, text: "Historical task" },
+			{
+				type: "say" as const,
+				say: "api_req_started" as const,
+				ts: baseTs + 1000,
+				text: JSON.stringify({ request: "dispatch_subagents" }),
+			},
+			{
+				type: "ask" as const,
+				ask: "tool" as const,
+				ts: baseTs + 2000,
+				text: JSON.stringify({ tool: "dispatch_subagents" }),
+				partial: false,
+				isAnswered: true,
+			},
+		]
+
+		mockPostMessage({
+			currentTaskItem: { id: "live-task", number: 1, ts: baseTs },
+			isActivelyRunning: true,
+			clineMessages: idleAnsweredAsk,
+		})
+
+		await waitFor(() => {
+			expect(queryByText("chat:cancel.title")).toBeInTheDocument()
+			expect(queryByTestId("dispatch-proceed-fallback")).toBeInTheDocument()
+		})
+
+		mockPostMessage({
+			currentTaskItem: { id: "idle-history", number: 2, ts: baseTs + 10_000 },
+			isActivelyRunning: false,
+			clineMessages: idleAnsweredAsk.map((message) => ({ ...message, ts: message.ts + 10_000 })),
+		})
+
+		await waitFor(() => {
+			expect(queryByText("chat:cancel.title")).not.toBeInTheDocument()
+			expect(queryByText("chat:proceedWhileRunning.title")).not.toBeInTheDocument()
+			expect(queryByTestId("dispatch-proceed-fallback")).not.toBeInTheDocument()
+		})
 	})
 	// kilocode_change end
 

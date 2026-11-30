@@ -21,6 +21,7 @@ function makeProvider(tasks: MockTask[], currentApiConfigName: string) {
 		postStateToWebview: vi.fn(),
 		postMessageToWebview: vi.fn(),
 		parallelManager: {
+			getSession: vi.fn(),
 			conversationForSession: vi.fn(),
 			setActiveConversation: vi.fn(),
 			broadcast: vi.fn(),

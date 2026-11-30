@@ -39,6 +39,10 @@ export const BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT = 120
 export const BOUND_TRANSCRIPT_IMAGE_ROWS = 4
 // kilocode_change end
 
+function isUserPromptDisplayMessage(message: Pick<ClineMessage, "type" | "say">): boolean {
+	return message.type === "say" && (message.say === "task" || message.say === "user_feedback")
+}
+
 function cheapPreviewText(text: string, limit = BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT): string {
 	if (text.length <= limit) {
 		return text
@@ -76,13 +80,19 @@ function projectRow(message: ClineMessage, compact: boolean, stripImages: boolea
 		return message
 	}
 
+	// User prompts stay verbatim. Cheap-previewing task/user_feedback made the
+	// header and every "You said" row unreadable after they left the 64-row tail.
+	if (isUserPromptDisplayMessage(message) && !stripImages) {
+		return message
+	}
+
 	const doStrip = stripImages && (message as { images?: unknown }).images !== undefined
 	let mutated = doStrip
 	let text = message.text
 	let reasoning = message.reasoning
 	let contextCondense = message.contextCondense
 
-	if (compact) {
+	if (compact && !isUserPromptDisplayMessage(message)) {
 		if (message.type === "say" && message.say === "api_req_started" && text) {
 			const projectedText = compactApiReqText(text)
 			if (projectedText !== text) {

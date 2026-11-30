@@ -20,6 +20,7 @@ import Thumbnails from "../common/Thumbnails"
 
 import { TaskActions } from "../chat/TaskActions"
 import { ShareButton } from "../chat/ShareButton"
+import { CopyUserPromptButton } from "../chat/CopyUserPromptButton"
 import { ContextWindowProgress } from "../chat/ContextWindowProgress"
 import { TaskTimeline } from "../chat/TaskTimeline"
 import { mentionRegexGlobal } from "@roo/context-mentions"
@@ -101,28 +102,34 @@ const KiloTaskHeader = ({
 						? "border-vscode-panel-border text-vscode-foreground"
 						: "border-vscode-panel-border/80 text-vscode-foreground/80",
 				)}>
-				<div className="flex justify-between items-center gap-2">
+				<div className="flex justify-between items-start gap-2">
 					<div
-						className="flex items-center cursor-pointer -ml-0.5 select-none grow min-w-0"
+						className="flex items-start cursor-pointer -ml-0.5 select-none grow min-w-0"
 						onClick={() => setIsTaskExpanded(!isTaskExpanded)}>
-						<div className="flex items-center shrink-0">
+						<div className="flex items-center shrink-0 mt-0.5">
 							<span className={`codicon codicon-chevron-${isTaskExpanded ? "down" : "right"}`}></span>
 						</div>
-						<div className="ml-1.5 whitespace-nowrap overflow-hidden text-ellipsis grow min-w-0">
+						{/* kilocode_change: never ellipsize the user prompt; wrap the full text. */}
+						<div
+							data-testid="user-prompt-text"
+							className="ml-1.5 whitespace-pre-wrap break-words break-anywhere grow min-w-0">
 							<span className="font-bold">
 								{t("chat:task.title")}
 								{!isTaskExpanded && ":"}
 							</span>
 							{!isTaskExpanded && (
-								<span style={{ marginLeft: 4 }}>{highlightText(task.text, false, customModes)}</span>
+								<span className="ml-1">{highlightText(task.text, false, customModes)}</span>
 							)}
 						</div>
 					</div>
-					<StandardTooltip content={t("chat:task.closeAndStart")}>
-						<Button variant="ghost" size="icon" onClick={onClose} className="shrink-0 w-5 h-5">
-							<span className="codicon codicon-close" />
-						</Button>
-					</StandardTooltip>
+					<div className="flex items-center shrink-0 gap-1" onClick={(e) => e.stopPropagation()}>
+						<CopyUserPromptButton text={task.text} />
+						<StandardTooltip content={t("chat:task.closeAndStart")}>
+							<Button variant="ghost" size="icon" onClick={onClose} className="shrink-0 w-5 h-5">
+								<span className="codicon codicon-close" />
+							</Button>
+						</StandardTooltip>
+					</div>
 				</div>
 				{/* Collapsed state: Track context and cost if we have any */}
 				{!isTaskExpanded && contextWindow > 0 && (
@@ -159,15 +166,10 @@ const KiloTaskHeader = ({
 					<>
 						<div
 							ref={textContainerRef}
-							className="-mt-0.5 text-vscode-font-size overflow-y-auto break-words break-anywhere relative">
+							className="-mt-0.5 text-vscode-font-size break-words break-anywhere relative">
 							<div
 								ref={textRef}
-								className="overflow-auto max-h-80 whitespace-pre-wrap break-words break-anywhere"
-								style={{
-									display: "-webkit-box",
-									WebkitLineClamp: "unset",
-									WebkitBoxOrient: "vertical",
-								}}>
+								className="whitespace-pre-wrap break-words break-anywhere">
 								{highlightText(task.text, false, customModes)}
 							</div>
 						</div>

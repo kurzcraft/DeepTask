@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>Download Deeptask 9.4.0</strong></a>
+  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>Download Deeptask 9.4.1</strong></a>
   ·
   <a href="#start-in-three-minutes">Quick Start</a>
   ·
@@ -35,7 +35,9 @@
   <a href="#architecture-and-trust">Architecture</a>
 </p>
 
-> **Deeptask 9.4.0** omits idle stacked siblings from Parallel Live Tasks. Self-wake switches the left-rail chat with `deeptask.selectConversation` / `vscode://deeptask.deeptask/selectConversation?id=` instead of OCR-clicking the folder name. The bundled `deeptask-self-wake` template fires only after every VSCodium window is closed; agents copy it, change `--on` / `--task-id`, and hang another self-start entry. Falsification: idle siblings still appear under Parallel Live Tasks; self-wake fires while a window is open; the installed build has no `selectConversation` or bundled `deeptask-self-wake`.
+> **Deeptask 9.4.1** recycles the renderer document in-process on blank, missing `#root`, freeze, or JS heap ≥512MB. Rewriting `webview.html` drops the V8 arena that `retainContextWhenHidden` otherwise keeps; the next `webviewDidLaunch` rehydrates from the compact host snapshot. Storage and model I/O stay full. Switching from an unrelated conversation onto a nameless subagent no longer keeps that other chat's globally-active provider or the restored mode's default; own spawn-time identity first, parent is only the spawn default. Terminal ownership survives task end, so a later conversation's environment details cannot consume another chat's unretrieved output as background. Falsification: a long-run gray panel never rewrites html; recycle then posts the full transcript again; focusing a nameless child still shows the leftover provider from the chat just left; a later chat eats the previous conversation's terminal output.
+>
+> **9.4.0** omits idle stacked siblings from Parallel Live Tasks. Self-wake switches the left-rail chat with `deeptask.selectConversation` / `vscode://deeptask.deeptask/selectConversation?id=`. Chat, history, and task headers show the full user prompt with a copy button; Force Continue stays on the conversation that owns the wait; dispatching parallel children no longer opens an empty-conversation subagent. Bundled `deeptask-self-wake` and `deeptask-history-view`. System prompts inject `HISTORY CONVERSATION LOOKUP` and `CONTEXT POISONING PREVENTION`.
 >
 > **9.3.9** binds native todos to `EXTRA/task` Markdown via `bind_task_progress`. Chat copy says the list was bound, not updated. After a light-file edit, native refresh falls back to the already-bound path. Folded command/MCP rows stay at the 8k tail / 120-char historical bound.
 >
@@ -180,17 +182,17 @@ Apart from "the model's own conversation handling that commands cannot do" (work
 
 ## Start in three minutes
 
-1. Download `deeptask-9.4.0.vsix` from [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest).
+1. Download `deeptask-9.4.1.vsix` from [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest).
 2. Install in VSCodium:
 
     ```bash
-    codium --install-extension ./deeptask-9.4.0.vsix --force
+    codium --install-extension ./deeptask-9.4.1.vsix --force
     ```
 
     Or install in VS Code:
 
     ```bash
-    code --install-extension ./deeptask-9.4.0.vsix --force
+    code --install-extension ./deeptask-9.4.1.vsix --force
     ```
 
 3. Open Deeptask settings, select **OpenAI Compatible**, and enter the API base URL, API key, and model ID.

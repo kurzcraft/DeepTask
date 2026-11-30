@@ -11,15 +11,25 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 
 import { ClineProvider } from "../ClineProvider"
 
-function makeTask(taskId: string, profileName: string | undefined, modelId: string | undefined) {
+function makeTask(
+	taskId: string,
+	profileName: string | undefined,
+	modelId: string | undefined,
+	extras: { parentTaskId?: string; providerProfileName?: string } = {},
+) {
 	return {
 		taskId,
+		parentTaskId: extras.parentTaskId,
 		apiConfiguration: modelId ? { apiProvider: "anthropic", anthropicModelId: modelId } : undefined,
 		getTaskApiConfigName: vi.fn().mockResolvedValue(profileName),
 		setTaskApiConfigName: vi.fn(),
 		setTaskApiModelId: vi.fn(),
+		taskApiConfigName: profileName,
 		taskApiModelId: modelId,
 		updateApiConfiguration: vi.fn(),
+		subagent: extras.parentTaskId
+			? { sessionId: taskId, providerProfileName: extras.providerProfileName }
+			: undefined,
 	}
 }
 
@@ -43,8 +53,12 @@ function makeProvider(options: {
 			return tasks.find((t) => t.taskId === sessionForFocused)
 		}),
 		parallelManager: focusedConversationId
-			? { focusedConversationId, getConversationById: vi.fn(() => ({ sessionId: sessionForFocused })) }
-			: undefined,
+			? {
+					focusedConversationId,
+					getConversationById: vi.fn(() => ({ sessionId: sessionForFocused })),
+					getSession: vi.fn().mockReturnValue(undefined),
+				}
+			: { getSession: vi.fn().mockReturnValue(undefined) },
 		getState: vi.fn().mockResolvedValue({
 			currentApiConfigName: options.currentApiConfigName,
 			apiConfiguration: options.currentModelId
@@ -131,5 +145,153 @@ describe("sticky profile pollution guard", () => {
 		// B receives the new sticky memory; A untouched.
 		expect(taskB.setTaskApiConfigName).toHaveBeenCalledWith("profile-z")
 		expect(taskA.setTaskApiConfigName).not.toHaveBeenCalled()
+	})
+
+	it("seeds a nameless history child from the parent, not the leftover global profile", () => {
+		const parent = makeTask("parent", "parent-profile", "parent-model")
+		const provider = makeProvider({
+			tasks: [parent],
+			currentApiConfigName: "other-profile",
+			currentModelId: "other-model",
+		})
+		const historyItem: { id: string; parentTaskId: string; apiConfigName?: string; apiModelId?: string } = {
+			id: "child",
+			parentTaskId: "parent",
+		}
+
+		provider.inheritStickyProfileForHistoryChild(historyItem)
+
+		expect(historyItem.apiConfigName).toBe("parent-profile")
+		expect(historyItem.apiModelId).toBe("parent-model")
+	})
+
+	it("seeds a nameless history child from parent taskHistory when the parent is not live", () => {
+		const provider = makeProvider({
+			tasks: [],
+			currentApiConfigName: "other-profile",
+			currentModelId: "other-model",
+		})
+		provider.getGlobalState = vi.fn().mockReturnValue([
+			{ id: "parent", apiConfigName: "parent-profile", apiModelId: "parent-model" },
+			{ id: "unrelated", apiConfigName: "other-profile", apiModelId: "other-model" },
+		])
+		const historyItem: { id: string; parentTaskId: string; apiConfigName?: string; apiModelId?: string } = {
+			id: "child",
+			parentTaskId: "parent",
+		}
+
+		provider.inheritStickyProfileForHistoryChild(historyItem)
+
+		expect(historyItem.apiConfigName).toBe("parent-profile")
+		expect(historyItem.apiModelId).toBe("parent-model")
+	})
+
+	it("seeds a nameless history child from its own spawn-time session, not leftover global or parent", () => {
+		const parent = makeTask("parent", "parent-profile", "parent-model")
+		const provider = makeProvider({
+			tasks: [parent],
+			currentApiConfigName: "other-profile",
+			currentModelId: "other-model",
+		})
+		provider.parallelManager.getSession = vi.fn().mockReturnValue({
+			subagentMeta: { providerProfileName: "child-own-profile" },
+		})
+		provider.getGlobalState = vi.fn().mockReturnValue([
+			{ id: "parent", apiConfigName: "parent-profile", apiModelId: "parent-model" },
+			{ id: "unrelated", apiConfigName: "other-profile", apiModelId: "other-model" },
+		])
+		const historyItem: { id: string; parentTaskId: string; apiConfigName?: string; apiModelId?: string } = {
+			id: "child",
+			parentTaskId: "parent",
+		}
+
+		provider.inheritStickyProfileForHistoryChild(historyItem)
+
+		expect(historyItem.apiConfigName).toBe("child-own-profile")
+	})
+
+	it("restores a nameless subagent from its parent after leaving an unrelated conversation", async () => {
+		const parent = makeTask("parent", "parent-profile", "parent-model")
+		const child = makeTask("child", undefined, undefined, { parentTaskId: "parent" })
+		const provider = makeProvider({
+			tasks: [parent, child],
+			focusedConversationId: "cv-child",
+			sessionForFocused: "child",
+			// Leftover global state from the unrelated conversation the user just left.
+			currentApiConfigName: "other-profile",
+			currentModelId: "other-model",
+		})
+		provider.getGlobalState = vi.fn().mockReturnValue([
+			{ id: "parent", apiConfigName: "parent-profile", apiModelId: "parent-model" },
+			{ id: "child", parentTaskId: "parent" },
+			{ id: "unrelated", apiConfigName: "other-profile", apiModelId: "other-model" },
+		])
+
+		await provider.restoreFocusedTaskProviderProfile()
+
+		expect(child.setTaskApiConfigName).toHaveBeenCalledWith("parent-profile")
+		expect(provider.activateProviderProfile).toHaveBeenCalledWith(
+			{ name: "parent-profile" },
+			{ persistModeConfig: false, persistTaskHistory: false },
+		)
+		expect(provider.activateProviderProfile).not.toHaveBeenCalledWith(
+			expect.objectContaining({ name: "other-profile" }),
+			expect.anything(),
+		)
+	})
+
+	it("restores a nameless subagent from its own spawn-time profile, not leftover global or parent", async () => {
+		const parent = makeTask("parent", "parent-profile", "parent-model")
+		const child = makeTask("child", undefined, undefined, {
+			parentTaskId: "parent",
+			providerProfileName: "child-own-profile",
+		})
+		const provider = makeProvider({
+			tasks: [parent, child],
+			focusedConversationId: "cv-child",
+			sessionForFocused: "child",
+			currentApiConfigName: "other-profile",
+			currentModelId: "other-model",
+		})
+		provider.getGlobalState = vi.fn().mockReturnValue([
+			{ id: "parent", apiConfigName: "parent-profile", apiModelId: "parent-model" },
+			{ id: "child", parentTaskId: "parent" },
+			{ id: "unrelated", apiConfigName: "other-profile", apiModelId: "other-model" },
+		])
+
+		await provider.restoreFocusedTaskProviderProfile()
+
+		expect(child.setTaskApiConfigName).toHaveBeenCalledWith("child-own-profile")
+		expect(provider.activateProviderProfile).toHaveBeenCalledWith(
+			{ name: "child-own-profile" },
+			{ persistModeConfig: false, persistTaskHistory: false },
+		)
+		expect(provider.activateProviderProfile).not.toHaveBeenCalledWith(
+			expect.objectContaining({ name: "other-profile" }),
+			expect.anything(),
+		)
+		expect(provider.activateProviderProfile).not.toHaveBeenCalledWith(
+			expect.objectContaining({ name: "parent-profile" }),
+			expect.anything(),
+		)
+	})
+
+	it("chrome overlay uses parent/own name, not leftover global, for a nameless child", () => {
+		const parent = makeTask("parent", "parent-profile", "parent-model")
+		const child = makeTask("child", undefined, undefined, { parentTaskId: "parent" })
+		const provider = makeProvider({
+			tasks: [parent, child],
+			focusedConversationId: "cv-child",
+			sessionForFocused: "child",
+			currentApiConfigName: "other-profile",
+			currentModelId: "other-model",
+		})
+		provider.getGlobalState = vi.fn().mockReturnValue([
+			{ id: "parent", apiConfigName: "parent-profile", apiModelId: "parent-model" },
+			{ id: "unrelated", apiConfigName: "other-profile", apiModelId: "other-model" },
+		])
+
+		expect(provider.resolveFocusedStickyProfileName(child)).toBe("parent-profile")
+		expect(provider.resolveFocusedStickyProfileName(child)).not.toBe("other-profile")
 	})
 })

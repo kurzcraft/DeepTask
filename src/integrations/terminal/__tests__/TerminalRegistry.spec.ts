@@ -65,6 +65,7 @@ describe("TerminalRegistry", () => {
 				cwd: "/test/path",
 				name: DEEPTASK_TERMINAL_NAME,
 				iconPath: expect.any(Object),
+				shellPath: expect.any(String),
 				env: {
 					PAGER,
 					VTE_VERSION: "0",
@@ -86,6 +87,7 @@ describe("TerminalRegistry", () => {
 					cwd: "/test/path",
 					name: DEEPTASK_TERMINAL_NAME,
 					iconPath: expect.any(Object),
+					shellPath: expect.any(String),
 					env: {
 						PAGER,
 						PROMPT_COMMAND: "sleep 0.05",
@@ -109,6 +111,7 @@ describe("TerminalRegistry", () => {
 					cwd: "/test/path",
 					name: DEEPTASK_TERMINAL_NAME,
 					iconPath: expect.any(Object),
+					shellPath: expect.any(String),
 					env: {
 						PAGER,
 						VTE_VERSION: "0",
@@ -131,6 +134,7 @@ describe("TerminalRegistry", () => {
 					cwd: "/test/path",
 					name: DEEPTASK_TERMINAL_NAME,
 					iconPath: expect.any(Object),
+					shellPath: expect.any(String),
 					env: {
 						PAGER,
 						VTE_VERSION: "0",
@@ -570,4 +574,24 @@ describe("TerminalRegistry", () => {
 		})
 	})
 	// kilocode_change end
+
+	describe("releaseTerminalsForTask", () => {
+		it("keeps task ownership so another conversation cannot consume the output as background", async () => {
+			const terminal = (await TerminalRegistry.getOrCreateTerminal("/test/owned", "task-owner", "vscode")) as Terminal
+			const unretrievedProcess = {
+				hasUnretrievedOutput: vi.fn(() => true),
+				getUnretrievedOutput: vi.fn(() => "owned output"),
+			} as any
+			terminal.completedProcesses = [unretrievedProcess]
+			terminal.busy = false
+			terminal.running = false
+
+			TerminalRegistry.releaseTerminalsForTask("task-owner")
+
+			expect(terminal.taskId).toBe("task-owner")
+			expect(TerminalRegistry.getTerminals(false, "task-owner")).toContain(terminal)
+			expect(TerminalRegistry.getBackgroundTerminals(false)).not.toContain(terminal)
+			expect(unretrievedProcess.getUnretrievedOutput).not.toHaveBeenCalled()
+		})
+	})
 })

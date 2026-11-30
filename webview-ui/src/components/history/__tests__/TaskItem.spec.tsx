@@ -80,6 +80,27 @@ describe("TaskItem", () => {
 		expect(screen.getByTestId("export")).toBeInTheDocument()
 	})
 
+	it("wraps the full user prompt instead of clamping it", () => {
+		const longPrompt = "First line of the user prompt\nSecond line that must stay visible\nThird line"
+		render(
+			<TaskItem
+				item={{ ...mockTask, task: longPrompt }}
+				variant="full"
+				isSelected={false}
+				onToggleSelection={vi.fn()}
+				isSelectionMode={false}
+			/>,
+		)
+
+		const content = screen.getByTestId("task-content")
+		expect(content).toHaveTextContent("First line of the user prompt")
+		expect(content).toHaveTextContent("Second line that must stay visible")
+		expect(content).toHaveTextContent("Third line")
+		expect(content.className).toContain("whitespace-pre-wrap")
+		expect(content.className).not.toContain("line-clamp-3")
+		expect(content.className).not.toContain("text-ellipsis")
+	})
+
 	it("displays time ago information", () => {
 		render(
 			<TaskItem

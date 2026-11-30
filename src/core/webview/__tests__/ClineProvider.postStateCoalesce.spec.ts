@@ -442,4 +442,50 @@ describe("ClineProvider postStateToWebview coalesce", () => {
 		await provider.postStateToWebview()
 		expect(includes).toEqual([true])
 	})
+
+	it("rewrites webview.html and rehydrates the next snapshot from the compact host cursor", async () => {
+		mockFocusedTask()
+		const includes: Array<boolean | undefined> = []
+		vi.spyOn(provider, "getStateToPostToWebview").mockImplementation(async (options) => {
+			includes.push(options?.includeClineMessages)
+			return options?.includeClineMessages === false
+				? ({ soundEnabled: false } as any)
+				: ({ clineMessages: [{ ts: 1, type: "say", say: "text", text: "hello" }] } as any)
+		})
+		vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+		vi.spyOn(provider as any, "getHtmlContent").mockResolvedValue("<html>recycled</html>")
+
+		await provider.postStateToWebview()
+		await provider.postStateToWebview()
+		expect(includes).toEqual([true, false])
+
+		const view = { webview: { html: "<html>stale</html>" } }
+		;(provider as any).view = view
+		;(provider as any).isViewLaunched = true
+
+		expect(await provider.recycleWebviewDocument()).toBe(true)
+		expect(view.webview.html).toBe("<html>recycled</html>")
+		expect((provider as any).isViewLaunched).toBe(false)
+
+		includes.length = 0
+		await provider.postStateToWebview()
+		expect(includes).toEqual([true])
+	})
+
+	it("cools down so a second rewrite cannot loop with the recycle itself", async () => {
+		vi.spyOn(provider as any, "getHtmlContent").mockResolvedValue("<html>recycled</html>")
+		;(provider as any).view = { webview: { html: "<html>stale</html>" } }
+
+		expect(await provider.recycleWebviewDocument()).toBe(true)
+		expect(await provider.recycleWebviewDocument()).toBe(false)
+	})
+
+	it("recycles the document from a blank sensor and ignores a later tick", async () => {
+		const recycle = vi.spyOn(provider, "recycleWebviewDocument").mockResolvedValue(true)
+
+		provider.ingestRuntimeSensor({ kind: "blank" })
+		provider.ingestRuntimeSensor({ kind: "tick" })
+
+		expect(recycle).toHaveBeenCalledTimes(1)
+	})
 })

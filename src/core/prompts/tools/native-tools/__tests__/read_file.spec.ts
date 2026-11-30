@@ -8,6 +8,19 @@ type FunctionTool = OpenAI.Chat.ChatCompletionTool & { type: "function" }
 const getFunctionDef = (tool: OpenAI.Chat.ChatCompletionTool) => (tool as FunctionTool).function
 
 describe("createReadFileTool", () => {
+	describe("context poisoning prevention", () => {
+		it("warns against dumping large logs or original images into the main session", () => {
+			const tool = createReadFileTool()
+			const description = getFunctionDef(tool).description
+
+			expect(description).toContain("Never dump a large EXTRA/output log or original image")
+			expect(description).toContain("last 80-200 lines")
+			expect(description).toContain(">250KB")
+			expect(description).toContain("long edge >1400px")
+			expect(description).toContain("at most 1-2 images per turn")
+		})
+	})
+
 	describe("maxConcurrentFileReads documentation", () => {
 		it("should include default maxConcurrentFileReads limit (5) in description", () => {
 			const tool = createReadFileTool()

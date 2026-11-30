@@ -282,6 +282,30 @@ describe("ChatView - control watchdog fallback row", () => {
 		expect(document.querySelector('[data-testid="watchdog-controls"]')).toBeNull()
 		expect(getCancel().disabled).toBe(false)
 	})
+
+	it("does not keep Cancel or force-continue on an idle unfinished api_req_started transcript", async () => {
+		renderChatView()
+		mockPostMessage({
+			isActivelyRunning: false,
+			clineMessages: [
+				{ type: "say", ts: 100, say: "task", text: "Historical task" },
+				{ type: "say", ts: 200, say: "api_req_started", text: JSON.stringify({ request: "stale" }) },
+			],
+		})
+		await settle()
+		expect(document.querySelector('[data-testid="dispatch-proceed-fallback"]')).toBeNull()
+		expect(document.querySelector('[data-testid="watchdog-controls"]')).toBeNull()
+		expect(
+			Array.from(document.querySelectorAll("button")).find(
+				(button) => button.textContent === "chat:cancel.title",
+			),
+		).toBeUndefined()
+		expect(
+			Array.from(document.querySelectorAll("button")).find(
+				(button) => button.textContent === "chat:proceedWhileRunning.title",
+			),
+		).toBeUndefined()
+	})
 	// kilocode_change end
 
 	it("does not render the watchdog when regular controls are visible", async () => {

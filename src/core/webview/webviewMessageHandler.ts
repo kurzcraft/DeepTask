@@ -4183,6 +4183,11 @@ export const webviewMessageHandler = async (
 			provider.ingestRuntimeSensor(message.values)
 			break
 		}
+
+		case "recycleWebview": {
+			await provider.recycleWebviewDocument()
+			break
+		}
 		// kilocode_change end
 
 		case "toggleRule": {

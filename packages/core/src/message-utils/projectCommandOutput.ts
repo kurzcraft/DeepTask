@@ -48,6 +48,10 @@ function stripImagesForDisplay(message: ClineMessage): ClineMessage {
 	return clone as ClineMessage
 }
 
+function isUserPromptDisplayMessage(message: Pick<ClineMessage, "type" | "say">): boolean {
+	return message.type === "say" && (message.say === "task" || message.say === "user_feedback")
+}
+
 function cheapPreviewText(text: string, limit = WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT): string {
 	if (text.length <= limit) {
 		return text
@@ -67,6 +71,13 @@ function cheapPreviewText(text: string, limit = WEBVIEW_TRANSCRIPT_HISTORICAL_CH
  */
 function projectHistoricalRowForDisplay(message: ClineMessage): ClineMessage {
 	if ((message as { webviewTombstone?: boolean }).webviewTombstone === true) {
+		return message
+	}
+
+	// User prompts stay verbatim. The 120-char cheap preview is for command /
+	// tool / assistant payloads that Markdown would amplify; truncating the
+	// task header and every user_feedback row made the prompt unreadable.
+	if (isUserPromptDisplayMessage(message)) {
 		return message
 	}
 
@@ -362,7 +373,11 @@ export function projectCommandMessageForDisplay(message: ClineMessage): ClineMes
 		if (projectedText !== next.text) {
 			next = { ...next, text: projectedText }
 		}
-	} else if (next.text && next.text.length > WEBVIEW_TRANSCRIPT_TEXT_CHAR_LIMIT) {
+	} else if (
+		next.text &&
+		next.text.length > WEBVIEW_TRANSCRIPT_TEXT_CHAR_LIMIT &&
+		!isUserPromptDisplayMessage(next)
+	) {
 		const projectedText = truncateDisplayOutput(next.text)
 		if (projectedText !== next.text) {
 			next = { ...next, text: projectedText }

@@ -79,7 +79,11 @@ Work items: treat direct requests, defect reports, negative feedback, and fix/im
 
 Track independently verifiable subtasks, not tool calls. Mark in_progress before starting; mark completed after verification; sync both stores. Do not batch status transitions. Multiple tools in one subtask do not need repeated progress-file writes. Timeouts, API failures, rejected commits/pushes/releases become explicit checklist errors with a durable log and bounded recovery. Update promptly on tool failure, blockers, plan changes, or new user feedback.
 
-Before completion, every item in THIS host's checklist (the EXTRA/task file whose deeptask-task-id matches the current host task ID, plus its light files) must be done, then move that Markdown to EXTRA/task/finished/. Sibling conversations' EXTRA/task files must not block this host. Completion is prohibited only while this host's own active checklist still has pending/in-progress items; this postpones only current-work completion and must never ignore a later user request.
+Ownership: strictly distinguish THIS host's task files from every other EXTRA/task Markdown. THIS host owns only (a) the unique EXTRA/task/*.md whose \`deeptask-task-id\` matches the current host task ID and (b) that file's light files under EXTRA/task/<title>/. Sibling conversations, foreign markers, archived copies, and any other Markdown in EXTRA/task/ are not this host's files and must not be treated as this host's checklist.
+
+Multi-level completion: the root checklist is unfinished until every item on it AND every still-active light file it points to is done. Completing a child or light file does not complete the root. Completing a nested item does not complete its parent. Do not call attempt_completion while any of THIS host's own files still has a pending or in-progress item. The root task cannot finish until the whole owned tree is done.
+
+Before completion, every item in THIS host's own files must be done, then move that Markdown to EXTRA/task/finished/. Sibling conversations' EXTRA/task files must not block this host. Completion is prohibited only while this host's own active checklist still has pending/in-progress items; this postpones only current-work completion and must never ignore a later user request.
 
 Sync invariant: plain feedback reuses the focused file and must not create a new file or top-level todo. After every actionable user message: milestone in the file first, then native TODO from that exact checklist.`
 }
@@ -99,7 +103,42 @@ All commands are script-first and durably logged:
 - Create scripts with write_to_file or edit_file under \`EXTRA/bash/\`, then execute that script with a short command whose arguments do not require fragile inline escaping.
 - Do not use inline heredocs, nested shell programs, or very long command chains in execute_command; put that content in the script file.
 - For commands that intentionally remain running (servers, watchers, training), start them through a script with durable logging, state that they are long-running, and inspect the log file in later steps.
-- If terminal output is empty, truncated, delayed, or the completion status is uncertain, do not blindly rerun the operation. Read the durable log and any generated status file first.`
+- If terminal output is empty, truncated, delayed, or the completion status is uncertain, do not blindly rerun the operation. Read the durable log and any generated status file first.
+- Do not read an entire EXTRA/output log back into the main session. After the script prints the log path, inspect it with a bounded \`read_file\` line range (typically the last 80-200 lines) or a targeted grep; never dump the whole file.`
+}
+
+function getContextPoisoningPreventionInstructions(): string {
+	return `====
+
+CONTEXT POISONING PREVENTION
+
+\`read_file\` of large images or logs inflates the active conversation until the next request times out. Never dump those payloads into the main session.
+
+Images:
+- Before \`read_file\` on an image, check file size and pixels. If the file is >250KB or the long edge is >1400px, first generate a JPEG/downsampled preview (single file <=250KB, long edge <=1400px). Never read a large original PNG into the main history.
+- The main conversation may \`read_file\` at most 1-2 images per turn, and the cumulative original image volume in one active window must stay under 2MB.
+- Reviewing >=4 images (paper figures, PDF/Word page renders) must use dispatch_subagents (\`needs_workspace:false\`, inherit the parent model; do not switch to a VL profile unless the parent cannot see images) in batches of <=4 compressed images. Return only a text report so Base64 does not remain in the parent history.
+
+Logs and other large text:
+- Before \`read_file\` on a log, dump, EXTRA/output artifact, or any file that may be large, check size. Do not read an entire large log into the main session.
+- Prefer \`line_ranges\`: last 80-200 lines for a verdict, or a targeted grep/script that prints only matching lines. If you need more, read another bounded window — never the whole file.
+- A single \`read_file\` of a text log should stay under ~200KB / ~400 lines unless a smaller targeted range already answered the question.
+- Command scripts already tee to EXTRA/output; inspect that log with a tail/range, not a full dump.`
+}
+
+function getHistoryConversationLookupInstructions(): string {
+return `====
+
+HISTORY CONVERSATION LOOKUP
+
+Past DeepTask chats live on disk, not in the current webview. Never \`read_file\` \`taskHistory.json\`, \`ui_messages.json\`, or \`api_conversation_history.json\` into the main session (a single task can be tens to hundreds of MB).
+
+When the user asks to view, search, or recall a previous conversation:
+1. Read the \`deeptask-history-view\` skill (\`~/.deeptask/skills/deeptask-history-view/SKILL.md\`; bundled source: extension \`defaults/skills/deeptask-history-view/\`).
+2. Run its bounded script through EXTRA/bash: \`history_view.py search\` then \`history_view.py show --id <id> --last 20\`.
+3. Return only the script's capped stdout. Page older turns with \`--offset\`; do not raise \`--max-chars\` to dump more.
+
+Default storage root: VS Code/VSCodium \`globalStorage/deeptask.deeptask/\` (or \`deeptask.customStoragePath\` if set). \`api_conversation_history.json\` is model I/O and must never be read.`
 }
 
 function getProgressiveThinkingInstructions(): string {
@@ -226,6 +265,10 @@ ${getSystemInfoSection(cwd)}
 
 ${getReliableCommandExecutionInstructions()}
 
+${getContextPoisoningPreventionInstructions()}
+
+${getHistoryConversationLookupInstructions()}
+
 ${getProgressiveThinkingInstructions()}
 
 ${getObjectiveSection()}
@@ -326,10 +369,14 @@ ${fileCustomSystemPrompt}
 
 ${customInstructions}`
 
-		// kilocode_change start - Task progress file instructions
+		// kilocode_change start - runtime work rules still apply to file-based prompts.
+		// File-based prompts replace the tool catalog, but bounded log/image reads
+		// and progressive thinking must remain in every assembled system prompt.
 		if (clineProviderState?.taskProgressFileEnabled) {
 			prompt += `\n\n${getTaskProgressFileInstructions(taskId)}`
 		}
+		prompt += `\n\n${getContextPoisoningPreventionInstructions()}`
+		prompt += `\n\n${getHistoryConversationLookupInstructions()}`
 		prompt += `\n\n${getProgressiveThinkingInstructions()}`
 		// kilocode_change end
 

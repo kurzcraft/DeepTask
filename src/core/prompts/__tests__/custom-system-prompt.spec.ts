@@ -165,6 +165,11 @@ describe("File-Based Custom System Prompt", () => {
 		const expectedMode = getModeBySlug(defaultModeSlug) || modes[0]
 		expect(prompt).toContain(expectedMode.roleDefinition)
 		expect(prompt).toContain(fileCustomSystemPrompt)
+		expect(prompt).toContain("CONTEXT POISONING PREVENTION")
+		expect(prompt).toContain("Do not read an entire large log into the main session")
+		expect(prompt).toContain("last 80-200 lines")
+		expect(prompt).toContain("HISTORY CONVERSATION LOOKUP")
+		expect(prompt).toContain("deeptask-history-view")
 		expect(prompt).toContain("PROGRESSIVE THINKING")
 		expect(prompt).toContain("Each thought must be strictly incremental")
 
@@ -214,6 +219,10 @@ describe("File-Based Custom System Prompt", () => {
 		// Should contain custom role definition and file-based system prompt
 		expect(prompt).toContain(customRoleDefinition)
 		expect(prompt).toContain(fileCustomSystemPrompt)
+		expect(prompt).toContain("CONTEXT POISONING PREVENTION")
+		expect(prompt).toContain("Do not read an entire large log into the main session")
+		expect(prompt).toContain("HISTORY CONVERSATION LOOKUP")
+		expect(prompt).toContain("deeptask-history-view")
 		expect(prompt).toContain("PROGRESSIVE THINKING")
 		expect(prompt).toContain("Each thought must be strictly incremental")
 

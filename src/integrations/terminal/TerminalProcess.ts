@@ -475,9 +475,9 @@ export class TerminalProcess extends BaseTerminalProcess {
 				let screenFallback = ""
 
 				try {
-					// Note: this reads the *active* terminal panel; it is a last-resort
-					// recovery path only, because no stream data survived to reuse.
-					screenFallback = (await Terminal.getTerminalContents(1)).trim()
+					// Activate this process's own terminal before copying; the
+					// clipboard recovery otherwise reads whichever panel is focused.
+					screenFallback = (await Terminal.getTerminalContents(1, this.terminal.terminal)).trim()
 				} catch (error) {
 					console.warn("[TerminalProcess] Terminal screen fallback failed:", error)
 				}
@@ -509,9 +509,7 @@ export class TerminalProcess extends BaseTerminalProcess {
 				let screenFallback = ""
 
 				try {
-					// Note: this reads the *active* terminal panel; it is a last-resort
-					// recovery path only, because no stream data survived to reuse.
-					screenFallback = (await Terminal.getTerminalContents(1)).trim()
+					screenFallback = (await Terminal.getTerminalContents(1, this.terminal.terminal)).trim()
 				} catch (error) {
 					console.warn("[TerminalProcess] Terminal screen fallback failed:", error)
 				}
@@ -560,7 +558,7 @@ export class TerminalProcess extends BaseTerminalProcess {
 			let screenFallback = ""
 
 			try {
-				screenFallback = (await Terminal.getTerminalContents(1)).trim()
+				screenFallback = (await Terminal.getTerminalContents(1, this.terminal.terminal)).trim()
 			} catch (error) {
 				console.warn("[TerminalProcess] Terminal screen fallback failed:", error)
 			}

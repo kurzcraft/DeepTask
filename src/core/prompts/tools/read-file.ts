@@ -82,6 +82,7 @@ ${isMultipleReadsEnabled ? "3. " : "2. "}Reading an entire file:
 IMPORTANT: You MUST use this Efficient Reading Strategy:
 - ${isMultipleReadsEnabled ? `You MUST read all related files and implementations together in a single operation (up to ${maxConcurrentReads} files at once)` : "You MUST read files one at a time, as multiple file reads are currently disabled"}
 - You MUST obtain all necessary context before proceeding with changes
+- Never dump a large EXTRA/output log or original image into the main session. Check size first. Logs: bounded line ranges (typically last 80-200 lines, under ~200KB / ~400 lines). Images >250KB or long edge >1400px must be downsampled first; main session at most 1-2 images per turn.
 ${
 	args.partialReadsEnabled
 		? `- You MUST use line ranges to read specific portions of large files, rather than reading entire files when not needed

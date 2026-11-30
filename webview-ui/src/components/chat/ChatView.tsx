@@ -151,6 +151,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		// cloudIsAuthenticated, // kilocode_change
 		sendMessageOnEnter, // kilocode_change
 		isBrowserSessionActive,
+		// kilocode_change: focused loop liveness from the host. Historical
+		// answered-ask transcripts share the dispatch-wait shape and must not
+		// keep force-continue/cancel after a conversation switch.
+		isActivelyRunning,
 	} = useExtensionState()
 
 	const messagesRef = useRef(messages)
@@ -1047,6 +1051,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		const lastVisibleRow = modifiedMessages.at(-1)
 		const isAnsweredAskRow = !!lastVisibleRow && lastVisibleRow.type === "ask" && clineAsk === undefined
 		const isToolExecutionWindow =
+			isActivelyRunning === true &&
 			!!lastApiReqStarted &&
 			lastApiReqStarted.text !== null &&
 			lastApiReqStarted.text !== undefined &&
@@ -1080,7 +1085,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		const isLastMessagePartial = modifiedMessages.at(-1)?.partial === true
 
 		if (isLastMessagePartial) {
-			return true
+			// A persisted partial row on an idle stacked conversation is history,
+			// not a live stream. Only treat it as streaming when the host has not
+			// explicitly said the focused loop is idle.
+			return isActivelyRunning !== false
 		} else {
 			if (
 				lastApiReqStarted &&
@@ -1091,13 +1099,16 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				const cost = safeJsonParse<{ cost?: number }>(lastApiReqStarted.text)?.cost
 
 				if (cost === undefined) {
-					return true // API request has not finished yet.
+					// Unfinished api_req_started is live only while the focused
+					// loop is running. Historical transcripts keep that shape
+					// after a switch and must not keep Cancel/force-continue.
+					return isActivelyRunning !== false
 				}
 			}
 		}
 
 		return false
-	}, [modifiedMessages, clineAsk, enableButtons, primaryButtonText, activeCommandCount])
+	}, [modifiedMessages, clineAsk, enableButtons, primaryButtonText, activeCommandCount, isActivelyRunning])
 
 	const markFollowUpAsAnswered = useCallback(() => {
 		const lastFollowUpMessage = messagesRef.current.findLast((msg: ClineMessage) => msg.ask === "followup")
@@ -2519,7 +2530,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// flex-[2] branch while the S5 Proceed fallback stays flex-1 — the pair
 	// renders 2:1 asymmetric. Hoist the fallback predicate so the Cancel
 	// className can share it and keep the pair symmetric 1:1.
+	//
+	// Historical answered-ask transcripts share this shape after a conversation
+	// switch. Gate on the host loop so an idle stacked conversation cannot keep
+	// force-continue/Cancel after isStreaming is already false.
 	const dispatchProceedFallbackVisible =
+		isActivelyRunning === true &&
 		!primaryButtonText &&
 		!secondaryButtonText &&
 		isStreaming &&

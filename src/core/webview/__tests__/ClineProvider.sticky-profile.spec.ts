@@ -523,6 +523,171 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			expect(callsForApiConfigName.length).toBe(0)
 		})
 
+		it("does not activate the mode-default profile for a nameless child history item", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+
+			const historyItem: HistoryItem = {
+				id: "child-task-id",
+				number: 1,
+				ts: Date.now(),
+				task: "Nameless child",
+				tokensIn: 100,
+				tokensOut: 200,
+				cacheWrites: 0,
+				cacheReads: 0,
+				totalCost: 0.001,
+				mode: "code",
+				parentTaskId: "parent-task-id",
+			}
+
+			const activateCalls: string[] = []
+			vi.spyOn(provider, "activateProviderProfile").mockImplementation(async (args) => {
+				if ("name" in args) {
+					activateCalls.push(args.name)
+				}
+			})
+			const getModeConfigId = vi
+				.spyOn(provider.providerSettingsManager, "getModeConfigId")
+				.mockResolvedValue("mode-config-id")
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
+				{ name: "mode-preferred-profile", id: "mode-config-id", apiProvider: "anthropic" },
+			])
+			vi.spyOn(provider.providerSettingsManager, "getProfile").mockResolvedValue({
+				name: "mode-preferred-profile",
+				id: "mode-config-id",
+				apiProvider: "anthropic",
+			} as never)
+			vi.spyOn(provider.parallelManager, "getSession").mockReturnValue(undefined)
+			vi.spyOn(provider.parallelManager, "restoreSessionFromHistory").mockReturnValue({
+				sessionId: "child-task-id",
+				depth: 1,
+				manager: provider.parallelManager,
+			} as never)
+			vi.spyOn(provider.parallelManager, "conversationForSession").mockReturnValue(undefined)
+
+			await provider.createTaskWithHistoryItem(historyItem)
+
+			expect(getModeConfigId).not.toHaveBeenCalled()
+			expect(activateCalls).not.toContain("mode-preferred-profile")
+		})
+
+		it("activates the parent sticky profile for a nameless child instead of leftover global/mode default", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+
+			const historyItem: HistoryItem = {
+				id: "child-task-id",
+				number: 1,
+				ts: Date.now(),
+				task: "Nameless child",
+				tokensIn: 100,
+				tokensOut: 200,
+				cacheWrites: 0,
+				cacheReads: 0,
+				totalCost: 0.001,
+				mode: "code",
+				parentTaskId: "parent-task-id",
+			}
+
+			;(provider as any).clineStack = [
+				{
+					taskId: "parent-task-id",
+					instanceId: "parent-instance",
+					taskApiConfigName: "parent-profile",
+					taskApiModelId: "parent-model",
+					emit: vi.fn(),
+					abortTask: vi.fn(),
+				},
+			]
+
+			const activateCalls: string[] = []
+			vi.spyOn(provider, "activateProviderProfile").mockImplementation(async (args) => {
+				if ("name" in args) {
+					activateCalls.push(args.name)
+				}
+			})
+			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue("mode-config-id")
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
+				{ name: "mode-preferred-profile", id: "mode-config-id", apiProvider: "anthropic" },
+				{ name: "parent-profile", id: "parent-profile-id", apiProvider: "openai" },
+				{ name: "other-profile", id: "other-profile-id", apiProvider: "openai" },
+			])
+			vi.spyOn(provider.parallelManager, "getSession").mockReturnValue(undefined)
+			vi.spyOn(provider.parallelManager, "restoreSessionFromHistory").mockReturnValue({
+				sessionId: "child-task-id",
+				depth: 1,
+				manager: provider.parallelManager,
+			} as never)
+			vi.spyOn(provider.parallelManager, "conversationForSession").mockReturnValue(undefined)
+
+			await provider.createTaskWithHistoryItem(historyItem)
+
+			expect(activateCalls).toContain("parent-profile")
+			expect(activateCalls).not.toContain("mode-preferred-profile")
+			expect(activateCalls).not.toContain("other-profile")
+			expect(activateCalls[activateCalls.length - 1]).toBe("parent-profile")
+		})
+
+		it("activates a nameless child's own spawn-time profile instead of leftover global or parent", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+
+			const historyItem: HistoryItem = {
+				id: "child-task-id",
+				number: 1,
+				ts: Date.now(),
+				task: "Nameless child",
+				tokensIn: 100,
+				tokensOut: 200,
+				cacheWrites: 0,
+				cacheReads: 0,
+				totalCost: 0.001,
+				mode: "code",
+				parentTaskId: "parent-task-id",
+			}
+
+			;(provider as any).clineStack = [
+				{
+					taskId: "parent-task-id",
+					instanceId: "parent-instance",
+					taskApiConfigName: "parent-profile",
+					taskApiModelId: "parent-model",
+					emit: vi.fn(),
+					abortTask: vi.fn(),
+				},
+			]
+
+			const activateCalls: string[] = []
+			vi.spyOn(provider, "activateProviderProfile").mockImplementation(async (args) => {
+				if ("name" in args) {
+					activateCalls.push(args.name)
+				}
+			})
+			vi.spyOn(provider.providerSettingsManager, "getModeConfigId").mockResolvedValue("mode-config-id")
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
+				{ name: "mode-preferred-profile", id: "mode-config-id", apiProvider: "anthropic" },
+				{ name: "parent-profile", id: "parent-profile-id", apiProvider: "openai" },
+				{ name: "child-own-profile", id: "child-own-profile-id", apiProvider: "openai" },
+				{ name: "other-profile", id: "other-profile-id", apiProvider: "openai" },
+			])
+			vi.spyOn(provider.parallelManager, "getSession").mockReturnValue({
+				info: { workspacePath: "/repo" },
+				subagentMeta: { providerProfileName: "child-own-profile" },
+			} as never)
+			vi.spyOn(provider.parallelManager, "restoreSessionFromHistory").mockReturnValue({
+				sessionId: "child-task-id",
+				depth: 1,
+				manager: provider.parallelManager,
+				providerProfileName: "child-own-profile",
+			} as never)
+			vi.spyOn(provider.parallelManager, "conversationForSession").mockReturnValue(undefined)
+
+			await provider.createTaskWithHistoryItem(historyItem)
+
+			expect(activateCalls).toContain("child-own-profile")
+			expect(activateCalls).not.toContain("mode-preferred-profile")
+			expect(activateCalls).not.toContain("other-profile")
+			expect(activateCalls[activateCalls.length - 1]).toBe("child-own-profile")
+		})
+
 		it("should override mode-based config with task's apiConfigName", async () => {
 			await provider.resolveWebviewView(mockWebviewView)
 

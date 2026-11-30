@@ -1,5 +1,13 @@
 # Deeptask
 
+## 9.4.1
+
+### Patch Changes
+
+- Recycle the renderer document in-process when the panel goes blank, loses `#root`, freezes, or the JS heap crosses 512MB. Rewriting `webview.html` drops the V8 arena that `retainContextWhenHidden` otherwise keeps; the next `webviewDidLaunch` rehydrates from the compact host snapshot. Storage and model I/O stay full. Boot/teardown kinds (`unhydrated`, `pagehide`, `unload`) do not recycle.
+- Switching from an unrelated conversation onto a nameless subagent no longer keeps that other chat's globally-active provider or the restored mode's default. Own spawn-time identity first; parent is only the spawn default. Chrome does not fall back to leftover global.
+- Keep terminal ownership after a task ends. Clearing `taskId` used to reclassify those shells as background, so a later conversation's environment details consumed and cleared the unretrieved output. Environment details now read only the current task's terminals.
+
 ## 9.4.0
 
 ### Minor Changes
@@ -7,7 +15,12 @@
 - Stop listing idle stacked siblings as Parallel Live Tasks. `getLiveTasks()` still keeps cancelled/waiting chats for occupancy consumers, but environment details now filter with `taskOccupiesWorkspace()`, so a parked conversation in another window no longer ejects later work from the cwd.
 - Add `deeptask.selectConversation` and `vscode://deeptask.deeptask/selectConversation?id=` so self-wake can switch the left-rail chat by conversation or task id, then focus `#deeptask-chat-input`. Do not OCR-click the folder name; that starts a new chat.
 - Expose a stable `data-conversation-id` on left-rail conversation rows for automation.
+- Show the full user prompt in chat, history, and task headers, with a copy button on each user prompt. Do not truncate with an ellipsis.
+- Keep Force Continue on the conversation that owns the wait. A stacked sibling no longer steals the continue click.
+- Stop spawning an empty-conversation subagent when dispatching parallel children.
 - Ship `deeptask-self-wake` as a bundled skill template. Default trigger is `--on all-windows-closed` (fire only after every VSCodium window is gone). Agents copy the folder, change `--on` / `--task-id` / `--workspace`, and hang a daemon as another self-start entry. First launch seeds `~/.deeptask/skills/deeptask-self-wake/` and never overwrites a user copy.
+- Ship `deeptask-history-view` as a bundled skill. Agents search `taskHistory.json` and extract a capped `ui_messages.json` transcript through `history_view.py`; they must not `read_file` conversation JSON into the main session. First launch seeds `~/.deeptask/skills/deeptask-history-view/` and never overwrites a user copy. The same rule is injected into every system prompt as `HISTORY CONVERSATION LOOKUP`.
+- Inject `CONTEXT POISONING PREVENTION` into every system prompt: downsample images before `read_file`, bound log tails, and isolate batch image review in subagents.
 
 ## 9.3.9
 

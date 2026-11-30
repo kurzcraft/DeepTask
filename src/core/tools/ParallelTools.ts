@@ -359,22 +359,36 @@ export class DispatchSubagentsTool extends BaseTool<"dispatch_subagents"> {
 					if (!conversation) {
 						return
 					}
-					await manager.setActiveConversation(conversation.id)
+					// Focus the live child first. Activating the rail row before
+					// focusTask used to paint an empty chat when the child was not
+					// yet on clineStack / not yet in history (spawn is sync, but
+					// getTaskWithId is not). focusTask now re-stacks session.task.
 					await provider.focusTask(sessionId)
+					if (manager.getActiveConversationId() !== conversation.id) {
+						await manager.setActiveConversation(conversation.id)
+					}
 				} catch {
 					// Focusing is best-effort; never fail dispatch because of it.
 				}
 			}
 			if (spawned[0]) {
-				// Give the child conversation a tick to register in the rail.
-				await new Promise((resolve) => setTimeout(resolve, 150))
-				await jumpToSession(spawned[0].sessionId)
+				// attachSubagentConversation is synchronous; do not wait 150ms —
+				// a fast child can settle and be evicted in that window, and the
+				// subsequent history fallback then opens an empty conversation.
+				// Skip the jump when the child already settled: focusing a
+				// disposed/evicted Task paints the empty subagent chat.
+				const firstStatus = manager.getSession(spawned[0].sessionId)?.info?.status
+				if (firstStatus !== "completed" && firstStatus !== "cancelled" && firstStatus !== "error") {
+					await jumpToSession(spawned[0].sessionId)
+				}
 			}
 
 			// Track per-subagent completion to auto-advance the focused view.
+			// Await the jump (not just `done`) so a fast child cannot activate
+			// the parent rail before focusTask restacks the live parent.
 			const settledCount = { done: 0 }
 			const completionWatchers = spawned.map((s) =>
-				s.done.finally(() => {
+				s.done.finally(async () => {
 					settledCount.done += 1
 					if (settledCount.done < spawned.length) {
 						// Jump to the next still-running subagent.
@@ -383,21 +397,24 @@ export class DispatchSubagentsTool extends BaseTool<"dispatch_subagents"> {
 							return info?.status === "running"
 						})
 						if (nextRunning) {
-							void jumpToSession(nextRunning.sessionId)
+							await jumpToSession(nextRunning.sessionId)
 						}
 					} else {
-						// All finished: jump back to the parent task.
-						void (async () => {
-							try {
-								const parentConversation = manager.conversationForSession(task.taskId)
-								if (parentConversation) {
-									await manager.setActiveConversation(parentConversation.id)
-								}
-								await provider.focusTask(task.taskId)
-							} catch {
-								// best-effort
+						// All finished: jump back to the parent. Same order as
+						// jumpToSession — focus the live parent first so activating
+						// the rail row cannot paint an empty chat.
+						try {
+							await provider.focusTask(task.taskId)
+							const parentConversation = manager.conversationForSession(task.taskId)
+							if (
+								parentConversation &&
+								manager.getActiveConversationId() !== parentConversation.id
+							) {
+								await manager.setActiveConversation(parentConversation.id)
 							}
-						})()
+						} catch {
+							// best-effort
+						}
 					}
 				}),
 			)
@@ -407,7 +424,7 @@ export class DispatchSubagentsTool extends BaseTool<"dispatch_subagents"> {
 			// after that). Parent interrupt must NOT cancel children: they keep
 			// running, persist inbox results, and resume injects the final
 			// status instead of the interrupted placeholder.
-			const allSettled = Promise.allSettled(spawned.map((s) => s.done))
+			const allSettled = Promise.allSettled(completionWatchers)
 			while ((await raceWithTimeout(allSettled, 500)) === "timeout") {
 				if (task.abort) {
 					// Leave children running. Resume waits on waitForChildrenOf
@@ -416,7 +433,6 @@ export class DispatchSubagentsTool extends BaseTool<"dispatch_subagents"> {
 				}
 			}
 			await allSettled
-			void completionWatchers
 
 			const mergeNotes: string[] = []
 			if (workspaceService) {

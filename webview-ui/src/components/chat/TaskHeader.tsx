@@ -26,6 +26,7 @@ import { vscode } from "@src/utils/vscode"
 import Thumbnails from "../common/Thumbnails"
 
 import { TaskActions } from "./TaskActions"
+import { CopyUserPromptButton } from "./CopyUserPromptButton"
 import { ContextWindowProgress } from "./ContextWindowProgress"
 import { Mention } from "./Mention"
 import { TodoListDisplay } from "./TodoListDisplay"
@@ -131,20 +132,24 @@ const TaskHeader = ({
 
 					setIsTaskExpanded(!isTaskExpanded)
 				}}>
-				<div className="flex justify-between items-center gap-0">
-					<div className="flex items-center select-none grow min-w-0">
+				<div className="flex justify-between items-start gap-0">
+					<div className="flex items-start select-none grow min-w-0">
 						<div className="grow min-w-0">
 							{isTaskExpanded && <span className="font-bold">{t("chat:task.title")}</span>}
 							{!isTaskExpanded && (
-								<div className="flex items-center gap-2">
-									<SquarePen className="size-3 shrink-0" />
-									<span className="whitespace-nowrap overflow-hidden text-ellipsis">
+								<div className="flex items-start gap-2">
+									<SquarePen className="size-3 shrink-0 mt-0.5" />
+									{/* kilocode_change: never ellipsize the user prompt; wrap the full text. */}
+									<span
+										data-testid="user-prompt-text"
+										className="whitespace-pre-wrap break-words break-anywhere">
 										<Mention text={task.text} />
 									</span>
 								</div>
 							)}
 						</div>
-						<div className="flex items-center shrink-0 ml-2" onClick={(e) => e.stopPropagation()}>
+						<div className="flex items-center shrink-0 ml-2 gap-1" onClick={(e) => e.stopPropagation()}>
+							<CopyUserPromptButton text={task.text} />
 							<StandardTooltip content={isTaskExpanded ? t("chat:task.collapse") : t("chat:task.expand")}>
 								<button
 									onClick={() => setIsTaskExpanded(!isTaskExpanded)}
@@ -282,15 +287,10 @@ const TaskHeader = ({
 					<>
 						<div
 							ref={textContainerRef}
-							className="text-vscode-font-size overflow-y-auto break-words break-anywhere relative">
+							className="text-vscode-font-size break-words break-anywhere relative">
 							<div
 								ref={textRef}
-								className="overflow-auto max-h-80 whitespace-pre-wrap break-words break-anywhere cursor-text py-0.5"
-								style={{
-									display: "-webkit-box",
-									WebkitLineClamp: "unset",
-									WebkitBoxOrient: "vertical",
-								}}>
+								className="whitespace-pre-wrap break-words break-anywhere cursor-text py-0.5">
 								<Mention text={task.text} />
 							</div>
 						</div>

@@ -7,10 +7,12 @@ import type OpenAI from "openai"
  * @returns Support note string
  */
 function getReadFileSupportsNote(supportsImages: boolean): string {
+	const poisonGuard =
+		" Never dump a large EXTRA/output log or original image into the main session: check size first; logs use a bounded line-range window (typically last 80-200 lines, under ~200KB / ~400 lines); images >250KB or long edge >1400px must be downsampled first; main session at most 1-2 images per turn."
 	if (supportsImages) {
-		return `Supports text extraction from PDF and DOCX files. Automatically processes and returns image files (PNG, JPG, JPEG, GIF, BMP, SVG, WEBP, ICO, AVIF) for visual analysis. May not handle other binary files properly.`
+		return `Supports text extraction from PDF and DOCX files. Automatically processes and returns image files (PNG, JPG, JPEG, GIF, BMP, SVG, WEBP, ICO, AVIF) for visual analysis. May not handle other binary files properly.${poisonGuard}`
 	}
-	return `Supports text extraction from PDF and DOCX files, but may not handle other binary files properly.`
+	return `Supports text extraction from PDF and DOCX files, but may not handle other binary files properly.${poisonGuard}`
 }
 
 /**

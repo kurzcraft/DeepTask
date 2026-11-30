@@ -170,6 +170,10 @@ export function isNonBlockingAsk(ask: ClineAsk): ask is NonBlockingAsk {
  * - `codebase_search_result`: Results from searching the codebase
  */
 export const clineSays = [
+	// kilocode_change: the first stored row of a conversation is say:"task".
+	// Display projection must keep that prompt verbatim; omitting it from the
+	// union made `say === "task"` a TS2367 dead comparison.
+	"task",
 	"error",
 	"api_req_started",
 	"api_req_finished",

@@ -316,6 +316,33 @@ describe("getEnvironmentDetails", () => {
 		expect(mockInactiveTerminal.cleanCompletedProcessQueue).toHaveBeenCalled()
 	})
 
+	it("does not consume background terminals from another conversation", async () => {
+		const foreignProcess = {
+			command: "foreign command",
+			getUnretrievedOutput: vi.fn().mockReturnValue("foreign output"),
+		}
+		const foreignTerminal = {
+			id: "foreign-terminal",
+			getLastCommand: vi.fn().mockReturnValue("foreign command"),
+			getProcessesWithOutput: vi.fn().mockReturnValue([foreignProcess]),
+			cleanCompletedProcessQueue: vi.fn(),
+			getCurrentWorkingDirectory: vi.fn().mockReturnValue("/foreign"),
+		} as MockTerminal
+
+		;(TerminalRegistry.getTerminals as Mock).mockReturnValue([])
+		;(TerminalRegistry.getBackgroundTerminals as Mock).mockReturnValue([foreignTerminal])
+
+		const result = await getEnvironmentDetails(mockCline as Task)
+
+		expect(result).not.toContain("foreign output")
+		expect(result).not.toContain("foreign-terminal")
+		expect(foreignProcess.getUnretrievedOutput).not.toHaveBeenCalled()
+		expect(foreignTerminal.cleanCompletedProcessQueue).not.toHaveBeenCalled()
+		expect(TerminalRegistry.getBackgroundTerminals).not.toHaveBeenCalled()
+		expect(TerminalRegistry.getTerminals).toHaveBeenCalledWith(true, mockTaskId)
+		expect(TerminalRegistry.getTerminals).toHaveBeenCalledWith(false, mockTaskId)
+	})
+
 	it("should include working directory for terminals", async () => {
 		const mockActiveTerminal = {
 			id: "terminal-1",

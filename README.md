@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.4.0</strong></a>
+  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.4.1</strong></a>
   ·
   <a href="#三分钟开始">快速开始</a>
   ·
@@ -35,7 +35,9 @@
   <a href="#架构与可信度">架构</a>
 </p>
 
-> **Deeptask 9.4.0** 环境详情不再把空闲 stacked sibling 标成 Parallel Live Tasks；自唤醒用 `deeptask.selectConversation` / `vscode://deeptask.deeptask/selectConversation?id=` 按对话 ID 切左轨，禁止 OCR 点文件夹名。内置 `deeptask-self-wake` 范本：默认全部 VSCodium 窗口关闭后才拉起指定对话，agent 可复制该 skill 改触发条件与对话 ID 做成其他自启动入口。证伪：空闲 sibling 仍出现在 Parallel Live Tasks；有窗仍触发自唤醒；安装后无 `selectConversation` 或无 bundled `deeptask-self-wake`。
+> **Deeptask 9.4.1** 灰屏时就地回收渲染文档：空白、丢 `#root`、freeze、或 JS 堆 ≥512MB 时重写 `webview.html`，丢掉 `retainContextWhenHidden` 一直留着的 V8 堆；下次 `webviewDidLaunch` 从 compact 快照重水合。存储与模型 I/O 仍是全文。从其他对话切到无名子代理时，不再带上刚离开那份全局提供商或模式默认；自身派发身份优先，父级只是派发默认。任务结束后仍保留终端归属，后来者的环境详情不再把别人的未读输出当 background 清掉。证伪：长跑灰屏后不重写 html；回收后又灌全量转录；切到无名子代理仍显示刚离开对话的提供商；后开对话吃掉前一对话的终端输出。
+>
+> **9.4.0** 环境详情不再把空闲 stacked sibling 标成 Parallel Live Tasks；自唤醒用 `deeptask.selectConversation` / `vscode://deeptask.deeptask/selectConversation?id=` 按对话 ID 切左轨。聊天/历史/任务头展示完整用户提示词并带复制按钮；强制继续只作用于当前等待的对话；派并行子代理不再开空对话。内置 `deeptask-self-wake` 与 `deeptask-history-view`。系统提示词注入 `HISTORY CONVERSATION LOOKUP` 与 `CONTEXT POISONING PREVENTION`。
 >
 > **9.3.9** native 待办绑定 `EXTRA/task` Markdown（`bind_task_progress`），聊天显示「已绑定」而非「已更新」；light 文件改写后 native 回退已绑定路径刷新。折叠 command/MCP 后再投影：折叠后的 command 停在 8k 尾 / 历史 120 字。
 >
@@ -175,17 +177,17 @@ Deeptask 选择寄生在 VSCodium 里而不是做成独立软件，是刻意为�
 
 ## 三分钟开始
 
-1. 从 [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest) 下载 `deeptask-9.4.0.vsix`。
+1. 从 [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest) 下载 `deeptask-9.4.1.vsix`。
 2. 安装到 VSCodium：
 
     ```bash
-    codium --install-extension ./deeptask-9.4.0.vsix --force
+    codium --install-extension ./deeptask-9.4.1.vsix --force
     ```
 
     或安装到 VS Code：
 
     ```bash
-    code --install-extension ./deeptask-9.4.0.vsix --force
+    code --install-extension ./deeptask-9.4.1.vsix --force
     ```
 
 3. 打开 Deeptask 设置，选择 **OpenAI Compatible**，填写 API Base URL、API Key 和模型 ID。

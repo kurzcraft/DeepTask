@@ -4,6 +4,7 @@ import fs from "fs/promises"
 import EventEmitter from "events"
 import { CoalesceLatestWork } from "./helpers/coalesceLatestWork" // kilocode_change
 import { clineMessagesSnapshotCursor, shouldPostClineMessages } from "./helpers/clineMessagesSnapshot" // kilocode_change
+import { shouldRecycleWebviewFromSensor } from "./helpers/recycleWebview" // kilocode_change
 import { IncrementalImageOmitter } from "../../shared/incrementalImageOmit" // kilocode_change
 
 import { Anthropic } from "@anthropic-ai/sdk"
@@ -262,6 +263,46 @@ export class ClineProvider
 	public invalidatePostedClineMessagesCursor(): void {
 		this.lastPostedClineMessagesCursor = undefined
 		this.incrementalImageOmitter.invalidate()
+	}
+
+	/**
+	 * Drop the renderer document and rehydrate from the compact host snapshot.
+	 * Restart lasts because it destroys the V8 arena; long-run never does
+	 * (`retainContextWhenHidden`). Rewriting `webview.html` is the in-process
+	 * equivalent. Storage and model I/O stay full.
+	 */
+	private webviewRecycleInFlight = false
+	private lastWebviewRecycleAt = 0
+	private static readonly WEBVIEW_RECYCLE_COOLDOWN_MS = 30_000
+
+	public async recycleWebviewDocument(): Promise<boolean> {
+		const view = this.view
+		if (!view?.webview) {
+			return false
+		}
+		const now = Date.now()
+		if (this.webviewRecycleInFlight || now - this.lastWebviewRecycleAt < ClineProvider.WEBVIEW_RECYCLE_COOLDOWN_MS) {
+			return false
+		}
+		this.webviewRecycleInFlight = true
+		this.lastWebviewRecycleAt = now
+		try {
+			const html =
+				this.contextProxy.extensionMode === vscode.ExtensionMode.Development
+					? await this.getHMRHtmlContent(view.webview)
+					: await this.getHtmlContent(view.webview)
+			this.isViewLaunched = false
+			this.invalidatePostedClineMessagesCursor()
+			view.webview.html = html
+			return true
+		} catch (error) {
+			this.log(
+				`[recycleWebviewDocument] failed: ${error instanceof Error ? error.message : String(error)}`,
+			)
+			return false
+		} finally {
+			this.webviewRecycleInFlight = false
+		}
 	}
 	// kilocode_change end
 	private recentTasksCache?: string[]
@@ -923,6 +964,9 @@ export class ClineProvider
 
 	public ingestRuntimeSensor(values?: Record<string, unknown>) {
 		void this.runtimeSensor?.ingestWebview(values)
+		if (shouldRecycleWebviewFromSensor(values)) {
+			void this.recycleWebviewDocument()
+		}
 	}
 	// kilocode_change end
 
@@ -1064,7 +1108,9 @@ export class ClineProvider
 
 	/** Inserts a live subagent without making it the focused current task. */
 	async addBackgroundClineToStack(task: Task) {
-		this.clineStack.unshift(task)
+		if (!this.clineStack.some((candidate) => candidate.taskId === task.taskId)) {
+			this.clineStack.unshift(task)
+		}
 		await this.performPreparationTasks(task)
 		const state = await this.getState()
 		if (!state || typeof state.mode !== "string") {
@@ -1396,8 +1442,8 @@ export class ClineProvider
 	 * (history parent cwd, UI focus, leftover dispatch claims).
 	 */
 	private async bindTaskToAssignedWorkspace(task: Task): Promise<void> {
-		const session = this.parallelManager.getSession(task.taskId)
-		const conversation = this.parallelManager.conversationForSession(task.taskId)
+		const session = this.parallelManager.getSession?.(task.taskId)
+		const conversation = this.parallelManager.conversationForSession?.(task.taskId)
 		const assigned = resolveAssignedWorkspacePath({
 			taskId: task.taskId,
 			isSubagent: Boolean(task.subagent),
@@ -1808,10 +1854,92 @@ export class ClineProvider
 		await this.removeClineFromStack()
 	}
 
+	/**
+	 * kilocode_change: resolve the PARENT conversation's sticky profile for a
+	 * child/subagent that never persisted its own. Parent is the spawn default,
+	 * not the pollution source — the leftover globally-active provider from an
+	 * unrelated conversation is.
+	 */
+	private resolveParentStickyProfile(child: {
+		parentTaskId?: string
+		parentTask?: Task
+	}): { apiConfigName?: string; apiModelId?: string } {
+		const liveParent =
+			child.parentTask ?? this.clineStack.find((task) => task.taskId === child.parentTaskId)
+		if (liveParent?.taskApiConfigName) {
+			return {
+				apiConfigName: liveParent.taskApiConfigName,
+				apiModelId: liveParent.taskApiModelId,
+			}
+		}
+		const parentId = child.parentTaskId ?? liveParent?.taskId
+		if (!parentId) {
+			return {}
+		}
+		const parentHistory = (this.getGlobalState("taskHistory") ?? []).find((item) => item.id === parentId)
+		return {
+			apiConfigName: parentHistory?.apiConfigName,
+			apiModelId: parentHistory?.apiModelId,
+		}
+	}
+
+	/**
+		* kilocode_change: chrome/display name for the focused conversation.
+		* Own sticky or spawn-time name first; parent is only the spawn default
+		* for a nameless child. Callers must not treat a missing name as permission
+		* to show the leftover globally-active provider from an unrelated chat.
+		*/
+	private resolveFocusedStickyProfileName(task: {
+		taskApiConfigName?: string
+		subagent?: { providerProfileName?: string }
+		parentTaskId?: string
+		parentTask?: Task
+	}): string | undefined {
+		return (
+			task.taskApiConfigName ??
+			task.subagent?.providerProfileName ??
+			this.resolveParentStickyProfile(task).apiConfigName
+		)
+	}
+
+	/**
+		* kilocode_change: a history child/subagent without its own sticky profile
+	 * must inherit the PARENT's saved profile before mode-default activation.
+	 * Otherwise createTaskWithHistoryItem adopts the globally active provider
+	 * (whatever unrelated conversation the user just left) or the restored
+	 * mode's default profile. Capture the live parent first: removeClineFromStack
+	 * may evict it before Task construction.
+	 */
+	private inheritStickyProfileForHistoryChild(
+		historyItem: HistoryItem & { parentTask?: Task },
+	): void {
+		if (historyItem.apiConfigName || (!historyItem.parentTaskId && !historyItem.parentTask)) {
+			return
+		}
+		// Own spawn-time identity first. Parent lookup is only the spawn default
+		// for a child that never persisted; it must not be confused with the
+		// leftover globally-active provider from an unrelated conversation.
+		const ownName = this.parallelManager?.getSession?.(historyItem.id)?.subagentMeta?.providerProfileName
+		if (ownName) {
+			historyItem.apiConfigName = ownName
+			return
+		}
+		const inherited = this.resolveParentStickyProfile(historyItem)
+		if (inherited.apiConfigName) {
+			historyItem.apiConfigName = inherited.apiConfigName
+			historyItem.apiModelId ??= inherited.apiModelId
+		}
+	}
+
 	public async createTaskWithHistoryItem(
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
 		options?: { startTask?: boolean; keepRunningTask?: boolean }, // kilocode_change
 	) {
+		// kilocode_change: seed a nameless child from its parent BEFORE stack
+		// mutation / mode-default activation, so switching from an unrelated
+		// conversation cannot leak that conversation's provider into the child.
+		this.inheritStickyProfileForHistoryChild(historyItem)
+
 		// Check if we're rehydrating the current task to avoid flicker
 		const currentTask = this.getCurrentTask()
 		const isRehydratingCurrentTask = currentTask && currentTask.taskId === historyItem.id
@@ -1895,7 +2023,11 @@ export class ClineProvider
 			// since the task's specific provider profile will override it anyway.
 			// kilocode_change: evolving to a newer copy must not activate that
 			// copy's stale sticky profile.
-			if (!historyItem.apiConfigName && !preserveProviderOnEvolveUpgrade) {
+			// kilocode_change: a child/subagent without a sticky name must NOT
+			// activate the restored mode's default profile — that global write
+			// is the previous (unrelated) conversation's provider leaking in.
+			const isChildHistory = Boolean(historyItem.parentTaskId || historyItem.parentTask)
+			if (!historyItem.apiConfigName && !preserveProviderOnEvolveUpgrade && !isChildHistory) {
 				const savedConfigId = await this.providerSettingsManager.getModeConfigId(historyItem.mode)
 				const listApiConfig = await this.providerSettingsManager.listConfig()
 
@@ -2001,6 +2133,7 @@ export class ClineProvider
 						parentTaskId: historyItem.parentTaskId,
 						label: historyItem.task,
 						workspacePath: historyItem.workspace,
+						providerProfileName: historyItem.apiConfigName,
 					})
 				: undefined)
 		const subagentDescriptor = restoredSubagentDescriptor
@@ -2008,8 +2141,11 @@ export class ClineProvider
 			// Rebind routing to the rehydrated instance so messages land in the
 			// live conversation; keep the original depth/identity fields.
 			subagentDescriptor.manager ??= this.parallelManager
+			if (historyItem.apiConfigName && !subagentDescriptor.providerProfileName) {
+				subagentDescriptor.providerProfileName = historyItem.apiConfigName
+			}
 		}
-		const sessionWorkspacePath = this.parallelManager.getSession(historyItem.id)?.info.workspacePath
+		const sessionWorkspacePath = this.parallelManager.getSession(historyItem.id)?.info?.workspacePath
 		const conversationWorkspacePath = this.parallelManager.conversationForSession(historyItem.id)?.workspacePath
 		const assignedWorkspacePath = resolveAssignedWorkspacePath({
 			taskId: historyItem.id,
@@ -2613,6 +2749,12 @@ export class ClineProvider
 		activate: boolean = true,
 	): Promise<string | undefined> {
 		try {
+			// kilocode_change start: capture the originating conversation BEFORE
+			// any await. An in-flight model/profile upsert from conversation A
+			// used to finish after the user focused a subagent and then write
+			// A's provider into that subagent (cross-conversation pollution).
+			const focusedTaskAtEntry = this.resolveStickyTaskTarget()
+			// kilocode_change end
 			// TODO: Do we need to be calling `activateProfile`? It's not
 			// clear to me what the source of truth should be; in some cases
 			// we rely on the `ContextProxy`'s data store and in other cases
@@ -2622,35 +2764,30 @@ export class ClineProvider
 
 			if (activate) {
 				const { mode } = await this.getState()
+				const listApiConfigMeta = await this.providerSettingsManager.listConfig()
+				// kilocode_change start: only rewrite the global/UI provider when
+				// focus is still on the conversation that initiated this upsert.
+				const focusHeld = this.resolveStickyTaskTarget() === focusedTaskAtEntry
 
-				// These promises do the following:
-				// 1. Adds or updates the list of provider profiles.
-				// 2. Sets the current provider profile.
-				// 3. Sets the current mode's provider profile.
-				// 4. Copies the provider settings to the context.
-				//
-				// Note: 1, 2, and 4 can be done in one `ContextProxy` call:
-				// this.contextProxy.setValues({ ...providerSettings, listApiConfigMeta: ..., currentApiConfigName: ... })
-				// We should probably switch to that and verify that it works.
-				// I left the original implementation in just to be safe.
-				await Promise.all([
-					this.updateGlobalState("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
-					this.updateGlobalState("currentApiConfigName", name),
-					this.providerSettingsManager.setModeConfig(mode, id),
-					this.contextProxy.setProviderSettings(providerSettings),
-				])
+				if (focusHeld) {
+					await Promise.all([
+						this.updateGlobalState("listApiConfigMeta", listApiConfigMeta),
+						this.updateGlobalState("currentApiConfigName", name),
+						this.providerSettingsManager.setModeConfig(mode, id),
+						this.contextProxy.setProviderSettings(providerSettings),
+					])
 
-				// kilocode_change start
-				// Route every live-task client update through Task.updateApiConfiguration.
-				// Direct assignment here used to replace credentials underneath an active
-				// stream before the request-boundary deferral could protect it.
-				await TelemetryService.instance.updateIdentity(providerSettings.kilocodeToken ?? "")
+					await TelemetryService.instance.updateIdentity(providerSettings.kilocodeToken ?? "")
+					this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
+				} else {
+					await this.updateGlobalState("listApiConfigMeta", listApiConfigMeta)
+					if (focusedTaskAtEntry) {
+						focusedTaskAtEntry.updateApiConfiguration(providerSettings)
+					}
+				}
 
-				this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
+				await this.persistStickyProviderProfileToCurrentTask(name, focusedTaskAtEntry)
 				// kilocode_change end
-
-				// Keep the current task's sticky provider profile in sync with the newly-activated profile.
-				await this.persistStickyProviderProfileToCurrentTask(name)
 			} else {
 				// kilocode_change start
 				// A non-activating upsert can still target the *currently active* profile
@@ -2732,7 +2869,10 @@ export class ClineProvider
 	}
 	// kilocode_change end
 
-	private async persistStickyProviderProfileToCurrentTask(apiConfigName: string): Promise<void> {
+	private async persistStickyProviderProfileToCurrentTask(
+		apiConfigName: string,
+		task: Task | undefined = this.resolveStickyTaskTarget(),
+	): Promise<void> {
 		// kilocode_change: parallel conversations
 		// The sticky profile/model must follow the conversation the user is
 		// configuring, not the stack top (which can be a background task).
@@ -2741,7 +2881,9 @@ export class ClineProvider
 		// for -- the previous `?? getCurrentTask()` fallback polluted the
 		// stack-top background conversation's sticky memory when the user
 		// picked a provider in a brand-new conversation.
-		const task = this.resolveStickyTaskTarget()
+		// Callers that captured the originating task BEFORE an await must pass
+		// it in: re-resolving after a conversation switch would write the
+		// in-flight profile onto the newly focused chat (e.g. a subagent).
 		if (!task) {
 			return
 		}
@@ -2751,8 +2893,12 @@ export class ClineProvider
 			// been persisted into taskHistory (it will be captured on the next save).
 			task.setTaskApiConfigName(apiConfigName)
 			// kilocode_change: model-level stickiness so two conversations on
-			// the same profile can hold different models.
-			task.setTaskApiModelId(task.apiConfiguration ? getModelId(task.apiConfiguration) : undefined)
+			// the same profile can hold different models. Guard the call: test
+			// doubles and partial Task-like objects may omit the setter, and a
+			// throw here used to skip the history write entirely.
+			if (typeof task.setTaskApiModelId === "function") {
+				task.setTaskApiModelId(task.apiConfiguration ? getModelId(task.apiConfiguration) : undefined)
+			}
 
 			const history = this.getGlobalState("taskHistory") ?? []
 			const taskHistoryItem = history.find((item) => item.id === task.taskId)
@@ -2864,41 +3010,46 @@ export class ClineProvider
 
 		const persistModeConfig = options?.persistModeConfig ?? true
 		const persistTaskHistory = options?.persistTaskHistory ?? true
+		const listApiConfigMeta = await this.providerSettingsManager.listConfig()
+		const focusedTaskNow = this.resolveStickyTaskTarget()
+		const focusHeld = focusedTaskNow === focusedTaskAtEntry
 
-		// See `upsertProviderProfile` for a description of what this is doing.
-		await Promise.all([
-			this.contextProxy.setValue("listApiConfigMeta", await this.providerSettingsManager.listConfig()),
-			this.contextProxy.setValue("currentApiConfigName", name),
-			this.contextProxy.setProviderSettings(providerSettings),
-		])
+		// kilocode_change start: a user-initiated activation that finishes after
+		// the user switched to another conversation (typically a subagent) must
+		// not rewrite the global/UI provider. Restoration (persistTaskHistory
+		// false) still writes global state because that IS the focused chat.
+		if (focusHeld || !persistTaskHistory) {
+			await Promise.all([
+				this.contextProxy.setValue("listApiConfigMeta", listApiConfigMeta),
+				this.contextProxy.setValue("currentApiConfigName", name),
+				this.contextProxy.setProviderSettings(providerSettings),
+			])
+		} else {
+			await this.contextProxy.setValue("listApiConfigMeta", listApiConfigMeta)
+			if (focusedTaskAtEntry) {
+				focusedTaskAtEntry.updateApiConfiguration(providerSettings)
+			}
+		}
 
 		const { mode } = await this.getState()
 
-		if (id && persistModeConfig) {
+		if (id && persistModeConfig && focusHeld) {
 			await this.providerSettingsManager.setModeConfig(mode, id)
 		}
 
-		// kilocode_change start: verify focus did not drift across the awaits.
-		// Only mutate the handler of the task that was focused when the user
-		// initiated the switch; a conversation created meanwhile gets its own
-		// configuration from task creation, not from this stale activation.
-		const focusedTaskNow = this.resolveStickyTaskTarget()
-		if (focusedTaskNow === focusedTaskAtEntry) {
-			// Change the provider for the current task.
+		if (focusHeld) {
 			this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
+		}
 
-			// Update the current task's sticky provider profile, unless this activation is
-			// being used purely as a non-persisting restoration (e.g., reopening a task from history).
-			if (persistTaskHistory) {
-				await this.persistStickyProviderProfileToCurrentTask(name)
-			}
+		if (persistTaskHistory) {
+			await this.persistStickyProviderProfileToCurrentTask(name, focusedTaskAtEntry)
 		}
 		// kilocode_change end
 
 		await this.postStateToWebview()
 		await TelemetryService.instance.updateIdentity(providerSettings.kilocodeToken ?? "") // kilocode_change
 
-		if (providerSettings.apiProvider) {
+		if (providerSettings.apiProvider && (focusHeld || !persistTaskHistory)) {
 			this.emit(RooCodeEventName.ProviderProfileChanged, { name, provider: providerSettings.apiProvider })
 		}
 	}
@@ -3663,9 +3814,26 @@ export class ClineProvider
 		this.kiloCodeTaskHistorySizeForTelemetryOnly = taskHistory.length
 		// kilocode_change end
 
+		// kilocode_change start: chat chrome follows the focused conversation's
+		// sticky provider, not the leftover global profile from the previous
+		// conversation. Switching onto a subagent used to keep showing (and
+		// later persist) the other conversation's provider until restore
+		// finished — or forever when the child had no saved name yet.
+		const focusedChatTask = this.pendingNewConversation ? undefined : this.getFocusedChatTask()
+		// A focused nameless child must never inherit leftover global chrome
+		// from the unrelated conversation just left. Own/parent first; if
+		// neither exists, leave the name unset rather than showing other-profile.
+		const postedApiConfiguration = focusedChatTask
+			? (focusedChatTask.apiConfiguration ?? apiConfiguration)
+			: apiConfiguration
+		const postedApiConfigName = focusedChatTask
+			? this.resolveFocusedStickyProfileName(focusedChatTask)
+			: currentApiConfigName
+		// kilocode_change end
+
 		return {
 			version: this.context.extension?.packageJSON?.version ?? "",
-			apiConfiguration,
+			apiConfiguration: postedApiConfiguration,
 			customInstructions,
 			alwaysAllowReadOnly: alwaysAllowReadOnly ?? true,
 			alwaysAllowReadOnlyOutsideWorkspace: alwaysAllowReadOnlyOutsideWorkspace ?? true,
@@ -3717,7 +3885,11 @@ export class ClineProvider
 						}
 					})()),
 			currentTaskTodos: this.pendingNewConversation ? [] : this.getFocusedChatTask()?.todoList || [],
-			// kilocode_change start
+			// kilocode_change start: ChatView force-continue/cancel must follow the
+			// focused conversation's live loop, not an answered-ask transcript shape.
+			isActivelyRunning: this.pendingNewConversation
+				? false
+				: this.isTaskLoopLiveForRail(this.getFocusedChatTask() ?? {}),
 			// Visible message queues are disabled. Do not expose stale queue state to
 			// ChatView; user input is routed through direct askResponse/terminal paths.
 			messageQueue: [],
@@ -3756,7 +3928,7 @@ export class ClineProvider
 			fuzzyMatchThreshold: fuzzyMatchThreshold ?? 1.0,
 			mcpEnabled: true, // kilocode_change: always true
 			enableMcpServerCreation: enableMcpServerCreation ?? true,
-			currentApiConfigName: currentApiConfigName ?? "default",
+			currentApiConfigName: postedApiConfigName ?? "default",
 			listApiConfigMeta: listApiConfigMeta ?? [],
 			pinnedApiConfigs: pinnedApiConfigs ?? {},
 			mode: mode ?? defaultModeSlug,
@@ -4479,7 +4651,14 @@ export class ClineProvider
 		if (!sessionId) {
 			return undefined
 		}
-		return this.clineStack.find((task) => task.taskId === sessionId || task.subagent?.sessionId === sessionId)
+		return (
+			this.clineStack.find((task) => task.taskId === sessionId || task.subagent?.sessionId === sessionId) ??
+			// A settled/fast subagent may already have been evicted from clineStack
+			// while its ParallelManager session still holds the live Task. Falling
+			// back to the stack top here would paint the parent; returning undefined
+			// paints an empty chat. Bind the session Task so auto-jump cannot blank.
+			this.parallelManager.getSession?.(sessionId)?.task
+		)
 	}
 
 	// kilocode_change start: active command tracking for webview restore
@@ -4553,33 +4732,68 @@ export class ClineProvider
 
 	// kilocode_change start: parallel conversations
 	public async focusTask(taskId: string): Promise<void> {
-		const index = this.clineStack.findIndex((task) => task.taskId === taskId || task.subagent?.sessionId === taskId)
+		let index = this.clineStack.findIndex((task) => task.taskId === taskId || task.subagent?.sessionId === taskId)
 		if (index === -1) {
-			const { historyItem } = await this.getTaskWithId(taskId)
-			await this.createTaskWithHistoryItem(historyItem, { keepRunningTask: true })
-			const boundAfterCreate = this.parallelManager.conversationForSession(taskId)
-			if (boundAfterCreate) {
-				await this.parallelManager.setActiveConversation(boundAfterCreate.id)
+			const live = this.parallelManager?.getSession?.(taskId)?.task
+			if (live && (live.taskId === taskId || live.subagent?.sessionId === taskId)) {
+				if (!this.clineStack.some((task) => task.taskId === live.taskId)) {
+					this.clineStack.unshift(live)
+				}
+				index = this.clineStack.findIndex(
+					(task) => task.taskId === taskId || task.subagent?.sessionId === taskId,
+				)
 			}
-			// kilocode_change start: per-session profile stickiness
-			// A task rebuilt from history adopts its own saved provider profile.
-			await this.restoreFocusedTaskProviderProfile()
-			// kilocode_change: per-session MODE stickiness on the rebuild path too —
-			// without this the mode selector kept the previous conversation's mode
-			// after reopening a stopped subagent conversation from history.
-			await this.restoreFocusedTaskMode()
-			// kilocode_change end
-			await this.postStateToWebview()
-			// kilocode_change: restore the focused conversation's live-command
-			// controls (Continue/Terminate) after the task-switch reset cleared
-			// them; without the replay the user cannot control a still-running
-			// command after switching conversations and back.
-			this.replayFocusedTaskLiveCommands()
-			await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
-			// kilocode_change: postStateToWebview() already schedules exactly one
-			// parallelManager.broadcast(); awaiting a second one here doubled the
-			// worktree-prune + git-scan cost on every conversation switch.
-			return
+		}
+		if (index === -1) {
+			try {
+				const { historyItem } = await this.getTaskWithId(taskId)
+				await this.createTaskWithHistoryItem(historyItem, { keepRunningTask: true })
+				const boundAfterCreate = this.parallelManager.conversationForSession(taskId)
+				if (boundAfterCreate) {
+					await this.parallelManager.setActiveConversation(boundAfterCreate.id)
+				}
+				// kilocode_change start: per-session profile stickiness
+				// A task rebuilt from history adopts its own saved provider profile.
+				await this.restoreFocusedTaskProviderProfile()
+				// kilocode_change: per-session MODE stickiness on the rebuild path too —
+				// without this the mode selector kept the previous conversation's mode
+				// after reopening a stopped subagent conversation from history.
+				await this.restoreFocusedTaskMode()
+				// kilocode_change end
+				await this.postStateToWebview()
+				// kilocode_change: restore the focused conversation's live-command
+				// controls (Continue/Terminate) after the task-switch reset cleared
+				// them; without the replay the user cannot control a still-running
+				// command after switching conversations and back.
+				this.replayFocusedTaskLiveCommands()
+				await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
+				// kilocode_change: postStateToWebview() already schedules exactly one
+				// parallelManager.broadcast(); awaiting a second one here doubled the
+				// worktree-prune + git-scan cost on every conversation switch.
+				return
+			} catch (error) {
+				// Auto-jump after dispatch used to land here: the child was not on
+				// the stack yet (or had already been evicted after a fast settle)
+				// and history was not persisted, so getTaskWithId threw. The
+				// caller had already activated the conversation, and the chat
+				// painted empty. Keep the rail row focused so getFocusedChatTask
+				// can still bind the in-memory session Task.
+				const detail = error instanceof Error ? error.message : String(error)
+				this.log(`[focusTask] Task ${taskId} is not on the stack and history is unavailable: ${detail}`)
+				const bound = this.parallelManager.conversationForSession(taskId)
+				if (bound) {
+					await this.parallelManager.setActiveConversation(bound.id)
+				}
+				// Even when history is missing, a live session Task may now be
+				// focusable. Restore its own/parent sticky profile so the chrome
+				// does not keep the leftover provider from the chat just left.
+				await this.restoreFocusedTaskProviderProfile()
+				await this.restoreFocusedTaskMode()
+				await this.postStateToWebview()
+				this.replayFocusedTaskLiveCommands()
+				await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
+				return
+			}
 		}
 		if (index !== this.clineStack.length - 1) {
 			const [task] = this.clineStack.splice(index, 1)
@@ -4633,14 +4847,33 @@ export class ClineProvider
 		if (!taskAtEntry) {
 			return
 		}
-		const savedName = await taskAtEntry.getTaskApiConfigName()
+		let savedName = await taskAtEntry.getTaskApiConfigName()
 		// kilocode_change: model-level stickiness. Two conversations can share
 		// one provider profile while using different models; restoring by name
 		// alone silently moved the refocused conversation onto whichever model
 		// the other conversation last selected inside that profile.
-		const savedModelId = taskAtEntry.taskApiModelId
+		let savedModelId = taskAtEntry.taskApiModelId
+		// A nameless child/subagent used to return here, leaving the globally
+		// active provider from the *previous* (unrelated) conversation in place.
+		// Prefer the child's own spawn-time identity; parent is only the spawn
+		// default when the child never persisted a name of its own.
 		if (!savedName) {
-			return
+			const ownName = taskAtEntry.subagent?.providerProfileName
+			if (ownName) {
+				savedName = ownName
+				taskAtEntry.setTaskApiConfigName(ownName)
+			} else {
+				const inherited = this.resolveParentStickyProfile(taskAtEntry)
+				if (!inherited.apiConfigName) {
+					return
+				}
+				savedName = inherited.apiConfigName
+				savedModelId ??= inherited.apiModelId
+				taskAtEntry.setTaskApiConfigName(savedName)
+				if (inherited.apiModelId && !taskAtEntry.taskApiModelId) {
+					taskAtEntry.setTaskApiModelId(inherited.apiModelId)
+				}
+			}
 		}
 		// Re-check focus after the await: the user may have switched to a
 		// different conversation while the saved name was loading.

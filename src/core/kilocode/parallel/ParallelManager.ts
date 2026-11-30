@@ -167,10 +167,16 @@ export class ParallelManager {
 		parentTaskId: string
 		label?: string
 		workspacePath?: string
+		/** Sticky profile to seed so a nameless history child does not adopt
+		 * the globally active (previous-conversation) provider on resume. */
+		providerProfileName?: string
 	}): Task["subagent"] | undefined {
 		const existing = this.getSession(input.taskId)
 		if (existing?.subagentMeta) {
 			existing.subagentMeta.manager ??= this
+			if (input.providerProfileName && !existing.subagentMeta.providerProfileName) {
+				existing.subagentMeta.providerProfileName = input.providerProfileName
+			}
 			return existing.subagentMeta
 		}
 		const conversation = this.conversationForSession(input.taskId)
@@ -189,6 +195,7 @@ export class ParallelManager {
 			sessionId: input.taskId,
 			depth: 1,
 			manager: this,
+			providerProfileName: input.providerProfileName,
 		}
 		this.sessions.set(input.taskId, {
 			info,
@@ -321,7 +328,13 @@ export class ParallelManager {
 		state.task = child
 		state.info.taskId = child.taskId
 		if (typeof this.provider.addBackgroundClineToStack === "function") {
-			void this.provider.addBackgroundClineToStack(child)
+			// kilocode_change: auto-jump used to fire while this insert was still
+			// in flight. focusTask then missed the child, history was not
+			// persisted yet, and the chat painted an empty conversation.
+			void this.provider.addBackgroundClineToStack(child).catch((error) => {
+				const detail = error instanceof Error ? error.message : String(error)
+				console.error(`[ParallelManager] failed to stack subagent ${child.taskId}:`, detail)
+			})
 		}
 		this.attachSubagentConversation(parentTask, spec, child.taskId, workspacePath)
 		const registered = this.registerSubagentConversation(parentTask, spec, child.taskId, workspacePath)

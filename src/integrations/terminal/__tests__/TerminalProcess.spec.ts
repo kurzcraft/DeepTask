@@ -352,7 +352,7 @@ describe("TerminalProcess", () => {
 			const runPromise = terminalProcess.run("grep -rn 'match' src")
 			await expect(runPromise).resolves.toBeUndefined()
 
-			expect(screenContentsSpy).toHaveBeenCalled()
+			expect(screenContentsSpy).toHaveBeenCalledWith(1, mockTerminal)
 			expect(completedOutput).toContain("src/foo.ts:42:const match = 7")
 			expect(completedOutput).toContain("terminal screen content used to recover the command output")
 			expect(completedOutput).not.toContain("raw terminal output preserved")

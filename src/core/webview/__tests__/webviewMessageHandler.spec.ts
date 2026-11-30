@@ -67,6 +67,8 @@ const mockClineProvider = {
 	rehydrateTaskWithUserMessage: vi.fn().mockResolvedValue(undefined),
 	setPendingCancelledTaskContinuation: vi.fn(),
 	cancelTask: vi.fn().mockResolvedValue(undefined),
+	recycleWebviewDocument: vi.fn().mockResolvedValue(true),
+	ingestRuntimeSensor: vi.fn(),
 } as unknown as ClineProvider
 
 import { t } from "../../../i18n"
@@ -2587,6 +2589,12 @@ describe("webviewMessageHandler - mcpEnabled", () => {
 
 		expect((mockClineProvider as any).getMcpHub).toHaveBeenCalledTimes(1)
 		expect(mockClineProvider.postStateToWebview).toHaveBeenCalledTimes(1)
+	})
+
+	it("recycles the renderer document so the next launch rehydrates from the compact snapshot", async () => {
+		await webviewMessageHandler(mockClineProvider, { type: "recycleWebview" })
+
+		expect(mockClineProvider.recycleWebviewDocument).toHaveBeenCalledTimes(1)
 	})
 })
 

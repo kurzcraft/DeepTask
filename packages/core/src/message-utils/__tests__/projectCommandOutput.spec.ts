@@ -8,6 +8,7 @@ import {
 	WEBVIEW_TRANSCRIPT_DISPLAY_TAIL,
 	WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT,
 	WEBVIEW_TRANSCRIPT_IMAGE_ROWS,
+	WEBVIEW_TRANSCRIPT_TEXT_CHAR_LIMIT,
 	foldCommandsForDisplay,
 	projectClineMessagesForDisplay,
 	projectClineMessagesForDisplayWithMeta,
@@ -242,6 +243,29 @@ describe("projectCommandOutput", () => {
 		expect(WEBVIEW_TRANSCRIPT_DISPLAY_TAIL).toBe(64)
 		expect(WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT).toBe(120)
 		expect(WEBVIEW_TRANSCRIPT_IMAGE_ROWS).toBe(4)
+	})
+
+	it("keeps historical task and user_feedback prompts verbatim", () => {
+		const prompt = "user-prompt-".padEnd(WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 80, "x")
+		const messages: ClineMessage[] = [
+			{ ts: 1, type: "say", say: "task", text: prompt } as unknown as ClineMessage,
+			{ ts: 2, type: "say", say: "user_feedback", text: prompt } as ClineMessage,
+			...Array.from({ length: 80 }, (_, i) => sayText(i + 3, "a".repeat(500))),
+		]
+		const projected = projectTranscriptBoundForDisplay(messages)
+		expect(projected[0]).toBe(messages[0])
+		expect(projected[0]!.text).toBe(prompt)
+		expect(projected[1]).toBe(messages[1])
+		expect(projected[1]!.text).toBe(prompt)
+		expect(projected[2]!.text!.length).toBeLessThanOrEqual(WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
+	})
+
+	it("does not 8k-truncate a long user_feedback row in the verbatim tail", () => {
+		const prompt = "keep-me-".padEnd(WEBVIEW_TRANSCRIPT_TEXT_CHAR_LIMIT + 200, "y")
+		const original = { ts: 1, type: "say", say: "user_feedback", text: prompt } as ClineMessage
+		const projected = projectCommandMessageForDisplay(original)
+		expect(projected).toBe(original)
+		expect(projected.text).toBe(prompt)
 	})
 
 	it("indexes every completed user_feedback row with a capped preview", () => {

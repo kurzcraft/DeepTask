@@ -141,4 +141,41 @@ describe("Task - sticky provider profile init race", () => {
 
 		expect(task.taskApiConfigName).toBe("new-profile")
 	})
+
+	it("does not adopt leftover global provider/model for a nameless subagent", async () => {
+		const apiConfig: ProviderSettings = {
+			apiProvider: "anthropic",
+			apiModelId: "claude-3-5-sonnet-20241022",
+			apiKey: "test-api-key",
+		} as any
+
+		const mockProvider = {
+			context: {
+				globalStorageUri: { fsPath: "/test/storage" },
+			},
+			getState: vi.fn().mockResolvedValue({
+				currentApiConfigName: "other-profile",
+				apiConfiguration: { apiProvider: "anthropic", anthropicModelId: "other-model" },
+			}),
+			log: vi.fn(),
+			on: vi.fn(),
+			off: vi.fn(),
+			postStateToWebview: vi.fn().mockResolvedValue(undefined),
+			updateTaskHistory: vi.fn().mockResolvedValue(undefined),
+		} as unknown as ClineProvider
+
+		const task = new Task({
+			context: mockProvider.context as any,
+			provider: mockProvider,
+			apiConfiguration: apiConfig,
+			task: "nameless child",
+			startTask: false,
+			subagent: { sessionId: "child-1", depth: 1 },
+		} as any)
+
+		await task.waitForApiConfigInitialization()
+
+		expect(task.taskApiConfigName).toBeUndefined()
+		expect(task.taskApiModelId).toBeUndefined()
+	})
 })

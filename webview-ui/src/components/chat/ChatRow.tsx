@@ -70,6 +70,7 @@ import {
 	MessageCircle,
 	Repeat2,
 } from "lucide-react"
+import { CopyUserPromptButton } from "./CopyUserPromptButton"
 import { cn } from "@/lib/utils"
 import { SeeNewChangesButtons } from "./kilocode/SeeNewChangesButtons"
 import { PathTooltip } from "../ui/PathTooltip"
@@ -1584,11 +1585,13 @@ export const ChatRowContent = ({
 							<div style={headerStyle}>
 								<User className="w-4 shrink-0" aria-label="User icon" />
 								<span style={{ fontWeight: "bold" }}>{t("chat:feedback.youSaid")}</span>
+								<div style={{ flexGrow: 1 }} />
+								{!isEditing && <CopyUserPromptButton text={message.text} />}
 							</div>
 							<div
 								className={cn(
-									"ml-6 border rounded-sm whitespace-pre-wrap",
-									isEditing ? "overflow-visible" : "overflow-hidden", // kilocode_change
+									/* kilocode_change: never clip the user prompt; wrap the full text. */
+									"ml-6 border rounded-sm whitespace-pre-wrap overflow-visible",
 									isEditing
 										? "bg-vscode-editor-background text-vscode-editor-foreground"
 										: "cursor-pointer bg-vscode-editor-background text-vscode-foreground",
@@ -1614,9 +1617,9 @@ export const ChatRowContent = ({
 										/>
 									</div>
 								) : (
-									<div className="flex justify-between">
+									<div className="flex justify-between items-start">
 										<div
-											className="flex-grow px-2 py-1 wrap-anywhere rounded-lg transition-colors"
+											className="flex-grow px-2 py-1 whitespace-pre-wrap break-words break-anywhere rounded-lg transition-colors"
 											onClick={(e) => {
 												e.stopPropagation()
 												if (!isStreaming) {
@@ -1626,7 +1629,7 @@ export const ChatRowContent = ({
 											title={t("chat:editMessage.placeholder")}>
 											<Mention text={message.text} withShadow />
 										</div>
-										<div className="flex gap-2 pr-1">
+										<div className="flex gap-2 pr-1 pt-1">
 											<div
 												className="cursor-pointer shrink-0 opacity-0 group-hover:opacity-100 transition-opacity"
 												style={{ visibility: isStreaming ? "hidden" : "visible" }}

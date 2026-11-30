@@ -312,11 +312,14 @@ export class TerminalRegistry {
 	 * @param taskId The task ID
 	 */
 	public static releaseTerminalsForTask(taskId: string): void {
-		this.terminals.forEach((terminal) => {
-			if (terminal.taskId === taskId) {
-				terminal.taskId = undefined
-			}
-		})
+		// kilocode_change start
+		// Keep task ownership. Clearing taskId used to reclassify these as
+		// "background" terminals, so a later conversation's environment details
+		// would consume and clear their unretrieved output. DeepTask allocates a
+		// fresh terminal per command, so unowning is not required for reuse;
+		// completed-terminal pruning still applies to these owned idle terminals.
+		void taskId
+		// kilocode_change end
 	}
 
 	// kilocode_change start

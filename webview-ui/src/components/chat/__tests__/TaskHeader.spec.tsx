@@ -180,6 +180,18 @@ describe("TaskHeader", () => {
 		expect(handleCondenseContext).not.toHaveBeenCalled()
 	})
 
+	it("wraps the full user prompt instead of ellipsizing it", () => {
+		const longPrompt = "First line of the user prompt\nSecond line that must stay visible"
+		renderTaskHeader({ task: { type: "say", ts: Date.now(), text: longPrompt, images: [] } })
+
+		const prompt = screen.getByTestId("user-prompt-text")
+		expect(prompt).toHaveTextContent("First line of the user prompt")
+		expect(prompt).toHaveTextContent("Second line that must stay visible")
+		expect(prompt.className).toContain("whitespace-pre-wrap")
+		expect(prompt.className).not.toContain("text-ellipsis")
+		expect(screen.getByTestId("copy-user-prompt")).toBeInTheDocument()
+	})
+
 	describe("commercial upsell removal", () => {
 		beforeEach(() => {
 			vi.useFakeTimers()

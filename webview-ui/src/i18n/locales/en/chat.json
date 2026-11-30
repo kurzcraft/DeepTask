@@ -36,6 +36,8 @@
 	},
 	"unpin": "Unpin",
 	"pin": "Pin",
+	"copyPrompt": "Copy prompt",
+	"copied": "Copied!",
 	"transcript": {
 		"collapsedBanner": "Earlier messages ({{count}}) are collapsed to keep memory bounded. Full history stays saved."
 	},

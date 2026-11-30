@@ -106,6 +106,87 @@ describe("DispatchSubagentsTool", () => {
 		expect(result).not.toContain("depth limit")
 	})
 
+	test("auto-jump focuses the live child before activating the rail row", async () => {
+		const callbacks = makeCallbacks()
+		const order: string[] = []
+		const provider = makeProvider({ agentSubagentDispatchEnabled: true })
+		provider.focusTask = vi.fn(async (id: string) => {
+			order.push(`focus:${id}`)
+		})
+		let status = "running"
+		let resolveDone!: () => void
+		const done = new Promise<void>((resolve) => {
+			resolveDone = resolve
+		})
+		provider.parallelManager = {
+			folderPathForPath: (cwd: string) => cwd,
+			spawn: vi.fn(() => ({ sessionId: "child-1", done })),
+			getSession: () => ({
+				info: { label: "reader", status, result: "ok" },
+			}),
+			conversationForSession: (id: string) =>
+				id === "child-1"
+					? { id: "cv-child", sessionId: "child-1" }
+					: { id: "cv-parent", sessionId: "task-1" },
+			getActiveConversationId: () => undefined,
+			setActiveConversation: vi.fn(async (id: string) => {
+				order.push(`activate:${id}`)
+			}),
+			cancelChildrenOf: vi.fn(),
+			broadcast: vi.fn(async () => undefined),
+		}
+		const executePromise = dispatchSubagentsTool.execute(
+			{ tasks: [{ task: "read files", label: "reader", needs_workspace: false }] },
+			makeTask(provider),
+			callbacks,
+		)
+		await vi.waitFor(() => {
+			expect(order).toEqual(["focus:child-1", "activate:cv-child"])
+		})
+		status = "completed"
+		resolveDone()
+		await executePromise
+		expect(order).toEqual([
+			"focus:child-1",
+			"activate:cv-child",
+			"focus:task-1",
+			"activate:cv-parent",
+		])
+	})
+
+	test("auto-jump skips a settled child so it cannot paint an empty chat", async () => {
+		const callbacks = makeCallbacks()
+		const order: string[] = []
+		const provider = makeProvider({ agentSubagentDispatchEnabled: true })
+		provider.focusTask = vi.fn(async (id: string) => {
+			order.push(`focus:${id}`)
+		})
+		provider.parallelManager = {
+			folderPathForPath: (cwd: string) => cwd,
+			spawn: vi.fn(() => ({ sessionId: "child-1", done: Promise.resolve() })),
+			getSession: () => ({
+				info: { label: "reader", status: "completed", result: "ok" },
+			}),
+			conversationForSession: (id: string) =>
+				id === "child-1"
+					? { id: "cv-child", sessionId: "child-1" }
+					: { id: "cv-parent", sessionId: "task-1" },
+			getActiveConversationId: () => undefined,
+			setActiveConversation: vi.fn(async (id: string) => {
+				order.push(`activate:${id}`)
+			}),
+			cancelChildrenOf: vi.fn(),
+			broadcast: vi.fn(async () => undefined),
+		}
+		await dispatchSubagentsTool.execute(
+			{ tasks: [{ task: "read files", label: "reader", needs_workspace: false }] },
+			makeTask(provider),
+			callbacks,
+		)
+		expect(provider.focusTask).not.toHaveBeenCalledWith("child-1")
+		expect(order).toEqual(["focus:task-1", "activate:cv-parent"])
+	})
+
 	test("parent abort does not cancel still-running children", async () => {
 		const callbacks = makeCallbacks()
 		const done = new Promise<void>(() => undefined)

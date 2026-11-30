@@ -611,6 +611,13 @@ export type ExtensionState = Pick<
 	transcriptLength?: number
 	currentTaskItem?: HistoryItem
 	currentTaskTodos?: TodoItem[] // Initial todos for the current task
+	/**
+	 * kilocode_change: focused conversation's task loop is live (HTTP stream,
+	 * tool wait, or dispatch_subagents). ChatView must not infer this from an
+	 * answered-ask row — historical transcripts share that shape and would
+	 * otherwise keep force-continue/cancel after a conversation switch.
+	 */
+	isActivelyRunning?: boolean
 	apiConfiguration: ProviderSettings
 	uriScheme?: string
 	uiKind?: string // kilocode_change
@@ -753,6 +760,7 @@ export interface WebviewMessage {
 		| "getListApiConfiguration"
 		| "customInstructions"
 		| "webviewDidLaunch"
+		| "recycleWebview" // kilocode_change: drop the renderer document and rehydrate from the compact snapshot
 		| "newTask"
 		| "askResponse"
 		| "terminalOperation"

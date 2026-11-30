@@ -26,21 +26,46 @@ describe("ClineProvider - provider profile focus drift", () => {
 		// while a new conversation is pending (pollution guard).
 		expect(source).toContain("const focusedTaskAtEntry = this.resolveStickyTaskTarget()")
 		expect(source).toContain("const focusedTaskNow = this.resolveStickyTaskTarget()")
-		expect(source).toContain("if (focusedTaskNow === focusedTaskAtEntry) {")
+		expect(source).toContain("const focusHeld = focusedTaskNow === focusedTaskAtEntry")
 
-		// The sticky write must live INSIDE the focus-drift guard (search after
-		// the guard; the method DEFINITION appears earlier in the file).
-		const guardIndex = source.indexOf("if (focusedTaskNow === focusedTaskAtEntry) {")
-		const stickyIndex = source.indexOf("await this.persistStickyProviderProfileToCurrentTask(name)", guardIndex)
-		expect(guardIndex).toBeGreaterThan(-1)
-		expect(stickyIndex).toBeGreaterThan(guardIndex)
+		const fnStart = source.indexOf("async activateProviderProfile(")
+		expect(fnStart).toBeGreaterThan(-1)
+		const fnEnd = source.indexOf("async updateCustomInstructions", fnStart)
+		const fnBody = source.slice(fnStart, fnEnd)
 
-		// The guarded block must also contain the handler rebuild.
-		const guardEnd = source.indexOf("// kilocode_change end", guardIndex)
-		expect(guardEnd).toBeGreaterThan(guardIndex)
-		const guardedBlock = source.slice(guardIndex, guardEnd)
-		expect(guardedBlock).toContain("this.updateTaskApiHandlerIfNeeded(providerSettings")
-		expect(guardedBlock).toContain("persistStickyProviderProfileToCurrentTask")
+		// A user-initiated activation that finishes after the user switched
+		// onto another conversation (typically a subagent) must not rewrite
+		// the global/UI provider. Restoration still may, because that IS the
+		// focused chat.
+		expect(fnBody).toContain("if (focusHeld || !persistTaskHistory)")
+		expect(fnBody).toContain("if (focusHeld)")
+		expect(fnBody).toContain("this.updateTaskApiHandlerIfNeeded(providerSettings")
+		expect(fnBody).toContain("persistStickyProviderProfileToCurrentTask(name, focusedTaskAtEntry)")
+		expect(fnBody).not.toContain("if (focusedTaskNow === focusedTaskAtEntry) {")
+	})
+
+	it("upsertProviderProfile does not rewrite the global provider after focus drifts to a subagent", () => {
+		const fnStart = source.indexOf("async upsertProviderProfile(")
+		expect(fnStart).toBeGreaterThan(-1)
+		const fnEnd = source.indexOf("async deleteProviderProfile", fnStart)
+		const fnBody = source.slice(fnStart, fnEnd)
+
+		expect(fnBody).toContain("const focusedTaskAtEntry = this.resolveStickyTaskTarget()")
+		expect(fnBody).toContain("const focusHeld = this.resolveStickyTaskTarget() === focusedTaskAtEntry")
+		expect(fnBody).toContain("persistStickyProviderProfileToCurrentTask(name, focusedTaskAtEntry)")
+		expect(fnBody).toContain("if (focusHeld) {")
+		expect(fnBody).toContain("focusedTaskAtEntry.updateApiConfiguration(providerSettings)")
+	})
+
+	it("webview state overlays the focused conversation's sticky provider", () => {
+		expect(source).toContain("focusedChatTask.apiConfiguration ?? apiConfiguration")
+		expect(source).toContain("this.resolveFocusedStickyProfileName(focusedChatTask)")
+		expect(source).toContain("currentApiConfigName: postedApiConfigName ?? \"default\"")
+		// A focused nameless child must not fall the chrome name back onto the
+		// leftover globally-active provider from the unrelated chat just left.
+		expect(source).not.toContain(
+			"this.resolveFocusedStickyProfileName(focusedChatTask) ?? currentApiConfigName",
+		)
 	})
 
 	it("restoreFocusedTaskProviderProfile re-checks focus after each await", () => {
