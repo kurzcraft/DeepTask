@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>Download Deeptask 9.4.2</strong></a>
+  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>Download Deeptask 9.4.3</strong></a>
   ·
   <a href="#start-in-three-minutes">Quick Start</a>
   ·
@@ -35,7 +35,9 @@
   <a href="#architecture-and-trust">Architecture</a>
 </p>
 
-> **Deeptask 9.4.2** keeps the live webview document during long-run heap pressure. Only a hydrated empty `#root` or a missing `#root` rewrites `webview.html`. JS heap ≥512MB compact in place (`compactRenderer`) so historical rows/images drop without unmounting React. Page Lifecycle `freeze` does not recycle and does not compact. Storage and model I/O stay full. Falsification: heap ticks still blink the panel; freeze recycles a backgrounded view; compact clears the resident transcript.
+> **Deeptask 9.4.3** recycles the renderer document when heap percent ≥80 (`totalJSHeapSize / jsHeapSizeLimit`, same floor as the 90% banner) so the V8 arena that `retainContextWhenHidden` keeps can drop. In-place compact (9.4.2) cannot shrink that arena, so the banner never cleared. Used-heap ≥512MB still compact in place when percent is below 80. Dead documents (empty `#root`, missing `#root`) still rewrite `webview.html`. `freeze` / boot / teardown kinds do not recycle. Storage and model I/O stay full. Falsification: ≥80% still only compact in place; 512MB with low percent still blinks the panel; freeze recycles a backgrounded view.
+>
+> **9.4.2** keeps the live webview document during long-run heap pressure. Only a dead document rewrites `webview.html`. JS heap ≥512MB compact in place (`compactRenderer`). Page Lifecycle `freeze` does not recycle and does not compact.
 >
 > **9.4.1** recycles the renderer document in-process on blank or missing `#root`. Switching from an unrelated conversation onto a nameless subagent no longer keeps that other chat's leftover provider. Terminal ownership survives task end.
 >
@@ -184,17 +186,17 @@ Apart from "the model's own conversation handling that commands cannot do" (work
 
 ## Start in three minutes
 
-1. Download `deeptask-9.4.2.vsix` from [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest).
+1. Download `deeptask-9.4.3.vsix` from [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest).
 2. Install in VSCodium:
 
     ```bash
-    codium --install-extension ./deeptask-9.4.2.vsix --force
+    codium --install-extension ./deeptask-9.4.3.vsix --force
     ```
 
     Or install in VS Code:
 
     ```bash
-    code --install-extension ./deeptask-9.4.2.vsix --force
+    code --install-extension ./deeptask-9.4.3.vsix --force
     ```
 
 3. Open Deeptask settings, select **OpenAI Compatible**, and enter the API base URL, API key, and model ID.

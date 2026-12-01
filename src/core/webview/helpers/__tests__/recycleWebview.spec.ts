@@ -3,10 +3,11 @@ import {
 	shouldCompactRendererFromSensor,
 	shouldRecycleWebviewFromSensor,
 	WEBVIEW_RECYCLE_HEAP_MB,
+	WEBVIEW_RECYCLE_HEAP_PERCENT,
 } from "../recycleWebview"
 
 describe("shouldRecycleWebviewFromSensor", () => {
-	it("recycles only dead-document gray kinds so the next launch rehydrates from the compact snapshot", () => {
+	it("recycles dead-document gray kinds so the next launch rehydrates from the compact snapshot", () => {
 		expect(shouldRecycleWebviewFromSensor({ kind: "blank" })).toBe(true)
 		expect(shouldRecycleWebviewFromSensor({ kind: "missing-root" })).toBe(true)
 	})
@@ -20,17 +21,41 @@ describe("shouldRecycleWebviewFromSensor", () => {
 		expect(shouldRecycleWebviewFromSensor({ kind: "tick" })).toBe(false)
 	})
 
-	it("does not recycle when the renderer JS heap crosses the long-run threshold", () => {
+	it("recycles when renderer heap percent crosses the banner headroom", () => {
 		expect(
 			shouldRecycleWebviewFromSensor({
 				kind: "tick",
-				webview: { heapUsedMb: WEBVIEW_RECYCLE_HEAP_MB },
+				webview: { heapPercent: WEBVIEW_RECYCLE_HEAP_PERCENT },
+			}),
+		).toBe(true)
+		expect(
+			shouldRecycleWebviewFromSensor({
+				kind: "tick",
+				webview: { heapPercent: WEBVIEW_RECYCLE_HEAP_PERCENT - 1 },
 			}),
 		).toBe(false)
 		expect(
 			shouldRecycleWebviewFromSensor({
 				kind: "tick",
-				webview: { heapUsedMb: WEBVIEW_RECYCLE_HEAP_MB - 1 },
+				webview: { heapTotalMb: 3686, heapLimitMb: 4096 },
+			}),
+		).toBe(true)
+	})
+
+	it("does not recycle freeze even when heap percent is high", () => {
+		expect(
+			shouldRecycleWebviewFromSensor({
+				kind: "freeze",
+				webview: { heapPercent: 95 },
+			}),
+		).toBe(false)
+	})
+
+	it("does not recycle on used-heap MB alone; that path still compact-in-place", () => {
+		expect(
+			shouldRecycleWebviewFromSensor({
+				kind: "tick",
+				webview: { heapUsedMb: WEBVIEW_RECYCLE_HEAP_MB },
 			}),
 		).toBe(false)
 	})
@@ -41,31 +66,37 @@ describe("shouldRecycleWebviewFromSensor", () => {
 		expect(
 			shouldRecycleWebviewFromSensor({
 				kind: "tick",
-				webview: { heapUsedMb: "512" },
+				webview: { heapPercent: "90" },
 			}),
 		).toBe(false)
 	})
 })
 
 describe("shouldCompactRendererFromSensor", () => {
-	it("compacts in place when the renderer JS heap crosses the long-run threshold", () => {
+	it("compacts in place when used heap crosses 512MB but percent is still below recycle", () => {
 		expect(
 			shouldCompactRendererFromSensor({
 				kind: "tick",
-				webview: { heapUsedMb: WEBVIEW_RECYCLE_HEAP_MB },
+				webview: { heapUsedMb: WEBVIEW_RECYCLE_HEAP_MB, heapPercent: 40 },
 			}),
 		).toBe(true)
 		expect(
 			shouldCompactRendererFromSensor({
 				kind: "tick",
-				webview: { heapUsedMb: WEBVIEW_RECYCLE_HEAP_MB - 1 },
+				webview: { heapUsedMb: WEBVIEW_RECYCLE_HEAP_MB - 1, heapPercent: 40 },
 			}),
 		).toBe(false)
 	})
 
-	it("does not compact a dead document that still needs a hard recycle", () => {
+	it("does not compact a dead document or a high-percent heap that still needs a hard recycle", () => {
 		expect(shouldCompactRendererFromSensor({ kind: "blank" })).toBe(false)
 		expect(shouldCompactRendererFromSensor({ kind: "missing-root" })).toBe(false)
+		expect(
+			shouldCompactRendererFromSensor({
+				kind: "tick",
+				webview: { heapUsedMb: 800, heapPercent: 90 },
+			}),
+		).toBe(false)
 	})
 
 	it("does not compact freeze or teardown kinds", () => {

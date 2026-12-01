@@ -489,18 +489,31 @@ describe("ClineProvider postStateToWebview coalesce", () => {
 		expect(recycle).toHaveBeenCalledTimes(1)
 	})
 
-	it("does not rewrite webview.html on freeze or heap pressure", async () => {
+	it("does not rewrite webview.html on freeze or moderate used-heap", async () => {
 		const recycle = vi.spyOn(provider, "recycleWebviewDocument").mockResolvedValue(true)
 		const compact = vi.spyOn(provider, "compactRendererInPlace").mockResolvedValue(true)
 
 		provider.ingestRuntimeSensor({ kind: "freeze" })
 		provider.ingestRuntimeSensor({
 			kind: "tick",
-			webview: { heapUsedMb: 512 },
+			webview: { heapUsedMb: 512, heapPercent: 40 },
 		})
 
 		expect(recycle).not.toHaveBeenCalled()
 		expect(compact).toHaveBeenCalledTimes(1)
+	})
+
+	it("rewrites webview.html when renderer heap percent crosses 80", async () => {
+		const recycle = vi.spyOn(provider, "recycleWebviewDocument").mockResolvedValue(true)
+		const compact = vi.spyOn(provider, "compactRendererInPlace").mockResolvedValue(true)
+
+		provider.ingestRuntimeSensor({
+			kind: "tick",
+			webview: { heapUsedMb: 800, heapPercent: 90 },
+		})
+
+		expect(recycle).toHaveBeenCalledTimes(1)
+		expect(compact).not.toHaveBeenCalled()
 	})
 
 	it("compacts in place without rewriting html and cools down", async () => {

@@ -1,5 +1,11 @@
 # Deeptask
 
+## 9.4.3
+
+### Patch Changes
+
+- Recycle the renderer document when heap percent ≥80 (`totalJSHeapSize / jsHeapSizeLimit`, same floor as the 90% banner). In-place compact (9.4.2) cannot shrink the V8 arena, so the banner never cleared. Used-heap ≥512MB still compact in place when percent is below 80. Dead-document gray kinds (`blank`, `missing-root`) still rewrite `webview.html`. `freeze` / boot / teardown kinds do not recycle. Storage and model I/O stay full. Falsification: ≥80% still only compact in place; 512MB with low percent still blinks the panel; freeze recycles a backgrounded view.
+
 ## 9.4.2
 
 ### Patch Changes

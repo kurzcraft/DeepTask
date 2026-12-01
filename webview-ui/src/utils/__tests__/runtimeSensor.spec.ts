@@ -71,6 +71,27 @@ describe("WebviewRuntimeSensor", () => {
 		expect(typeof metrics.hasRoot).toBe("boolean")
 	})
 
+	it("reports heapPercent from totalJSHeapSize / jsHeapSizeLimit", () => {
+		const original = (performance as Performance & { memory?: unknown }).memory
+		Object.defineProperty(performance, "memory", {
+			configurable: true,
+			value: {
+				usedJSHeapSize: 800 * 1024 * 1024,
+				totalJSHeapSize: 3686 * 1024 * 1024,
+				jsHeapSizeLimit: 4096 * 1024 * 1024,
+			},
+		})
+		try {
+			const metrics = collectWebviewMetrics(true)
+			// Same floor as MemoryWarningBanner: 3686/4096 → 89, still ≥80 recycle.
+			expect(metrics.heapPercent).toBe(89)
+			expect(metrics.heapLimitMb).toBe(4096)
+			expect(metrics.heapTotalMb).toBe(3686)
+		} finally {
+			Object.defineProperty(performance, "memory", { configurable: true, value: original })
+		}
+	})
+
 	it("classifies a hydrated empty root as blank and a missing root as missing-root", () => {
 		expect(classifyWebviewGray({ hydrated: true, hasRoot: true, rootChildCount: 0 })).toBe("blank")
 		expect(classifyWebviewGray({ hydrated: true, hasRoot: false, rootChildCount: 0 })).toBe("missing-root")

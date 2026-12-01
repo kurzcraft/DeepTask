@@ -18,6 +18,8 @@ export const WEBVIEW_GRAY_KINDS = [
 export interface WebviewSensorMetrics {
 	heapUsedMb?: number
 	heapTotalMb?: number
+	heapLimitMb?: number
+	heapPercent?: number
 	hydrated?: boolean
 	visibility?: string
 	hidden?: boolean
@@ -82,13 +84,25 @@ function shouldReclassifyKind(kind: string): boolean {
 }
 
 export function collectWebviewMetrics(hydrated = false): WebviewSensorMetrics {
-	const memory = (performance as Performance & { memory?: { usedJSHeapSize: number; totalJSHeapSize: number } })
-		.memory
+	const memory = (
+		performance as Performance & {
+			memory?: { usedJSHeapSize: number; totalJSHeapSize: number; jsHeapSizeLimit: number }
+		}
+	).memory
 	const root = typeof document === "undefined" ? null : document.getElementById("root")
+	const heapUsedMb = memory ? bytesToMb(memory.usedJSHeapSize) : undefined
+	const heapTotalMb = memory ? bytesToMb(memory.totalJSHeapSize) : undefined
+	const heapLimitMb = memory ? bytesToMb(memory.jsHeapSizeLimit) : undefined
+	const heapPercent =
+		memory && memory.jsHeapSizeLimit > 0
+			? Math.floor((100 * memory.totalJSHeapSize) / memory.jsHeapSizeLimit)
+			: undefined
 
 	return {
-		heapUsedMb: memory ? bytesToMb(memory.usedJSHeapSize) : undefined,
-		heapTotalMb: memory ? bytesToMb(memory.totalJSHeapSize) : undefined,
+		heapUsedMb,
+		heapTotalMb,
+		heapLimitMb,
+		heapPercent,
 		hydrated,
 		visibility: typeof document === "undefined" ? undefined : document.visibilityState,
 		hidden: typeof document === "undefined" ? undefined : document.hidden,

@@ -272,8 +272,9 @@ export class ClineProvider
 	 * Drop the renderer document and rehydrate from the compact host snapshot.
 	 * Restart lasts because it destroys the V8 arena; long-run never does
 	 * (`retainContextWhenHidden`). Rewriting `webview.html` is the in-process
-	 * equivalent — and it flashes the panel. Only dead-document gray kinds
-	 * take this path. Heap pressure compact-in-place instead.
+	 * equivalent. Dead-document gray kinds and renderer heap percent ≥80 take
+	 * this path so `totalJSHeapSize / jsHeapSizeLimit` can fall below the 90%
+	 * banner. Moderate used-heap (≥512MB, percent still low) compact-in-place.
 	 * Storage and model I/O stay full.
 	 */
 	private webviewRecycleInFlight = false

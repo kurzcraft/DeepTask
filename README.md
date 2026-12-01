@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.4.2</strong></a>
+  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.4.3</strong></a>
   ·
   <a href="#三分钟开始">快速开始</a>
   ·
@@ -35,7 +35,9 @@
   <a href="#架构与可信度">架构</a>
 </p>
 
-> **Deeptask 9.4.2** 长跑堆压不再闪白：只有真正死掉的文档（水合后空 `#root`、丢 `#root`）才重写 `webview.html`。JS 堆 ≥512MB 改为就地压缩（`compactRenderer`），历史行/图从投影里丢掉，React 不卸载、滚动不丢。Page Lifecycle `freeze` 既不硬回收也不压缩。存储与模型 I/O 仍是全文。证伪：堆压 tick 仍闪面板；后台 freeze 仍硬回收；就地压缩清空驻留转录。
+> **Deeptask 9.4.3** 渲染器堆占用 ≥80%（`totalJSHeapSize / jsHeapSizeLimit`，与 90% 横幅同一 floor）时硬回收文档，丢掉 `retainContextWhenHidden` 一直留着的 V8 堆。9.4.2 就地压缩缩不了 arena，横幅清不掉。used-heap ≥512MB 且百分比仍低于 80 才就地压缩。死文档（空 `#root`、丢 `#root`）仍重写 `webview.html`。`freeze` / 启动卸载种类不回收。存储与模型 I/O 仍是全文。证伪：≥80% 仍只就地压缩；低百分比 512MB 仍闪面板；后台 freeze 仍硬回收。
+>
+> **9.4.2** 长跑堆压不再闪白：只有真正死掉的文档才重写 `webview.html`。JS 堆 ≥512MB 改为就地压缩（`compactRenderer`）。Page Lifecycle `freeze` 既不硬回收也不压缩。
 >
 > **9.4.1** 灰屏时就地回收渲染文档：空白、丢 `#root`、freeze、或 JS 堆 ≥512MB 时重写 `webview.html`，丢掉 `retainContextWhenHidden` 一直留着的 V8 堆；下次 `webviewDidLaunch` 从 compact 快照重水合。从其他对话切到无名子代理时，不再带上刚离开那份全局提供商或模式默认。任务结束后仍保留终端归属。
 >
@@ -179,17 +181,17 @@ Deeptask 选择寄生在 VSCodium 里而不是做成独立软件，是刻意为�
 
 ## 三分钟开始
 
-1. 从 [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest) 下载 `deeptask-9.4.2.vsix`。
+1. 从 [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest) 下载 `deeptask-9.4.3.vsix`。
 2. 安装到 VSCodium：
 
     ```bash
-    codium --install-extension ./deeptask-9.4.2.vsix --force
+    codium --install-extension ./deeptask-9.4.3.vsix --force
     ```
 
     或安装到 VS Code：
 
     ```bash
-    code --install-extension ./deeptask-9.4.2.vsix --force
+    code --install-extension ./deeptask-9.4.3.vsix --force
     ```
 
 3. 打开 Deeptask 设置，选择 **OpenAI Compatible**，填写 API Base URL、API Key 和模型 ID。
