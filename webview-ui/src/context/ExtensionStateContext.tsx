@@ -584,6 +584,21 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 					}
 					break
 				}
+				case "compactRenderer": {
+					// Heap-pressure compact: re-project the resident transcript
+					// without rewriting webview.html. Identity-stable rows stay
+					// mounted so the panel does not flash.
+					setClineMessages((prevMessages) => boundTranscriptProjector.project(prevMessages))
+					setParallelSessionMessages((prevMessages) =>
+						Object.fromEntries(
+							Object.entries(prevMessages).map(([sessionId, list]) => [
+								sessionId,
+								getParallelProjector(sessionId).project(list),
+							]),
+						),
+					)
+					break
+				}
 				// kilocode_change start: parallel subagents & workspaces
 				case "parallelSessionsUpdated": {
 					const sessions = message.parallelSessions ?? []

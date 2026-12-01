@@ -266,6 +266,7 @@ export interface ExtensionMessage {
 		| "askReviewScope" // kilocode_change: Review mode scope selection
 		| "openAiCodexRateLimits"
 		| "commandOutputFull" // kilocode_change: display-only full command output fetch
+		| "compactRenderer" // kilocode_change: heap-pressure compact without rewriting webview.html
 	text?: string
 	// kilocode_change start
 	completionRequestId?: string // Correlation ID from request

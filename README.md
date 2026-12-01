@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.4.1</strong></a>
+  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.4.2</strong></a>
   ·
   <a href="#三分钟开始">快速开始</a>
   ·
@@ -35,7 +35,9 @@
   <a href="#架构与可信度">架构</a>
 </p>
 
-> **Deeptask 9.4.1** 灰屏时就地回收渲染文档：空白、丢 `#root`、freeze、或 JS 堆 ≥512MB 时重写 `webview.html`，丢掉 `retainContextWhenHidden` 一直留着的 V8 堆；下次 `webviewDidLaunch` 从 compact 快照重水合。存储与模型 I/O 仍是全文。从其他对话切到无名子代理时，不再带上刚离开那份全局提供商或模式默认；自身派发身份优先，父级只是派发默认。任务结束后仍保留终端归属，后来者的环境详情不再把别人的未读输出当 background 清掉。证伪：长跑灰屏后不重写 html；回收后又灌全量转录；切到无名子代理仍显示刚离开对话的提供商；后开对话吃掉前一对话的终端输出。
+> **Deeptask 9.4.2** 长跑堆压不再闪白：只有真正死掉的文档（水合后空 `#root`、丢 `#root`）才重写 `webview.html`。JS 堆 ≥512MB 改为就地压缩（`compactRenderer`），历史行/图从投影里丢掉，React 不卸载、滚动不丢。Page Lifecycle `freeze` 既不硬回收也不压缩。存储与模型 I/O 仍是全文。证伪：堆压 tick 仍闪面板；后台 freeze 仍硬回收；就地压缩清空驻留转录。
+>
+> **9.4.1** 灰屏时就地回收渲染文档：空白、丢 `#root`、freeze、或 JS 堆 ≥512MB 时重写 `webview.html`，丢掉 `retainContextWhenHidden` 一直留着的 V8 堆；下次 `webviewDidLaunch` 从 compact 快照重水合。从其他对话切到无名子代理时，不再带上刚离开那份全局提供商或模式默认。任务结束后仍保留终端归属。
 >
 > **9.4.0** 环境详情不再把空闲 stacked sibling 标成 Parallel Live Tasks；自唤醒用 `deeptask.selectConversation` / `vscode://deeptask.deeptask/selectConversation?id=` 按对话 ID 切左轨。聊天/历史/任务头展示完整用户提示词并带复制按钮；强制继续只作用于当前等待的对话；派并行子代理不再开空对话。内置 `deeptask-self-wake` 与 `deeptask-history-view`。系统提示词注入 `HISTORY CONVERSATION LOOKUP` 与 `CONTEXT POISONING PREVENTION`。
 >
@@ -177,17 +179,17 @@ Deeptask 选择寄生在 VSCodium 里而不是做成独立软件，是刻意为�
 
 ## 三分钟开始
 
-1. 从 [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest) 下载 `deeptask-9.4.1.vsix`。
+1. 从 [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest) 下载 `deeptask-9.4.2.vsix`。
 2. 安装到 VSCodium：
 
     ```bash
-    codium --install-extension ./deeptask-9.4.1.vsix --force
+    codium --install-extension ./deeptask-9.4.2.vsix --force
     ```
 
     或安装到 VS Code：
 
     ```bash
-    code --install-extension ./deeptask-9.4.1.vsix --force
+    code --install-extension ./deeptask-9.4.2.vsix --force
     ```
 
 3. 打开 Deeptask 设置，选择 **OpenAI Compatible**，填写 API Base URL、API Key 和模型 ID。

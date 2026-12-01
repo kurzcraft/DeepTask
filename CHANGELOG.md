@@ -1,5 +1,11 @@
 # Deeptask
 
+## 9.4.2
+
+### Patch Changes
+
+- Keep the live webview document during long-run heap pressure. Only a hydrated empty `#root` or a missing `#root` rewrites `webview.html`. Heap ≥512MB compact in place (`compactRendererInPlace` + `compactRenderer`) so historical rows/images drop without unmounting React. Page Lifecycle `freeze` does not recycle and does not compact. Storage and model I/O stay full. Falsification: heap ticks still blink the panel; freeze recycles a backgrounded view; compact clears the resident transcript.
+
 ## 9.4.1
 
 ### Patch Changes

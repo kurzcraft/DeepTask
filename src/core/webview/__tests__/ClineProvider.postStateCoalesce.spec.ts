@@ -488,4 +488,41 @@ describe("ClineProvider postStateToWebview coalesce", () => {
 
 		expect(recycle).toHaveBeenCalledTimes(1)
 	})
+
+	it("does not rewrite webview.html on freeze or heap pressure", async () => {
+		const recycle = vi.spyOn(provider, "recycleWebviewDocument").mockResolvedValue(true)
+		const compact = vi.spyOn(provider, "compactRendererInPlace").mockResolvedValue(true)
+
+		provider.ingestRuntimeSensor({ kind: "freeze" })
+		provider.ingestRuntimeSensor({
+			kind: "tick",
+			webview: { heapUsedMb: 512 },
+		})
+
+		expect(recycle).not.toHaveBeenCalled()
+		expect(compact).toHaveBeenCalledTimes(1)
+	})
+
+	it("compacts in place without rewriting html and cools down", async () => {
+		mockFocusedTask()
+		const includes: Array<boolean | undefined> = []
+		vi.spyOn(provider, "getStateToPostToWebview").mockImplementation(async (options) => {
+			includes.push(options?.includeClineMessages)
+			return options?.includeClineMessages === false
+				? ({ soundEnabled: false } as any)
+				: ({ clineMessages: [{ ts: 1, type: "say", say: "text", text: "hello" }] } as any)
+		})
+		const postMessage = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
+		const view = { webview: { html: "<html>live</html>" } }
+		;(provider as any).view = view
+		;(provider as any).isViewLaunched = true
+
+		expect(await provider.compactRendererInPlace()).toBe(true)
+		expect(view.webview.html).toBe("<html>live</html>")
+		expect((provider as any).isViewLaunched).toBe(true)
+		expect(includes).toEqual([true])
+		expect(postMessage).toHaveBeenCalledWith({ type: "compactRenderer" })
+
+		expect(await provider.compactRendererInPlace()).toBe(false)
+	})
 })

@@ -4,7 +4,10 @@ import fs from "fs/promises"
 import EventEmitter from "events"
 import { CoalesceLatestWork } from "./helpers/coalesceLatestWork" // kilocode_change
 import { clineMessagesSnapshotCursor, shouldPostClineMessages } from "./helpers/clineMessagesSnapshot" // kilocode_change
-import { shouldRecycleWebviewFromSensor } from "./helpers/recycleWebview" // kilocode_change
+import {
+	shouldCompactRendererFromSensor,
+	shouldRecycleWebviewFromSensor,
+} from "./helpers/recycleWebview" // kilocode_change
 import { IncrementalImageOmitter } from "../../shared/incrementalImageOmit" // kilocode_change
 
 import { Anthropic } from "@anthropic-ai/sdk"
@@ -269,11 +272,15 @@ export class ClineProvider
 	 * Drop the renderer document and rehydrate from the compact host snapshot.
 	 * Restart lasts because it destroys the V8 arena; long-run never does
 	 * (`retainContextWhenHidden`). Rewriting `webview.html` is the in-process
-	 * equivalent. Storage and model I/O stay full.
+	 * equivalent — and it flashes the panel. Only dead-document gray kinds
+	 * take this path. Heap pressure compact-in-place instead.
+	 * Storage and model I/O stay full.
 	 */
 	private webviewRecycleInFlight = false
 	private lastWebviewRecycleAt = 0
+	private lastWebviewCompactAt = 0
 	private static readonly WEBVIEW_RECYCLE_COOLDOWN_MS = 30_000
+	private static readonly WEBVIEW_COMPACT_COOLDOWN_MS = 30_000
 
 	public async recycleWebviewDocument(): Promise<boolean> {
 		const view = this.view
@@ -303,6 +310,22 @@ export class ClineProvider
 		} finally {
 			this.webviewRecycleInFlight = false
 		}
+	}
+
+	/**
+		* Keep the live document. Force the next snapshot through the compact
+		* projector so historical rows/images drop without unmounting React.
+		*/
+	public async compactRendererInPlace(): Promise<boolean> {
+		const now = Date.now()
+		if (now - this.lastWebviewCompactAt < ClineProvider.WEBVIEW_COMPACT_COOLDOWN_MS) {
+			return false
+		}
+		this.lastWebviewCompactAt = now
+		this.invalidatePostedClineMessagesCursor()
+		await this.postStateToWebview({ force: true })
+		await this.postMessageToWebview({ type: "compactRenderer" })
+		return true
 	}
 	// kilocode_change end
 	private recentTasksCache?: string[]
@@ -966,6 +989,10 @@ export class ClineProvider
 		void this.runtimeSensor?.ingestWebview(values)
 		if (shouldRecycleWebviewFromSensor(values)) {
 			void this.recycleWebviewDocument()
+			return
+		}
+		if (shouldCompactRendererFromSensor(values)) {
+			void this.compactRendererInPlace()
 		}
 	}
 	// kilocode_change end

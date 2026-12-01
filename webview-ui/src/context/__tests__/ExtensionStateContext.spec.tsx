@@ -434,6 +434,36 @@ describe("ExtensionStateContext", () => {
 		expect(afterUpdate[0]?.images).toEqual(images)
 		expect(afterUpdate[0]?.webviewImagesOmitted).toBeUndefined()
 	})
+
+	it("re-projects the resident transcript on compactRenderer without clearing it", () => {
+		render(
+			<ExtensionStateContextProvider>
+				<TestComponent />
+			</ExtensionStateContextProvider>,
+		)
+
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "state",
+						state: {
+							apiConfiguration: { apiProvider: "anthropic" },
+							clineMessages: [{ ts: 1, type: "say", say: "text", text: "keep-me" }],
+						},
+					},
+				}),
+			)
+		})
+
+		act(() => {
+			window.dispatchEvent(new MessageEvent("message", { data: { type: "compactRenderer" } }))
+		})
+
+		expect(JSON.parse(screen.getByTestId("cline-messages").textContent!)).toEqual([
+			{ ts: 1, type: "say", say: "text", text: "keep-me" },
+		])
+	})
 })
 
 describe("mergeExtensionState", () => {
