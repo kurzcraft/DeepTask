@@ -12,4 +12,12 @@
 - `freeze` / boot / teardown kinds (`unhydrated`, `pagehide`, `unload`) do not recycle.
 - Storage and model I/O stay full.
 
-Falsification: ≥80% still only compact in place; 512MB with low percent still blinks the panel; freeze recycles a backgrounded view.
+## Visible fallback terminal (not a black screen)
+
+Heap pressure does not require hiding integrated-terminal output. Child-process fallback still mirrors command, live output, and exit code:
+
+- Echo-pty writes fired before VS Code `open()` are ring-buffered (`MAX_TERMINAL_BUFFER_CHARS`) then flushed in `open()`.
+- The swapped panel is `show(true)` without stealing editor focus.
+- `createTerminal` may call `open()` synchronously; do not reset `echoOpened` after that.
+
+Falsification: ≥80% still only compact in place; 512MB with low percent still blinks the panel; freeze recycles a backgrounded view; fallback terminal stays blank until the next command.

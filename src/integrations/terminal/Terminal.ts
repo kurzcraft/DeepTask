@@ -7,6 +7,7 @@ import { TerminalProcess } from "./TerminalProcess"
 import { TerminalRegistry } from "./TerminalRegistry"
 import { ShellIntegrationManager } from "./ShellIntegrationManager"
 import { ExecaTerminalProcess } from "./ExecaTerminalProcess"
+import { appendBoundedBuffer } from "./BaseTerminalProcess"
 import { mergePromise } from "./mergePromise"
 import { getWorkspacePath } from "../../utils/path" // kilocode_change
 import { getShell } from "../../utils/shell" // kilocode_change
@@ -72,6 +73,8 @@ export class Terminal extends BaseTerminal {
 
 	// kilocode_change start: write emitter for the fallback echo pseudoterminal
 	private echoEmitter?: vscode.EventEmitter<string>
+	private echoOpened = false
+	private echoPending = ""
 	// kilocode_change end
 
 	public cmdCounter: number = 0
@@ -230,6 +233,24 @@ export class Terminal extends BaseTerminal {
 
 	// kilocode_change start
 	/**
+	 * VS Code drops Pseudoterminal writes fired before `open()`. Buffer until
+	 * the panel is ready, then flush. Cap with the same ring used for capture
+	 * so a long-running fallback cannot grow host heap unboundedly.
+	 */
+	private fireEcho(chunk: string): void {
+		if (!this.echoEmitter) {
+			return
+		}
+
+		if (this.echoOpened) {
+			this.echoEmitter.fire(chunk)
+			return
+		}
+
+		this.echoPending = appendBoundedBuffer(this.echoPending, chunk)
+	}
+
+	/**
 	 * Replaces this terminal's empty shell-backed VS Code terminal with a
 	 * pseudoterminal that mirrors the child-process fallback execution. The
 	 * command still runs in a short-lived child process with full capture and
@@ -246,19 +267,31 @@ export class Terminal extends BaseTerminal {
 		// A second fallback command on the same terminal reuses the existing
 		// echo pseudoterminal instead of creating another one.
 		if (this.echoEmitter) {
+			this.terminal.show(true)
 			return
 		}
 
 		try {
 			const oldTerminal = this.terminal
 			const writeEmitter = new vscode.EventEmitter<string>()
+			this.echoOpened = false
+			this.echoPending = ""
 
 			const pty: vscode.Pseudoterminal = {
 				onDidWrite: writeEmitter.event,
 				// Echo terminals accept no input; commands arrive through
-				// runCommand() from the task.
-				open: () => {},
-				close: () => {},
+				// runCommand() from the task. Writes before open() are buffered
+				// in fireEcho(); flush them here so the panel is not blank.
+				open: () => {
+					this.echoOpened = true
+					if (this.echoPending.length > 0) {
+						writeEmitter.fire(this.echoPending)
+						this.echoPending = ""
+					}
+				},
+				close: () => {
+					this.echoOpened = false
+				},
 			}
 
 			const newTerminal = vscode.window.createTerminal({
@@ -269,6 +302,11 @@ export class Terminal extends BaseTerminal {
 
 			this.terminal = newTerminal
 			this.echoEmitter = writeEmitter
+			// Reveal without stealing editor focus. createTerminal does not
+			// guarantee the panel is visible after swapping away the empty shell.
+			// Do not reset echoOpened here: VS Code may call open() synchronously
+			// inside createTerminal, and wiping the flag would black-screen the pty.
+			newTerminal.show(true)
 
 			// Remove the now-empty shell terminal. It never ran a command, so
 			// there is nothing to retain.
@@ -306,13 +344,11 @@ export class Terminal extends BaseTerminal {
 		this.process = process
 
 		// kilocode_change start: mirror live output into the pty transcript
-		const echoEmitter = this.echoEmitter
-
-		if (echoEmitter) {
+		if (this.echoEmitter) {
 			const cwdDisplay = this.initialCwd.split(/[\\/]/).pop() || this.initialCwd
-			echoEmitter.fire(`\x1b[36m${cwdDisplay}>\x1b[0m ${command}\r\n`)
+			this.fireEcho(`\x1b[36m${cwdDisplay}>\x1b[0m ${command}\r\n`)
 
-			process.echoSink = (chunk) => echoEmitter.fire(chunk)
+			process.echoSink = (chunk) => this.fireEcho(chunk)
 		}
 		// kilocode_change end
 
@@ -326,10 +362,10 @@ export class Terminal extends BaseTerminal {
 			callbacks.onShellExecutionComplete(details, process)
 
 			// kilocode_change: surface the exit code in the pty transcript
-			if (echoEmitter) {
+			if (this.echoEmitter) {
 				const code = details.exitCode ?? 0
 				const color = code === 0 ? "\x1b[32m" : "\x1b[31m"
-				echoEmitter.fire(`\r\n${color}[exit ${code}]\x1b[0m\r\n`)
+				this.fireEcho(`\r\n${color}[exit ${code}]\x1b[0m\r\n`)
 			}
 		})
 

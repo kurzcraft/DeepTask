@@ -5,6 +5,7 @@
 ### Patch Changes
 
 - Recycle the renderer document when heap percent ≥80 (`totalJSHeapSize / jsHeapSizeLimit`, same floor as the 90% banner). In-place compact (9.4.2) cannot shrink the V8 arena, so the banner never cleared. Used-heap ≥512MB still compact in place when percent is below 80. Dead-document gray kinds (`blank`, `missing-root`) still rewrite `webview.html`. `freeze` / boot / teardown kinds do not recycle. Storage and model I/O stay full. Falsification: ≥80% still only compact in place; 512MB with low percent still blinks the panel; freeze recycles a backgrounded view.
+- Keep the integrated terminal visible on the child-process fallback. Echo-pty writes before `open()` are ring-buffered then flushed; the swapped panel is `show(true)` so heap pressure never requires a black screen. Capture still uses `MAX_TERMINAL_BUFFER_CHARS`. Falsification: fallback still blanks until the next command; `open()` inside `createTerminal` drops the prompt; the pending buffer grows without a cap.
 
 ## 9.4.2
 

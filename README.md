@@ -35,7 +35,7 @@
   <a href="#架构与可信度">架构</a>
 </p>
 
-> **Deeptask 9.4.3** 渲染器堆占用 ≥80%（`totalJSHeapSize / jsHeapSizeLimit`，与 90% 横幅同一 floor）时硬回收文档，丢掉 `retainContextWhenHidden` 一直留着的 V8 堆。9.4.2 就地压缩缩不了 arena，横幅清不掉。used-heap ≥512MB 且百分比仍低于 80 才就地压缩。死文档（空 `#root`、丢 `#root`）仍重写 `webview.html`。`freeze` / 启动卸载种类不回收。存储与模型 I/O 仍是全文。证伪：≥80% 仍只就地压缩；低百分比 512MB 仍闪面板；后台 freeze 仍硬回收。
+> **Deeptask 9.4.3** 渲染器堆占用 ≥80%（`totalJSHeapSize / jsHeapSizeLimit`，与 90% 横幅同一 floor）时硬回收文档，丢掉 `retainContextWhenHidden` 一直留着的 V8 堆。9.4.2 就地压缩缩不了 arena，横幅清不掉。used-heap ≥512MB 且百分比仍低于 80 才就地压缩。死文档（空 `#root`、丢 `#root`）仍重写 `webview.html`。`freeze` / 启动卸载种类不回收。子进程回退的 echo pty 在 `open()` 前缓冲再 flush，并 `show(true)`，降堆不必黑屏。存储与模型 I/O 仍是全文。证伪：≥80% 仍只就地压缩；低百分比 512MB 仍闪面板；后台 freeze 仍硬回收；回退终端仍空白。
 >
 > **9.4.2** 长跑堆压不再闪白：只有真正死掉的文档才重写 `webview.html`。JS 堆 ≥512MB 改为就地压缩（`compactRenderer`）。Page Lifecycle `freeze` 既不硬回收也不压缩。
 >

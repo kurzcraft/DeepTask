@@ -238,7 +238,45 @@ describe("Terminal cmd fallback", () => {
 	})
 
 	describe("echo terminal visibility (pty mirror)", () => {
-		it("swaps the empty shell terminal to a pty that mirrors command, output, and exit code", async () => {
+		function mockPtyCreate(openImmediately = false) {
+			const writes: string[] = []
+			// eslint-disable-next-line @typescript-eslint/no-explicit-any
+			const creations: any[] = []
+			// eslint-disable-next-line @typescript-eslint/no-explicit-any
+			let capturedPty: any
+			// eslint-disable-next-line @typescript-eslint/no-explicit-any
+			let createdTerminal: any
+			const createSpy = vi.spyOn(vscode.window, "createTerminal").mockImplementation(
+				((options: unknown) => {
+					creations.push(options)
+					capturedPty = (options as { pty?: { onDidWrite?: (cb: (chunk: string) => void) => void; open?: () => void } })
+						.pty
+					createdTerminal = {
+						name: "Deeptask",
+						processId: Promise.resolve(2),
+						creationOptions: options,
+						exitStatus: undefined,
+						state: { isInteractedWith: true },
+						dispose: vi.fn(),
+						hide: vi.fn(),
+						show: vi.fn(),
+						sendText: vi.fn(),
+					}
+					if (openImmediately) {
+						capturedPty?.onDidWrite?.((chunk: string) => writes.push(chunk))
+						capturedPty?.open?.()
+					}
+					return createdTerminal as vscode.Terminal
+				}) as never,
+			)
+			const attachPanel = () => {
+				capturedPty?.onDidWrite?.((chunk: string) => writes.push(chunk))
+				capturedPty?.open?.()
+			}
+			return { writes, creations, createSpy, attachPanel, getCreated: () => createdTerminal }
+		}
+
+		it("buffers writes until open() then flushes so the panel is not blank", async () => {
 			mockWindowsPlatform("win32")
 			configValues["defaultProfile.windows"] = "Command Prompt"
 
@@ -257,49 +295,59 @@ describe("Terminal cmd fallback", () => {
 			const terminal = new Terminal(1, vsceTerminal, "C:\\test")
 			TerminalRegistry["terminals"].push(terminal)
 
-			const writes: string[] = []
-			// eslint-disable-next-line @typescript-eslint/no-explicit-any
-			const creations: any[] = []
-			const createSpy = vi.spyOn(vscode.window, "createTerminal").mockImplementation(
-				((options: unknown) => {
-					creations.push(options)
-					// Subscribe to the pty's write event so the test observes what the
-					// integrated terminal panel would render.
-					// eslint-disable-next-line @typescript-eslint/no-explicit-any
-					const pty = (options as any)?.pty
-					pty?.onDidWrite?.((chunk: string) => writes.push(chunk))
-
-					return {
-						name: "Deeptask",
-						processId: Promise.resolve(2),
-						creationOptions: options,
-						exitStatus: undefined,
-						state: { isInteractedWith: true },
-						dispose: vi.fn(),
-						hide: vi.fn(),
-						show: vi.fn(),
-						sendText: vi.fn(),
-					} as unknown as vscode.Terminal
-				}) as never,
-			)
+			const { writes, creations, createSpy, attachPanel, getCreated } = mockPtyCreate(false)
 
 			try {
 				const { callbacks, events } = makeCallbacks()
 				await terminal.runCommand("echo ok", callbacks)
 
+				// VS Code drops Pseudoterminal writes fired before open().
+				expect(writes).toEqual([])
+				attachPanel()
+
 				const transcript = writes.join("")
-				// The pty transcript shows the executed command line.
 				expect(transcript).toContain("echo ok")
-				// ...the live child-process output...
 				expect(transcript).toContain("fallback output")
-				// ...and the final exit status.
 				expect(transcript).toContain("[exit 0]")
-				// A pty-backed terminal was created exactly once.
 				expect(creations.filter((options) => options?.pty).length).toBe(1)
-				// The old empty shell terminal was disposed.
 				expect(vsceTerminal.dispose).toHaveBeenCalled()
-				// Model-facing capture is unaffected by the mirror.
+				expect(getCreated().show).toHaveBeenCalledWith(true)
 				expect(events.completed.join("")).toContain("fallback output")
+			} finally {
+				createSpy.mockRestore()
+			}
+		})
+
+		it("still mirrors output when VS Code calls open() inside createTerminal", async () => {
+			mockWindowsPlatform("win32")
+			configValues["defaultProfile.windows"] = "Command Prompt"
+
+			const vsceTerminal = {
+				name: "Deeptask",
+				processId: Promise.resolve(1),
+				creationOptions: { name: "Deeptask" },
+				exitStatus: undefined,
+				state: { isInteractedWith: true },
+				shellIntegration: undefined,
+				dispose: vi.fn(),
+				hide: vi.fn(),
+				show: vi.fn(),
+				sendText: vi.fn(),
+			} as unknown as vscode.Terminal
+			const terminal = new Terminal(1, vsceTerminal, "C:\\test")
+			TerminalRegistry["terminals"].push(terminal)
+
+			const { writes, createSpy, getCreated } = mockPtyCreate(true)
+
+			try {
+				const { callbacks } = makeCallbacks()
+				await terminal.runCommand("echo ok", callbacks)
+
+				const transcript = writes.join("")
+				expect(transcript).toContain("echo ok")
+				expect(transcript).toContain("fallback output")
+				expect(transcript).toContain("[exit 0]")
+				expect(getCreated().show).toHaveBeenCalledWith(true)
 			} finally {
 				createSpy.mockRestore()
 			}

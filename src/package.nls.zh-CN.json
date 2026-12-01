@@ -1,6 +1,6 @@
 {
 	"extension.displayName": "Deeptask: AI Coding Agent, Copilot, and Autocomplete",
-	"extension.description": "真正完成长时间软件任务：并行子代理与 git 工作树工作区、集成终端进度可见且可手动终止，执行中持续接收修正，支持全托管与逐步审批、多级任务拆分文件夹系统（轻量权威清单绑定 native 待办 + 任务子目录 + finished 归档，跨会话进度可恢复）、连续完整历史对话（Virtuoso 虚拟化全量已保存行，不是 64 行滑窗换页，用户提示词全文可见可复制）、渲染器堆占用 ≥80% 时硬回收文档让 V8 堆落到 90% 横幅以下（低百分比 512MB 仍就地压缩，freeze/启动保活 DOM）、从其他对话切到无名子代理时不带上刚离开那份提供商、任务结束后仍保留终端归属（后来者不再把别人的未读输出当 background 清掉）、内置关窗自唤醒范本（全部 VSCodium 关掉后按对话 ID 拉起，可复制改触发条件）、有界历史对话查询（禁止把会话 JSON 整文件读进主会话）、上下文接续及广泛 OpenAI-compatible API。",
+	"extension.description": "真正完成长时间软件任务：并行子代理与 git 工作树工作区、集成终端进度可见且可手动终止（子进程回退 echo pty 在 open() 前缓冲再 show(true)，降堆不必黑屏），执行中持续接收修正，支持全托管与逐步审批、多级任务拆分文件夹系统（轻量权威清单绑定 native 待办 + 任务子目录 + finished 归档，跨会话进度可恢复）、连续完整历史对话（Virtuoso 虚拟化全量已保存行，不是 64 行滑窗换页，用户提示词全文可见可复制）、渲染器堆占用 ≥80% 时硬回收文档让 V8 堆落到 90% 横幅以下（低百分比 512MB 仍就地压缩，freeze/启动保活 DOM）、从其他对话切到无名子代理时不带上刚离开那份提供商、任务结束后仍保留终端归属（后来者不再把别人的未读输出当 background 清掉）、内置关窗自唤醒范本（全部 VSCodium 关掉后按对话 ID 拉起，可复制改触发条件）、有界历史对话查询（禁止把会话 JSON 整文件读进主会话）、上下文接续及广泛 OpenAI-compatible API。",
 	"command.newTask.title": "新建任务",
 	"command.explainCode.title": "解释代码",
 	"command.fixCode.title": "修复代码",
