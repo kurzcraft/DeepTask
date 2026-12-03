@@ -9,7 +9,7 @@
 - Host snapshots no longer recopy historical user prompts. The EXTRA/task checklist is the remaining-requirements record.
 - Completed `[x]` rows stay facts, not live targets.
 - Condensation inherits the continuity anchor plus unfinished checklist rows.
-- Display transcripts keep user prompts and reasoning verbatim (historical and live tail skip the 120-char preview). Command/tool payloads still take the cheap preview.
+- Display transcripts keep user prompts and reasoning verbatim (historical and live tail skip the 120-char preview). The first stored row is `say:"task"`; a legacy leading `say:"text"` prompt also stays full after it leaves the 64-row tail. Command/tool payloads still take the cheap preview.
 - Storage and model I/O stay full.
 
 ## Same-provider conversation switch is not 5xx

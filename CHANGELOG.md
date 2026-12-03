@@ -5,7 +5,7 @@
 ### Patch Changes
 
 - Condensation no longer recopies historical user prompts as `Newest user instruction`. The EXTRA/task checklist is the remaining-requirements record: completed `[x]` rows stay facts, not live targets. Host snapshots inherit the continuity anchor plus unfinished checklist rows. Falsification: a stacked prompt that matches a completed checklist row is still named the live instruction after condensation.
-- User prompts and reasoning stay verbatim in the display transcript (historical and live tail). Command/tool/leftover payloads still take the 120-char cheap preview / 8k tail cut. Storage and model I/O stay full.
+- User prompts and reasoning stay verbatim in the display transcript (historical and live tail). The first stored row is `say:"task"`; a legacy leading `say:"text"` prompt also skips the 120-char cheap preview after it leaves the 64-row tail. Command/tool/leftover payloads still take the 120-char cheap preview / 8k tail cut. Storage and model I/O stay full.
 - Switching conversations on the same provider no longer reports abort as 5xx or rebuilds a live handler. Parked continuation stays on the conversation that owns the wait. Infinite retry is unchanged.
 - Explicit refresh keeps the composer draft and boot language. Hidden recycle no longer blanks the panel or dual-renders Chinese and English.
 - System prompts match the live tools: parallel tool calls are allowed, subagents inherit the parent provider by default, and `bind_task_progress` requires `path` (no `omit`). Falsification: abort still surfaces as 5xx; refresh still clears the input; the catalog still says one tool per turn.

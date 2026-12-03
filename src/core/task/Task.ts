@@ -3630,10 +3630,13 @@ ${protocolHint}
 
 		// kilocode_change: upgrade the synchronous startTask seed in place so
 		// auto-jump sees the user prompt immediately without a duplicate row.
-		if (this.userPromptSeeded && type === "text" && partial === undefined) {
+		// The first stored row is say:"task" (display projection keeps it
+		// verbatim). Accept a legacy say:"text" seed and normalize it.
+		if (this.userPromptSeeded && (type === "task" || type === "text") && partial === undefined) {
 			const seed = this.clineMessages[0]
-			if (seed?.type === "say" && seed.say === "text") {
+			if (seed?.type === "say" && (seed.say === "task" || seed.say === "text")) {
 				this.userPromptSeeded = false
+				seed.say = "task"
 				seed.text = text
 				seed.images = images
 				if (checkpoint) {
@@ -3820,7 +3823,7 @@ ${protocolHint}
 				{
 					ts: Date.now(),
 					type: "say",
-					say: "text",
+					say: "task",
 					text: task,
 					images,
 				},
@@ -3864,7 +3867,7 @@ ${protocolHint}
 			await this.providerRef.deref()?.postStateToWebview()
 		}
 
-		await this.say("text", task, images)
+		await this.say("task", task, images)
 		this.isInitialized = true
 
 		let imageBlocks: Anthropic.ImageBlockParam[] = formatResponse.imageBlocks(images)

@@ -472,7 +472,7 @@ describe("Cline", () => {
 			await Promise.resolve()
 			expect(initiateSpy).not.toHaveBeenCalled()
 			expect(cline.clineMessages).toEqual([
-				expect.objectContaining({ type: "say", say: "text", text: "cold start task" }),
+				expect.objectContaining({ type: "say", say: "task", text: "cold start task" }),
 			])
 
 			resolveMode()

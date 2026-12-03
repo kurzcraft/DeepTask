@@ -123,8 +123,8 @@ describe("projectCommandOutput", () => {
 		expect(out).toHaveLength(30)
 		expect(out[0]!.webviewTombstone).toBeUndefined()
 		expect(out[0]!.ts).toBe(1)
-		expect(out[0]!.text!.length).toBeLessThanOrEqual(WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
-		expect(out[0]!.text).toContain("payload-1-")
+		expect(out[0]).toBe(messages[0])
+		expect(out[0]!.text).toHaveLength(2000)
 		expect(out[1]!.text!.length).toBeLessThanOrEqual(WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
 		expect(out[1]!.text).toContain("payload-2-")
 		for (let i = 0; i < 10; i++) {
@@ -258,6 +258,20 @@ describe("projectCommandOutput", () => {
 		expect(projected[1]).toBe(messages[1])
 		expect(projected[1]!.text).toBe(prompt)
 		expect(projected[2]!.text!.length).toBeLessThanOrEqual(WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
+	})
+
+	it("keeps a leading say:text prompt verbatim after it leaves the tail", () => {
+		const prompt = "leading-user-prompt-".padEnd(WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 80, "x")
+		const messages: ClineMessage[] = [
+			sayText(1, prompt),
+			...Array.from({ length: 80 }, (_, i) => sayText(i + 2, "a".repeat(500))),
+		]
+		const projected = projectTranscriptBoundForDisplay(messages)
+		expect(projected[0]).toBe(messages[0])
+		expect(projected[0]!.text).toBe(prompt)
+		expect(projected[0]!.text!.endsWith("…")).toBe(false)
+		expect(projected[1]!.text!.length).toBeLessThanOrEqual(WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
+		expect(projected[1]!.text!.endsWith("…")).toBe(true)
 	})
 
 	it("does not 8k-truncate a long user_feedback row in the verbatim tail", () => {

@@ -39,16 +39,31 @@ export const BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT = 120
 export const BOUND_TRANSCRIPT_IMAGE_ROWS = 4
 // kilocode_change end
 
-function isUserPromptDisplayMessage(message: Pick<ClineMessage, "type" | "say">): boolean {
-	return message.type === "say" && (message.say === "task" || message.say === "user_feedback")
+function isUserPromptDisplayMessage(
+	message: Pick<ClineMessage, "type" | "say">,
+	isLeading = false,
+): boolean {
+	if (message.type !== "say") {
+		return false
+	}
+	if (message.say === "task" || message.say === "user_feedback") {
+		return true
+	}
+	// Historical conversations stored the first prompt as say:"text".
+	// ChatView renders messages[0] in the task header, so that row must
+	// stay verbatim even after it leaves the 64-row tail.
+	return isLeading && message.say === "text"
 }
 
 function isReasoningDisplayMessage(message: Pick<ClineMessage, "type" | "say">): boolean {
 	return message.type === "say" && message.say === "reasoning"
 }
 
-function isVerbatimDisplayMessage(message: Pick<ClineMessage, "type" | "say">): boolean {
-	return isUserPromptDisplayMessage(message) || isReasoningDisplayMessage(message)
+function isVerbatimDisplayMessage(
+	message: Pick<ClineMessage, "type" | "say">,
+	isLeading = false,
+): boolean {
+	return isUserPromptDisplayMessage(message, isLeading) || isReasoningDisplayMessage(message)
 }
 
 function cheapPreviewText(text: string, limit = BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT): string {
@@ -83,7 +98,12 @@ function compactApiReqText(text: string): string {
  * so we never materialize an intermediate historical row that still holds
  * base64 blobs (the previous two-pass projector did exactly that).
  */
-function projectRow(message: ClineMessage, compact: boolean, stripImages: boolean): ClineMessage {
+function projectRow(
+	message: ClineMessage,
+	compact: boolean,
+	stripImages: boolean,
+	isLeading = false,
+): ClineMessage {
 	if ((message as { webviewTombstone?: boolean }).webviewTombstone === true) {
 		return message
 	}
@@ -91,7 +111,7 @@ function projectRow(message: ClineMessage, compact: boolean, stripImages: boolea
 	// User prompts and reasoning stay verbatim. Cheap-previewing those rows
 	// made the header, "You said" rows, and thinking blocks unreadable after
 	// they left the 64-row tail.
-	if (isVerbatimDisplayMessage(message) && !stripImages) {
+	if (isVerbatimDisplayMessage(message, isLeading) && !stripImages) {
 		return message
 	}
 
@@ -101,7 +121,7 @@ function projectRow(message: ClineMessage, compact: boolean, stripImages: boolea
 	let reasoning = message.reasoning
 	let contextCondense = message.contextCondense
 
-	if (compact && !isVerbatimDisplayMessage(message)) {
+	if (compact && !isVerbatimDisplayMessage(message, isLeading)) {
 		if (message.type === "say" && message.say === "api_req_started" && text) {
 			const projectedText = compactApiReqText(text)
 			if (projectedText !== text) {
@@ -220,7 +240,7 @@ export function createBoundTranscriptProjector(
 				}
 			}
 
-			const clone = projectRow(message, compact, stripImages)
+			const clone = projectRow(message, compact, stripImages, i === 0)
 			rowCache.set(message.ts, { clone, compact })
 			out[i] = clone
 			if (clone !== message) {

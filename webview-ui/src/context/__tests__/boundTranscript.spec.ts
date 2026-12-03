@@ -46,7 +46,9 @@ describe("createBoundTranscriptProjector", () => {
 		expect(out).toHaveLength(30)
 		expect(out).not.toBe(messages)
 		expect((out[0] as { webviewTombstone?: boolean }).webviewTombstone).toBeUndefined()
-		expect(out[0]!.text!.length).toBeLessThanOrEqual(BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
+		expect(out[0]).toBe(messages[0])
+		expect(out[0]!.text).toHaveLength(2000)
+		expect(out[1]!.text!.length).toBeLessThanOrEqual(BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
 		expect(out[29]).toBe(messages[29])
 		expect(projector.tombstonedCount).toBe(0)
 	})
@@ -91,7 +93,9 @@ describe("createBoundTranscriptProjector", () => {
 		const projector = createBoundTranscriptProjector(10, 4)
 		const messages = bulk(30)
 		const out = projector.project(messages)
-		for (let i = 0; i < 20; i++) {
+		expect(out[0]).toBe(messages[0])
+		expect(out[0]!.text).toHaveLength(2000)
+		for (let i = 1; i < 20; i++) {
 			expect(out[i]!.text!.length).toBeLessThanOrEqual(BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
 			expect(out[i]!.text).toMatch(/^payload-\d+-/)
 		}
@@ -125,6 +129,20 @@ describe("createBoundTranscriptProjector", () => {
 		expect(out[0]!.text!.endsWith("…")).toBe(false)
 		expect(out[out.length - 1]).toBe(live)
 		expect(out[out.length - 1]!.text).toBe(thinking)
+	})
+
+	it("keeps a leading say:text prompt verbatim after it leaves the tail", () => {
+		const projector = createBoundTranscriptProjector(10, 4)
+		const prompt = "leading-user-prompt-".padEnd(BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 80, "x")
+		const historical = { ts: 1, type: "say", say: "text", text: prompt } as ClineMessage
+		const messages = [historical, ...bulk(29, 2)]
+		const out = projector.project(messages)
+
+		expect(out[0]).toBe(historical)
+		expect(out[0]!.text).toBe(prompt)
+		expect(out[0]!.text!.endsWith("…")).toBe(false)
+		expect(out[1]!.text!.length).toBeLessThanOrEqual(BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
+		expect(out[1]!.text!.endsWith("…")).toBe(true)
 	})
 
 	it("keeps compacted-row identity across messageUpdated appends", () => {
@@ -181,7 +199,8 @@ describe("createBoundTranscriptProjector", () => {
 		const out = projector.project(messages)
 		expect(out).toHaveLength(500)
 		expect(out[0]!.ts).toBe(messages[0]!.ts)
-		expect(out[0]!.text!.length).toBeLessThanOrEqual(BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
+		expect(out[0]).toBe(messages[0])
+		expect(out[0]!.text).toHaveLength(2000)
 		expect((out[0] as { webviewTombstone?: boolean }).webviewTombstone).toBeUndefined()
 		expect(projector.tombstonedCount).toBe(0)
 	})
@@ -214,8 +233,10 @@ describe("createBoundTranscriptProjector", () => {
 		const projector = createBoundTranscriptProjector(10, 4, 5)
 		const messages = [...bulk(2), ...Array.from({ length: 40 }, (_, i) => imgMsg(3 + i))]
 		const out = projector.project(messages)
-		// 42 rows, tail 10 → first 32 are historical. One clone: cheap text, no blob.
-		for (let i = 0; i < 32; i++) {
+		// 42 rows, tail 10 → first 32 are historical. Leading say:text stays verbatim.
+		expect(out[0]).toBe(messages[0])
+		expect(out[0]!.text).toHaveLength(2000)
+		for (let i = 1; i < 32; i++) {
 			expect(out[i]!.text!.length).toBeLessThanOrEqual(BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
 			expect((out[i] as { images?: unknown }).images).toBeUndefined()
 		}

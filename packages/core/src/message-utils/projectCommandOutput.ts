@@ -48,16 +48,31 @@ function stripImagesForDisplay(message: ClineMessage): ClineMessage {
 	return clone as ClineMessage
 }
 
-function isUserPromptDisplayMessage(message: Pick<ClineMessage, "type" | "say">): boolean {
-	return message.type === "say" && (message.say === "task" || message.say === "user_feedback")
+function isUserPromptDisplayMessage(
+	message: Pick<ClineMessage, "type" | "say">,
+	isLeading = false,
+): boolean {
+	if (message.type !== "say") {
+		return false
+	}
+	if (message.say === "task" || message.say === "user_feedback") {
+		return true
+	}
+	// Historical conversations stored the first prompt as say:"text".
+	// ChatView renders messages[0] in the task header, so that row must
+	// stay verbatim even after it leaves the 64-row tail.
+	return isLeading && message.say === "text"
 }
 
 function isReasoningDisplayMessage(message: Pick<ClineMessage, "type" | "say">): boolean {
 	return message.type === "say" && message.say === "reasoning"
 }
 
-function isVerbatimDisplayMessage(message: Pick<ClineMessage, "type" | "say">): boolean {
-	return isUserPromptDisplayMessage(message) || isReasoningDisplayMessage(message)
+function isVerbatimDisplayMessage(
+	message: Pick<ClineMessage, "type" | "say">,
+	isLeading = false,
+): boolean {
+	return isUserPromptDisplayMessage(message, isLeading) || isReasoningDisplayMessage(message)
 }
 
 function cheapPreviewText(text: string, limit = WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT): string {
@@ -77,14 +92,14 @@ function cheapPreviewText(text: string, limit = WEBVIEW_TRANSCRIPT_HISTORICAL_CH
  * amplify. api_req_started keeps cost JSON so TaskHeader metrics survive without
  * prefix stubs. Storage stays full; expand still fetches command output by ts.
  */
-function projectHistoricalRowForDisplay(message: ClineMessage): ClineMessage {
+function projectHistoricalRowForDisplay(message: ClineMessage, isLeading = false): ClineMessage {
 	if ((message as { webviewTombstone?: boolean }).webviewTombstone === true) {
 		return message
 	}
 
 	// User prompts and reasoning stay verbatim. The 120-char cheap preview is
 	// for command / tool / leftover payloads that Markdown would amplify.
-	if (isVerbatimDisplayMessage(message)) {
+	if (isVerbatimDisplayMessage(message, isLeading)) {
 		return message
 	}
 
@@ -132,7 +147,7 @@ function compactTranscriptForDisplay(
 	for (let i = 0; i < messages.length; i++) {
 		const message = messages[i]!
 		if (i < start) {
-			const projected = projectHistoricalRowForDisplay(message)
+			const projected = projectHistoricalRowForDisplay(message, i === 0)
 			next[i] = projected
 			if (projected !== message) {
 				changed = true
@@ -353,14 +368,14 @@ export function projectJsonTextForDisplay(text: string): string {
 	}
 }
 
-export function projectCommandMessageForDisplay(message: ClineMessage): ClineMessage {
+export function projectCommandMessageForDisplay(message: ClineMessage, isLeading = false): ClineMessage {
 	if ((message as { webviewTombstone?: boolean }).webviewTombstone === true) {
 		return message
 	}
 
 	// Live tail still runs this projector on every messageUpdated tick.
 	// User prompts and reasoning must not take the 8k / JSON / leftover cuts.
-	if (isVerbatimDisplayMessage(message)) {
+	if (isVerbatimDisplayMessage(message, isLeading)) {
 		return message
 	}
 
@@ -384,7 +399,7 @@ export function projectCommandMessageForDisplay(message: ClineMessage): ClineMes
 	} else if (
 		next.text &&
 		(next.ask === "tool" || looksLikeJsonPayload(next.text)) &&
-		!isVerbatimDisplayMessage(next)
+		!isVerbatimDisplayMessage(next, isLeading)
 	) {
 		const projectedText = projectJsonTextForDisplay(next.text)
 		if (projectedText !== next.text) {
@@ -393,7 +408,7 @@ export function projectCommandMessageForDisplay(message: ClineMessage): ClineMes
 	} else if (
 		next.text &&
 		next.text.length > WEBVIEW_TRANSCRIPT_TEXT_CHAR_LIMIT &&
-		!isVerbatimDisplayMessage(next)
+		!isVerbatimDisplayMessage(next, isLeading)
 	) {
 		const projectedText = truncateDisplayOutput(next.text)
 		if (projectedText !== next.text) {
@@ -452,7 +467,7 @@ export function projectClineMessagesForDisplayWithMeta(messages: ClineMessage[])
 			return message
 		}
 
-		const next = projectCommandMessageForDisplay(message)
+		const next = projectCommandMessageForDisplay(message, index === 0)
 		if (next !== message) {
 			changed = true
 		}
