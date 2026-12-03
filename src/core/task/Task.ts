@@ -162,6 +162,7 @@ import {
 	getEffectiveApiHistory,
 	reshapeCondensedApiHistory,
 	applyHostTaskStateToMessage,
+	sanitizeHostTaskState,
 	HOST_TASK_STATE_OPEN,
 	HOST_TASK_STATE_CLOSE,
 } from "../condense"
@@ -3149,18 +3150,15 @@ ${protocolHint}
 
 	private async buildHostTaskStateSnapshot(): Promise<string> {
 		const lines: string[] = []
-		const focus = this.latestUserContinuationFocus?.trim()
-		if (focus) {
-			lines.push(`Newest user instruction: ${focus}`)
-		}
 
 		// kilocode_change start
-		// Prefer the authoritative EXTRA/task file and do NOT also serialize
-		// the in-memory todoList. The todoList is a mirror of that file, so the
-		// old double write doubled the snapshot, and the old head-biased slice
-		// then kept the oldest entries while cutting the newest tail
-		// milestones — the direct mechanism behind "condense keeps only the
-		// old checklist and ignores pre-condense progress".
+		// EXTRA/task records remaining requirements. Do not recopy historical
+		// user prompts as "Newest user instruction": completed items stay in
+		// the file as [x], and condensation inherits the continuity anchor plus
+		// incomplete checklist rows. The in-memory todoList is a mirror of that
+		// file, so the old double write doubled the snapshot, and the old
+		// head-biased slice then kept the oldest entries while cutting the
+		// newest tail milestones.
 		let progressBody: string | undefined
 		if (!this.isChildAgent) {
 			try {
@@ -3214,7 +3212,7 @@ ${protocolHint}
 			// kilocode_change end
 		}
 
-		return `${HOST_TASK_STATE_OPEN}\n${body}\n${HOST_TASK_STATE_CLOSE}`
+		return sanitizeHostTaskState(`${HOST_TASK_STATE_OPEN}\n${body}\n${HOST_TASK_STATE_CLOSE}`)
 	}
 
 	private async preserveLatestContinuationFocus(messages: ApiMessage[]): Promise<ApiMessage[]> {
@@ -3281,9 +3279,9 @@ ${protocolHint}
 		const parkContinuationForRehydration = async () => {
 			const provider = this.providerRef.deref()
 			if (options.kind) {
-				provider?.setPendingCancelledTaskContinuation?.(continuationText, images, options)
+				provider?.setPendingCancelledTaskContinuation?.(continuationText, images, options, this.taskId)
 			} else {
-				provider?.setPendingCancelledTaskContinuation?.(continuationText, images)
+				provider?.setPendingCancelledTaskContinuation?.(continuationText, images, undefined, this.taskId)
 			}
 			await provider?.cancelTask?.()
 		}
@@ -4357,6 +4355,26 @@ ${protocolHint}
 			this.currentRequestAbortController = undefined
 		}
 	}
+
+	private isUserCancelledRequestError(error: unknown): boolean {
+		if (!(error instanceof Error)) {
+			return false
+		}
+		return error.message === "Request cancelled by user" || error.name === "AbortError"
+	}
+
+	// kilocode_change start
+	// Focus switch / cancel / handler rebuild abort the in-flight HTTP stream.
+	// That must not be classified as a retryable provider 5xx (infinite auto-resubmit).
+	private isNonRetryableCancelledStream(error: unknown, abortSignal?: AbortSignal): boolean {
+		return (
+			this.abort === true ||
+			this.abortReason === "user_cancelled" ||
+			abortSignal?.aborted === true ||
+			this.isUserCancelledRequestError(error)
+		)
+	}
+	// kilocode_change end
 
 	// kilocode_change start
 	private isApiRequestTimeoutDisabled(): boolean {
@@ -5671,19 +5689,24 @@ ${protocolHint}
 					// Cline instance to finish aborting (error is thrown here when
 					// any function in the for loop throws due to this.abort).
 					if (!this.abandoned) {
-						// Determine cancellation reason
-						const cancelReason: ClineApiReqCancelReason = this.abort ? "user_cancelled" : "streaming_failed"
+						// kilocode_change start: cancelCurrentRequest() can reject the
+						// stream with "Request cancelled by user" before this.abort is
+						// set. Treat that as a user cancel, not a retryable 5xx.
+						const cancelled = this.isNonRetryableCancelledStream(error, streamAbortSignal)
+						const cancelReason: ClineApiReqCancelReason = cancelled
+							? "user_cancelled"
+							: "streaming_failed"
 
 						const rawErrorMessage = error.message ?? JSON.stringify(serializeError(error), null, 2)
-						const streamingFailedMessage = this.abort
+						const streamingFailedMessage = cancelled
 							? undefined
 							: `${t("common:interruption.streamTerminatedByProvider")}: ${rawErrorMessage}`
 
 						// Clean up partial state
 						await abortStream(cancelReason, streamingFailedMessage)
 
-						if (this.abort) {
-							// User cancelled - abort the entire task
+						if (cancelled) {
+							// User cancelled / focus switch aborted the in-flight request.
 							this.abortReason = cancelReason
 							await this.abortTask()
 						} else {
@@ -6968,6 +6991,15 @@ ${protocolHint}
 			this.isWaitingForFirstChunk = false
 		} catch (error) {
 			this.isWaitingForFirstChunk = false
+
+			// kilocode_change start
+			// Aborting the in-flight request (focus switch, cancel, handler rebuild)
+			// must not be classified as a retryable first-chunk 5xx. That path
+			// auto-resubmits against the same provider and surfaces as 5xx loops.
+			if (this.isNonRetryableCancelledStream(error, abortSignal)) {
+				throw error
+			}
+			// kilocode_change end
 
 			// kilocode_change start
 			// Match upstream Kilo's overflow recovery semantics: context-window failures

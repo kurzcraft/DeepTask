@@ -467,6 +467,7 @@ describe("ClineProvider flicker-free cancel", () => {
 			images: ["image-data"],
 			options: { kind: "edited_resend" },
 			createdAt: expect.any(Number),
+			taskId: "task-1",
 		})
 		expect(mockTask2.continueTaskFromUserMessage).not.toHaveBeenCalled()
 		expect((provider as any).pendingCancelledTaskContinuation).toBeUndefined()
@@ -545,6 +546,7 @@ describe("ClineProvider flicker-free cancel", () => {
 			provider.setPendingCancelledTaskContinuation("delivered normally", undefined)
 			const consumed = (provider as any).consumePendingCancelledTaskContinuation()
 			expect(consumed?.text).toBe("delivered normally")
+			expect(consumed?.taskId).toBe("task-1")
 
 			await vi.advanceTimersByTimeAsync(10_500)
 
@@ -553,6 +555,49 @@ describe("ClineProvider flicker-free cancel", () => {
 		} finally {
 			vi.useRealTimers()
 		}
+	})
+
+	it("does not consume a parked continuation belonging to another conversation", () => {
+		// Same-config chat switch must not auto-answer resume_task on the restored
+		// conversation with a payload parked for a different task (5xx / second
+		// in-flight request against the same provider).
+		;(provider as any).clineStack = [mockTask1]
+		provider.setPendingCancelledTaskContinuation("typed in chat A", undefined, { kind: "continuation" }, "task-A")
+
+		const stolen = (provider as any).consumePendingCancelledTaskContinuation("task-B")
+		expect(stolen).toBeUndefined()
+		expect((provider as any).pendingCancelledTaskContinuation?.text).toBe("typed in chat A")
+		expect((provider as any).pendingCancelledTaskContinuation?.taskId).toBe("task-A")
+
+		const owned = (provider as any).consumePendingCancelledTaskContinuation("task-A")
+		expect(owned?.text).toBe("typed in chat A")
+		expect(owned?.taskId).toBe("task-A")
+		expect((provider as any).pendingCancelledTaskContinuation).toBeUndefined()
+	})
+
+	it("does not inject another conversation's parked continuation when restoring history", async () => {
+		;(provider as any).clineStack = [mockTask1]
+		;(provider as any).taskEventListeners = new WeakMap()
+		;(provider as any).taskEventListeners.set(mockTask1, [vi.fn()])
+		provider.setPendingCancelledTaskContinuation("typed in chat A", undefined, { kind: "continuation" }, "task-A")
+
+		const historyItem: HistoryItem = {
+			id: "task-1",
+			number: 1,
+			task: "test task",
+			ts: Date.now(),
+			tokensIn: 100,
+			tokensOut: 200,
+			totalCost: 0.001,
+			workspace: "/test/workspace",
+		}
+
+		await provider.createTaskWithHistoryItem(historyItem)
+
+		expect(mockTask2.resumeTaskFromHistory).toHaveBeenCalledWith(undefined)
+		expect(mockTask2.continueTaskFromUserMessage).not.toHaveBeenCalled()
+		expect((provider as any).pendingCancelledTaskContinuation?.text).toBe("typed in chat A")
+		expect((provider as any).pendingCancelledTaskContinuation?.taskId).toBe("task-A")
 	})
 	// kilocode_change end
 
@@ -585,6 +630,7 @@ describe("ClineProvider flicker-free cancel", () => {
 			images: undefined,
 			options: { kind: "edited_resend" },
 			createdAt: expect.any(Number),
+			taskId: "task-1",
 		})
 		expect(createTask).toHaveBeenCalledWith("small prompt correction", undefined)
 		expect((provider as any).clineStack).toEqual([])

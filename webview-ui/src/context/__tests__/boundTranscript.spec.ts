@@ -101,6 +101,32 @@ describe("createBoundTranscriptProjector", () => {
 		}
 	})
 
+	it("keeps historical and live-tail reasoning verbatim", () => {
+		const projector = createBoundTranscriptProjector(10, 4)
+		const thinking = "live-reasoning-".padEnd(BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 80, "z")
+		const historical = {
+			ts: 1,
+			type: "say",
+			say: "reasoning",
+			text: thinking,
+		} as ClineMessage
+		const live = {
+			ts: 31,
+			type: "say",
+			say: "reasoning",
+			text: thinking,
+			partial: true,
+		} as ClineMessage
+		const messages = [historical, ...bulk(29, 2), live]
+		const out = projector.project(messages)
+
+		expect(out[0]).toBe(historical)
+		expect(out[0]!.text).toBe(thinking)
+		expect(out[0]!.text!.endsWith("…")).toBe(false)
+		expect(out[out.length - 1]).toBe(live)
+		expect(out[out.length - 1]!.text).toBe(thinking)
+	})
+
 	it("keeps compacted-row identity across messageUpdated appends", () => {
 		const projector = createBoundTranscriptProjector(10, 4)
 		const first = projector.project(bulk(30))

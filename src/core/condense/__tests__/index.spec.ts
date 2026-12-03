@@ -18,6 +18,11 @@ import {
 	getEffectiveApiHistory,
 	cleanupAfterTruncation,
 	sanitizeNativeToolHistory,
+	sanitizeHostTaskState,
+	extractHostTaskStateBlock,
+	extractLiveUserInstruction,
+	instructionAbsorbedByChecklist,
+	stripAbsorbedInstructionClauses,
 	N_MESSAGES_TO_KEEP,
 	HOST_TASK_STATE_OPEN,
 	upsertHostTaskState,
@@ -132,7 +137,8 @@ Authoritative EXTRA/task file: EXTRA/task/UNI_RESEARCH_OPERATOR_ASSEMBLY_PROGRES
 
 		expect(summary).toContain(HOST_TASK_STATE_OPEN)
 		expect(summary).toContain("</current_task_state>")
-		expect(summary).toContain("压缩后必须记得压缩前进度")
+		expect(extractHostTaskStateBlock(summary).hostState).not.toMatch(/Newest user instruction:/)
+		expect(extractHostTaskStateBlock(summary).hostState).not.toContain("压缩后必须记得压缩前进度")
 		expect(summary).toContain("UNI_RESEARCH_OPERATOR_ASSEMBLY_PROGRESS.md")
 		expect(summary).toContain("用户纠正：压缩后不记得压缩前内容导致进度回退")
 		expect(summary).toContain("Newest request: keep EXTRA/task after provider timeout")
@@ -160,6 +166,7 @@ Authoritative EXTRA/task file: EXTRA/task/UNI_RESEARCH_OPERATOR_ASSEMBLY_PROGRES
 		expect(summary).not.toContain("<task>")
 		expect(summary).not.toContain("整理uni-research skill")
 		expect(summary).toContain("Background context only")
+		expect(extractHostTaskStateBlock(summary).hostState).not.toMatch(/Newest user instruction:/)
 		expect(summary).toContain("重新运行一下等待命令")
 		expect(summary).toContain("Wired A4 criterion")
 		expect(summary).toMatch(/2\.\s*Current Work[\s\S]+Wired A4/)
@@ -203,7 +210,8 @@ Authoritative EXTRA/task file: EXTRA/task/UNI_RESEARCH_OPERATOR_ASSEMBLY_PROGRES
 		expect(flattened).toContain("Restore child inbox after restart.")
 		expect(flattened).not.toContain("Continue from the newest user request and preserve unfinished tasks")
 		expect(flattened).toContain(HOST_TASK_STATE_OPEN)
-		expect(flattened).toContain("压缩后必须记得压缩前进度")
+		expect(flattened).not.toContain("Newest user instruction:")
+		expect(flattened).not.toContain("压缩后必须记得压缩前进度")
 		expect(flattened).toContain("修 DeepTask 上下文压缩")
 		expect(flattened).toContain("UNI_RESEARCH_OPERATOR_ASSEMBLY_PROGRESS.md")
 		expect(flattened).toContain("用户纠正：压缩后不记得压缩前内容")
@@ -231,10 +239,159 @@ Newest user instruction: do not roll progress back
 		const effective = getEffectiveApiHistory(messages)
 		const summary = effective.find((message) => message.isSummary)
 		expect(typeof summary?.content).toBe("string")
-		expect(summary?.content).toContain("do not roll progress back")
+		expect(summary?.content).not.toContain("Newest user instruction:")
+		expect(summary?.content).not.toContain("do not roll progress back")
 		expect(summary?.content).toContain("pin EXTRA/task onto the condensed summary")
 		expect(summary?.content).toContain(HOST_TASK_STATE_OPEN)
 		expect(summary?.content).not.toContain("Continue from the newest user request")
+	})
+
+	it("strips a recopied Newest user instruction from already-persisted host state", () => {
+		const dirty = `1. Previous Conversation:\nBackground context only\n\n${HOST_TASK_STATE_OPEN}
+Newest user instruction: 历史提示词不应回注
+- [x] 已完成的需求
+- [-] 焦点工作
+</current_task_state>`
+
+		const flattened = flattenPriorSummary(dirty)
+		expect(flattened).not.toContain("Newest user instruction:")
+		expect(flattened).not.toContain("历史提示词不应回注")
+		expect(flattened).toContain("已完成的需求")
+		expect(flattened).toContain("焦点工作")
+		expect(flattened).toContain(HOST_TASK_STATE_OPEN)
+	})
+})
+
+describe("sanitizeHostTaskState", () => {
+	it("drops recopied Newest user instruction lines and keeps EXTRA/task checklist rows", () => {
+		const hostState = `${HOST_TASK_STATE_OPEN}
+Newest user instruction: 多个并行指令的历史提示词
+- [x] 已完成的需求
+- [-] 焦点工作
+</current_task_state>`
+
+		const sanitized = sanitizeHostTaskState(hostState)
+		expect(sanitized).toContain(HOST_TASK_STATE_OPEN)
+		expect(sanitized).toContain("已完成的需求")
+		expect(sanitized).toContain("焦点工作")
+		expect(sanitized).not.toContain("Newest user instruction:")
+		expect(sanitized).not.toContain("多个并行指令的历史提示词")
+	})
+
+	it("strips the live host snapshot's recopied prompt and keeps remaining EXTRA/task rows", () => {
+		const hostState = `${HOST_TASK_STATE_OPEN}
+Newest user instruction: 多个并行指令的多条提示词也要根据任务文件完成情况去掉已完成的，压缩主要继承焦点工作，任务文件负责记录多条需求而不是用户历史提示词
+Authoritative EXTRA/task file: EXTRA/task/DEEPTASK_REASONING_ELLIPSIS.md
+<!-- deeptask-task-id:01a1906a-4ea3-74d8-89fd-aeff2dcb2a5a -->
+# 思考过程以省略号结尾
+
+- [x] 终端黑屏非唯一解（9.4.3 已可见回退，不重做）
+- [-] 压缩只继承焦点工作；已完成需求不回注历史提示词
+- [ ] 去掉 reasoning 显示层省略（live 尾部不走 120 预览）
+- [ ] 去掉首条用户提示词显示层省略
+- [ ] 证伪：存储/模型 I/O 仍完整
+- [ ] 打包安装推送发布 9.4.4
+</current_task_state>`
+
+		const sanitized = sanitizeHostTaskState(hostState)
+		expect(sanitized).toContain("Authoritative EXTRA/task file: EXTRA/task/DEEPTASK_REASONING_ELLIPSIS.md")
+		expect(sanitized).toContain("- [x] 终端黑屏非唯一解")
+		expect(sanitized).toContain("- [-] 压缩只继承焦点工作")
+		expect(sanitized).toContain("- [ ] 去掉 reasoning 显示层省略")
+		expect(sanitized).not.toContain("Newest user instruction:")
+		expect(sanitized).not.toContain("任务文件负责记录多条需求而不是用户历史提示词")
+	})
+})
+
+describe("extractLiveUserInstruction", () => {
+	it("skips prompts already recorded in EXTRA/task, including completed items", () => {
+		const hostState = `${HOST_TASK_STATE_OPEN}
+- [x] 终端黑屏非唯一解（9.4.3 已可见回退，不重做）
+- [-] 压缩只继承焦点工作；已完成需求不回注历史提示词
+- [ ] 去掉 reasoning 显示层省略
+</current_task_state>`
+		const messages: ApiMessage[] = [
+			{ role: "user", content: "start", ts: 1 },
+			{ role: "assistant", content: "continuity anchor: keep focus work", ts: 2 },
+			{ role: "user", content: "终端黑屏非唯一解（9.4.3 已可见回退，不重做）", ts: 3 },
+			{ role: "user", content: "压缩只继承焦点工作；已完成需求不回注历史提示词", ts: 4 },
+			{ role: "user", content: "去掉 reasoning 显示层省略（live 尾部不走 120 预览）", ts: 5 },
+		]
+
+		expect(instructionAbsorbedByChecklist(hostState, messages[2].content as string)).toBe(true)
+		expect(extractLiveUserInstruction(messages, 1, hostState).quote).toBe("")
+	})
+
+	it("keeps a brand-new user instruction that is not yet in the checklist", () => {
+		const hostState = `${HOST_TASK_STATE_OPEN}
+- [-] 压缩只继承焦点工作
+</current_task_state>`
+		const messages: ApiMessage[] = [
+			{ role: "user", content: "压缩只继承焦点工作", ts: 1 },
+			{ role: "assistant", content: "sanitizer in progress", ts: 2 },
+			{ role: "user", content: "brand-new instruction about packaging 9.4.4", ts: 3 },
+		]
+
+		const live = extractLiveUserInstruction(messages, 1, hostState)
+		expect(live.quote).toContain("brand-new instruction about packaging 9.4.4")
+		expect(live.afterAnchor).toBe(true)
+	})
+
+	it("strips completed stacked clauses and keeps the brand-new remainder in the same turn", () => {
+		const hostState = `${HOST_TASK_STATE_OPEN}
+- [x] 终端黑屏非唯一解（9.4.3 已可见回退，不重做）
+- [x] 去掉 reasoning 显示层省略（live 尾部不走 120 预览）
+- [-] 并行指令堆叠提示词按任务完成项剥离
+</current_task_state>`
+		const stacked =
+			"终端黑屏非唯一解（9.4.3 已可见回退，不重做）。去掉 reasoning 显示层省略（live 尾部不走 120 预览）。brand-new instruction about packaging 9.4.4"
+		const remaining = stripAbsorbedInstructionClauses(hostState, stacked)
+		expect(remaining).toContain("brand-new instruction about packaging 9.4.4")
+		expect(remaining).not.toContain("终端黑屏非唯一解")
+		expect(remaining).not.toContain("去掉 reasoning 显示层省略")
+		expect(instructionAbsorbedByChecklist(hostState, stacked)).toBe(false)
+
+		const messages: ApiMessage[] = [
+			{ role: "user", content: "start", ts: 1 },
+			{ role: "assistant", content: "continuity anchor: keep focus work", ts: 2 },
+			{ role: "user", content: stacked, ts: 3 },
+		]
+		const live = extractLiveUserInstruction(messages, 1, hostState)
+		expect(live.quote).toContain("brand-new instruction about packaging 9.4.4")
+		expect(live.quote).not.toContain("终端黑屏非唯一解")
+		expect(live.afterAnchor).toBe(true)
+	})
+
+	it("drops a stacked turn whose every clause is already in EXTRA/task", () => {
+		const hostState = `${HOST_TASK_STATE_OPEN}
+- [x] 终端黑屏非唯一解（9.4.3 已可见回退，不重做）
+- [-] 压缩只继承焦点工作；已完成需求不回注历史提示词
+</current_task_state>`
+		const stacked =
+			"终端黑屏非唯一解（9.4.3 已可见回退，不重做）\n压缩只继承焦点工作；已完成需求不回注历史提示词"
+		expect(stripAbsorbedInstructionClauses(hostState, stacked)).toBe("")
+		expect(instructionAbsorbedByChecklist(hostState, stacked)).toBe(true)
+	})
+
+	it("does not recopy checklist-absorbed prompts into the fallback newest-instruction footer", () => {
+		const hostState = `${HOST_TASK_STATE_OPEN}
+- [x] 终端黑屏非唯一解
+- [-] 压缩只继承焦点工作
+</current_task_state>`
+		const summary = buildLocalFallbackSummary(
+			[
+				{ role: "user", content: "original opening", ts: 1 },
+				{ role: "assistant", content: "working on sanitizer and tests", ts: 2 },
+				{ role: "user", content: upsertHostTaskState("终端黑屏非唯一解", hostState), ts: 3 },
+			],
+			"provider timed out",
+		)
+
+		expect(summary).toContain("working on sanitizer and tests")
+		expect(summary).toContain("- [x] 终端黑屏非唯一解")
+		expect(summary).toContain("压缩只继承焦点工作")
+		expect(summary).not.toContain("overrides the anchor only if it arrived after the anchor")
+		expect(extractHostTaskStateBlock(summary).hostState).not.toMatch(/Newest user instruction:/)
 	})
 })
 
@@ -1443,7 +1600,9 @@ describe("summarizeConversation", () => {
 
 		// Verify that the default prompt preserves the live task authority contract.
 		expect(mockApiHandler.createMessage).toHaveBeenCalledWith(
-			expect.stringContaining("The newest user instruction is the active acceptance target"),
+			expect.stringContaining(
+				"A user instruction is the live target only if it arrived after the continuity anchor",
+			),
 			expect.any(Array),
 		)
 		expect(vi.mocked(mockApiHandler.createMessage).mock.calls[0][0]).toContain(
@@ -2168,7 +2327,9 @@ describe("summarizeConversation with custom settings", () => {
 		// Verify the default prompt was used
 		let createMessageCalls = (mockMainApiHandler.createMessage as Mock).mock.calls
 		expect(createMessageCalls.length).toBe(1)
-		expect(createMessageCalls[0][0]).toContain("The newest user instruction is the active acceptance target")
+		expect(createMessageCalls[0][0]).toContain(
+			"A user instruction is the live target only if it arrived after the continuity anchor",
+		)
 
 		// Reset mock and test with undefined
 		vi.clearAllMocks()
@@ -2185,7 +2346,9 @@ describe("summarizeConversation with custom settings", () => {
 		// Verify the default prompt was used again
 		createMessageCalls = (mockMainApiHandler.createMessage as Mock).mock.calls
 		expect(createMessageCalls.length).toBe(1)
-		expect(createMessageCalls[0][0]).toContain("The newest user instruction is the active acceptance target")
+		expect(createMessageCalls[0][0]).toContain(
+			"A user instruction is the live target only if it arrived after the continuity anchor",
+		)
 	})
 
 	/**

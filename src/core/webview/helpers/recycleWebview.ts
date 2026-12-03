@@ -3,20 +3,23 @@
  * Decide whether a runtime-sensor payload should drop the renderer document.
  *
  * Rewriting `webview.html` is the only in-process way to drop the V8 arena
- * that `retainContextWhenHidden` otherwise keeps. In-place compact (9.4.2)
- * keeps the live DOM, so `totalJSHeapSize / jsHeapSizeLimit` stays at 90%
- * and the memory banner never clears.
+ * that `retainContextWhenHidden` otherwise keeps. Doing that while the panel
+ * is visible flashes black, remounts React (empty input), and rehydrates
+ * i18n as en→zh so the 90% banner dual-renders. Host defers the rewrite
+ * until the panel is hidden; visible high-heap compact-in-place instead.
  *
  * Recycle when:
  *   - the document is dead (hydrated empty `#root`, or missing `#root`)
- *   - renderer heap percent ≥ 80 (ahead of the 90% banner)
+ *     even if visible — the UI is already gray
+ *   - renderer heap percent ≥ 80 (ahead of the 90% banner), but only
+ *     once hidden so the live panel stays continuous
  *
  * Do not recycle on boot/teardown kinds (`unhydrated`, `pagehide`, `unload`)
  * or they loop with the rewrite itself. Do not recycle `freeze`: it fires
  * when the panel is backgrounded, not when the UI is gray.
  *
  * Moderate used-heap (≥512MB) still compact in place. That cannot shrink
- * `totalJSHeapSize`; percent ≥80 takes the hard path instead.
+ * `totalJSHeapSize`; percent ≥80 takes the hard path once hidden.
  */
 export const WEBVIEW_RECYCLE_GRAY_KINDS = ["blank", "missing-root"] as const
 
@@ -67,22 +70,62 @@ export function sensorHeapPercent(values?: Record<string, unknown>): number | un
 	return Math.floor((100 * total) / limit)
 }
 
-export function shouldRecycleWebviewFromSensor(values?: Record<string, unknown>): boolean {
+export function isSensorWebviewHidden(values?: Record<string, unknown>): boolean {
+	const webview = sensorWebview(values)
+	if (!webview) {
+		return false
+	}
+	if (webview.hidden === true) {
+		return true
+	}
+	return webview.visibility === "hidden"
+}
+
+export function shouldRecycleDeadDocumentFromSensor(values?: Record<string, unknown>): boolean {
 	const kind = sensorKind(values)
 	if ((WEBVIEW_RECYCLE_BOOT_KINDS as readonly string[]).includes(kind)) {
 		return false
 	}
-	if ((WEBVIEW_RECYCLE_GRAY_KINDS as readonly string[]).includes(kind)) {
-		return true
-	}
+	return (WEBVIEW_RECYCLE_GRAY_KINDS as readonly string[]).includes(kind)
+}
 
+export function shouldRecycleHeapFromSensor(values?: Record<string, unknown>): boolean {
+	const kind = sensorKind(values)
+	if ((WEBVIEW_RECYCLE_BOOT_KINDS as readonly string[]).includes(kind)) {
+		return false
+	}
+	if (shouldRecycleDeadDocumentFromSensor(values)) {
+		return false
+	}
 	const percent = sensorHeapPercent(values)
 	return percent !== undefined && percent >= WEBVIEW_RECYCLE_HEAP_PERCENT
 }
 
-export function shouldCompactRendererFromSensor(values?: Record<string, unknown>): boolean {
-	if (shouldRecycleWebviewFromSensor(values)) {
+export function shouldRecycleWebviewFromSensor(
+	values?: Record<string, unknown>,
+	panelVisible?: boolean,
+): boolean {
+	if (shouldRecycleDeadDocumentFromSensor(values)) {
+		return true
+	}
+	if (!shouldRecycleHeapFromSensor(values)) {
 		return false
+	}
+	if (isSensorWebviewHidden(values) || panelVisible === false) {
+		return true
+	}
+	return false
+}
+
+export function shouldCompactRendererFromSensor(
+	values?: Record<string, unknown>,
+	panelVisible?: boolean,
+): boolean {
+	if (shouldRecycleWebviewFromSensor(values, panelVisible)) {
+		return false
+	}
+	if (shouldRecycleHeapFromSensor(values)) {
+		return true
 	}
 
 	const heapUsedMb = sensorHeapUsedMb(values)

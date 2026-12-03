@@ -437,11 +437,11 @@ export const webviewMessageHandler = async (
 				if (isCancellingOrAbandoned) {
 					provider.setPendingCancelledTaskContinuation?.(editedContent, images, {
 						kind: continuationKind,
-					})
+					}, currentCline.taskId)
 				} else if (currentCline.isActivelyRunningTaskLoop?.()) {
 					provider.setPendingCancelledTaskContinuation?.(editedContent, images, {
 						kind: continuationKind,
-					})
+					}, currentCline.taskId)
 					await cancelTaskAndRestoreUi("stale inline edit resend")
 				} else {
 					await currentCline.continueTaskFromUserMessage(editedContent, images, {
@@ -560,7 +560,7 @@ export const webviewMessageHandler = async (
 			await provider.postStateToWebview()
 			provider.setPendingCancelledTaskContinuation?.(editedContent, images, {
 				kind: continuationKind,
-			})
+			}, currentCline.taskId)
 			await cancelTaskAndRestoreUi("edited user message resend")
 			return
 		} catch (error) {
@@ -616,9 +616,19 @@ export const webviewMessageHandler = async (
 			const isCancellingOrAbandoned =
 				currentCline.abortReason === "user_cancelled" || currentCline.abandoned === true
 			if (isCancellingOrAbandoned) {
-				provider.setPendingCancelledTaskContinuation?.(editedContent, images, { kind: "edited_resend" })
+				provider.setPendingCancelledTaskContinuation?.(
+					editedContent,
+					images,
+					{ kind: "edited_resend" },
+					currentCline.taskId,
+				)
 			} else if (currentCline.isActivelyRunningTaskLoop?.()) {
-				provider.setPendingCancelledTaskContinuation?.(editedContent, images, { kind: "edited_resend" })
+				provider.setPendingCancelledTaskContinuation?.(
+					editedContent,
+					images,
+					{ kind: "edited_resend" },
+					currentCline.taskId,
+				)
 				await cancelTaskAndRestoreUi("stale assistant edit resend")
 			} else {
 				await currentCline.continueTaskFromUserMessage(editedContent, images, { kind: "edited_resend" })
@@ -1446,7 +1456,12 @@ export const webviewMessageHandler = async (
 					// true and must answer the current ask/terminal path instead of queueing.
 					task.clearStaleWebviewAskResponse()
 					task.messageQueueService.clear()
-					provider.setPendingCancelledTaskContinuation?.(resolved.text ?? "", resolved.images)
+					provider.setPendingCancelledTaskContinuation?.(
+						resolved.text ?? "",
+						resolved.images,
+						undefined,
+						task.taskId,
+					)
 					await cancelTaskAndRestoreUi("live streaming user interrupt")
 				} else if (task && isCancelledStreamingContinuation) {
 					// A cancelled/abandoned task can still have a stale pending ask while
@@ -1454,7 +1469,12 @@ export const webviewMessageHandler = async (
 					// continuation, not as a response to that dying ask.
 					task.clearStaleWebviewAskResponse()
 					task.messageQueueService.clear()
-					provider.setPendingCancelledTaskContinuation?.(resolved.text ?? "", resolved.images)
+					provider.setPendingCancelledTaskContinuation?.(
+						resolved.text ?? "",
+						resolved.images,
+						undefined,
+						task.taskId,
+					)
 					await provider.postStateToWebview()
 				} else if (task && isCompletionContinuation && completionMessage?.ts !== undefined) {
 					// A post-completion message is a resend from the final stable boundary. Use
@@ -5445,12 +5465,22 @@ export const webviewMessageHandler = async (
 
 				if (isLiveStreamingUserInterrupt) {
 					task.clearStaleWebviewAskResponse()
-					provider.setPendingCancelledTaskContinuation?.(resolved.text ?? "", resolved.images)
+					provider.setPendingCancelledTaskContinuation?.(
+						resolved.text ?? "",
+						resolved.images,
+						undefined,
+						task.taskId,
+					)
 					void provider.cancelTask()
 					await provider.postStateToWebview()
 				} else if (isCancelledContinuation) {
 					task.clearStaleWebviewAskResponse()
-					provider.setPendingCancelledTaskContinuation?.(resolved.text ?? "", resolved.images)
+					provider.setPendingCancelledTaskContinuation?.(
+						resolved.text ?? "",
+						resolved.images,
+						undefined,
+						task.taskId,
+					)
 					await provider.postStateToWebview()
 				} else if (task.terminalProcess && hasMessagePayload) {
 					task.clearStaleWebviewAskResponse()

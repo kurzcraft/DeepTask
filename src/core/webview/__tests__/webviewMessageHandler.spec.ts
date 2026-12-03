@@ -727,6 +727,7 @@ describe("webviewMessageHandler - image mentions", () => {
 		const mockSetPendingCancelledTaskContinuation = vi.fn()
 		const mockCancelTask = vi.fn().mockResolvedValue(undefined)
 		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
+			taskId: "test-task-id",
 			cwd: "/mock/workspace",
 			rooIgnoreController: undefined,
 			isStreaming: true,
@@ -749,9 +750,12 @@ describe("webviewMessageHandler - image mentions", () => {
 		expect(mockHandleWebviewAskResponse).not.toHaveBeenCalled()
 		expect(mockClearStaleWebviewAskResponse).toHaveBeenCalledTimes(1)
 		expect(mockClearQueue).toHaveBeenCalledTimes(1)
-		expect(mockSetPendingCancelledTaskContinuation).toHaveBeenCalledWith("continue after cancellation", [
-			"data:image/png;base64,from-mention",
-		])
+		expect(mockSetPendingCancelledTaskContinuation).toHaveBeenCalledWith(
+			"continue after cancellation",
+			["data:image/png;base64,from-mention"],
+			undefined,
+			"test-task-id",
+		)
 		// Already cancelling: only park the message; do not re-enter cancelTask.
 		expect(mockCancelTask).not.toHaveBeenCalled()
 		expect(mockClineProvider.postStateToWebview).toHaveBeenCalled()
@@ -765,6 +769,7 @@ describe("webviewMessageHandler - image mentions", () => {
 		const mockCancelTask = vi.fn().mockResolvedValue(undefined)
 		const mockContinueTaskFromUserMessage = vi.fn().mockResolvedValue(undefined)
 		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
+			taskId: "test-task-id",
 			cwd: "/mock/workspace",
 			rooIgnoreController: undefined,
 			isStreaming: true,
@@ -792,9 +797,12 @@ describe("webviewMessageHandler - image mentions", () => {
 		expect(mockContinueTaskFromUserMessage).not.toHaveBeenCalled()
 		expect(mockClearStaleWebviewAskResponse).toHaveBeenCalledTimes(1)
 		expect(mockClearQueue).toHaveBeenCalledTimes(1)
-		expect(mockSetPendingCancelledTaskContinuation).toHaveBeenCalledWith("new mid-task instruction", [
-			"data:image/png;base64,from-mention",
-		])
+		expect(mockSetPendingCancelledTaskContinuation).toHaveBeenCalledWith(
+			"new mid-task instruction",
+			["data:image/png;base64,from-mention"],
+			undefined,
+			"test-task-id",
+		)
 		expect(mockCancelTask).toHaveBeenCalledTimes(1)
 		expect(mockClineProvider.postStateToWebview).toHaveBeenCalled()
 	})
@@ -875,6 +883,7 @@ describe("webviewMessageHandler - image mentions", () => {
 			"reply immediately after completion",
 			["data:image/png;base64,from-mention"],
 			{ kind: "continuation" },
+			"test-task-id",
 		)
 		expect(mockCancelTask).toHaveBeenCalledTimes(1)
 		expect(mockClineProvider.postMessageToWebview).not.toHaveBeenCalledWith({ type: "invoke", invoke: "newChat" })
@@ -917,6 +926,7 @@ describe("webviewMessageHandler - image mentions", () => {
 			"extend the completed work",
 			["data:image/png;base64,from-mention"],
 			{ kind: "continuation" },
+			"test-task-id",
 		)
 		expect(mockCancelTask).toHaveBeenCalledTimes(1)
 		expect(mockClearStaleWebviewAskResponse).toHaveBeenCalledTimes(1)
@@ -1009,6 +1019,7 @@ describe("webviewMessageHandler - image mentions", () => {
 			"continue after the completed task",
 			["data:image/png;base64,from-mention"],
 			{ kind: "continuation" },
+			"test-task-id",
 		)
 		expect(mockCancelTask).toHaveBeenCalledTimes(1)
 		expect(mockHandleWebviewAskResponse).not.toHaveBeenCalled()
@@ -1063,6 +1074,7 @@ describe("webviewMessageHandler - image mentions", () => {
 		const mockClearQueue = vi.fn()
 		const mockSetPendingCancelledTaskContinuation = vi.fn()
 		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
+			taskId: "test-task-id",
 			cwd: "/mock/workspace",
 			rooIgnoreController: undefined,
 			isStreaming: false,
@@ -1086,9 +1098,12 @@ describe("webviewMessageHandler - image mentions", () => {
 		expect(mockHandleWebviewAskResponse).not.toHaveBeenCalled()
 		expect(mockClearStaleWebviewAskResponse).toHaveBeenCalledTimes(1)
 		expect(mockClearQueue).toHaveBeenCalledTimes(1)
-		expect(mockSetPendingCancelledTaskContinuation).toHaveBeenCalledWith("continue after paused model", [
-			"data:image/png;base64,from-mention",
-		])
+		expect(mockSetPendingCancelledTaskContinuation).toHaveBeenCalledWith(
+			"continue after paused model",
+			["data:image/png;base64,from-mention"],
+			undefined,
+			"test-task-id",
+		)
 		expect(mockClineProvider.postStateToWebview).toHaveBeenCalled()
 	})
 
@@ -1098,6 +1113,7 @@ describe("webviewMessageHandler - image mentions", () => {
 		const mockClearQueue = vi.fn()
 		const mockSetPendingCancelledTaskContinuation = vi.fn()
 		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
+			taskId: "test-task-id",
 			cwd: "/mock/workspace",
 			rooIgnoreController: undefined,
 			isStreaming: false,
@@ -1118,9 +1134,12 @@ describe("webviewMessageHandler - image mentions", () => {
 		expect(mockHandleWebviewAskResponse).not.toHaveBeenCalled()
 		expect(mockClearStaleWebviewAskResponse).toHaveBeenCalledTimes(1)
 		expect(mockClearQueue).toHaveBeenCalledTimes(1)
-		expect(mockSetPendingCancelledTaskContinuation).toHaveBeenCalledWith("legacy queued during cancel", [
-			"data:image/png;base64,from-mention",
-		])
+		expect(mockSetPendingCancelledTaskContinuation).toHaveBeenCalledWith(
+			"legacy queued during cancel",
+			["data:image/png;base64,from-mention"],
+			undefined,
+			"test-task-id",
+		)
 		expect(mockClineProvider.postStateToWebview).toHaveBeenCalled()
 	})
 
@@ -1197,6 +1216,7 @@ describe("webviewMessageHandler - image mentions", () => {
 			"continue from final feedback",
 			["data:image/png;base64,from-mention"],
 			{ kind: "continuation" },
+			"test-task-id",
 		)
 		expect(mockCancelTask).toHaveBeenCalledTimes(1)
 		expect(mockCreateTask).not.toHaveBeenCalled()
@@ -1242,6 +1262,7 @@ describe("webviewMessageHandler - image mentions", () => {
 			"continue even if completion looked pending",
 			["data:image/png;base64,from-mention"],
 			{ kind: "continuation" },
+			"test-task-id",
 		)
 		expect(mockCancelTask).toHaveBeenCalledTimes(1)
 		expect(mockCreateTask).not.toHaveBeenCalled()
@@ -1302,6 +1323,7 @@ describe("webviewMessageHandler - image mentions", () => {
 			"do the next fix",
 			["data:image/png;base64,from-mention"],
 			{ kind: "continuation" },
+			"test-task-id",
 		)
 		expect(mockCancelTask).toHaveBeenCalledTimes(1)
 		expect(mockCreateTask).not.toHaveBeenCalled()
@@ -1345,6 +1367,7 @@ describe("webviewMessageHandler - image mentions", () => {
 			"continue from final feedback",
 			["data:image/png;base64,from-mention"],
 			{ kind: "continuation" },
+			"test-task-id",
 		)
 		expect(mockCancelTask).toHaveBeenCalledTimes(1)
 		expect(mockCreateTask).not.toHaveBeenCalled()
@@ -1601,6 +1624,7 @@ describe("webviewMessageHandler - focused-conversation edit routing (first post-
 				"first post-completion message",
 				["data:image/png;base64,from-mention"],
 				{ kind: "continuation" },
+				"focused-1",
 			)
 		} finally {
 			delete providerAny.getFocusedChatTask
@@ -2392,6 +2416,7 @@ describe("webviewMessageHandler - message dialog preferences", () => {
 				"edited content",
 				undefined,
 				{ kind: "edited_resend" },
+				"test-task-id",
 			)
 			expect(cancelTask).toHaveBeenCalled()
 		})
@@ -2438,6 +2463,7 @@ describe("webviewMessageHandler - message dialog preferences", () => {
 				"small correction",
 				undefined,
 				{ kind: "edited_resend" },
+				"test-task-id",
 			)
 			expect(cancelTask).toHaveBeenCalled()
 		})

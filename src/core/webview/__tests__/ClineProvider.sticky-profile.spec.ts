@@ -490,6 +490,46 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 			)
 		})
 
+		it("skips provider activation when the same profile and model are already active", async () => {
+			await provider.resolveWebviewView(mockWebviewView)
+
+			const historyItem: HistoryItem = {
+				id: "same-config-task",
+				number: 1,
+				ts: Date.now(),
+				task: "Test task",
+				tokensIn: 100,
+				tokensOut: 200,
+				cacheWrites: 0,
+				cacheReads: 0,
+				totalCost: 0.001,
+				mode: "code",
+				apiConfigName: "saved-profile",
+				apiModelId: "claude-3-5-sonnet-20241022",
+			}
+
+			vi.spyOn(provider, "getState").mockResolvedValue({
+				mode: "code",
+				currentApiConfigName: "saved-profile",
+				apiConfiguration: {
+					apiProvider: "anthropic",
+					apiModelId: "claude-3-5-sonnet-20241022",
+				},
+			} as any)
+
+			const activateProviderProfileSpy = vi
+				.spyOn(provider, "activateProviderProfile")
+				.mockResolvedValue(undefined)
+
+			vi.spyOn(provider.providerSettingsManager, "listConfig").mockResolvedValue([
+				{ name: "saved-profile", id: "saved-profile-id", apiProvider: "anthropic" },
+			])
+
+			await provider.createTaskWithHistoryItem(historyItem)
+
+			expect(activateProviderProfileSpy).not.toHaveBeenCalled()
+		})
+
 		it("should use current profile if history item has no saved apiConfigName", async () => {
 			await provider.resolveWebviewView(mockWebviewView)
 

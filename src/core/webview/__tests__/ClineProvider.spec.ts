@@ -1618,7 +1618,7 @@ describe("ClineProvider", () => {
 			expect(task.overwriteClineMessages).toHaveBeenCalledWith([expect.objectContaining({ ts: 1000 })], {
 				force: true,
 			})
-			expect(pending).toHaveBeenCalledWith(content, images, { kind: "edited_resend" })
+			expect(pending).toHaveBeenCalledWith(content, images, { kind: "edited_resend" }, task.taskId)
 			expect(cancel).toHaveBeenCalledTimes(1)
 			expect(mockPostMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "showEditMessageDialog" }))
 			expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
@@ -3588,7 +3588,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 			expect(task.overwriteClineMessages).toHaveBeenCalledWith([expect.objectContaining({ ts: 1000 })], {
 				force: true,
 			})
-			expect(pending).toHaveBeenCalledWith(content, images, { kind: "edited_resend" })
+			expect(pending).toHaveBeenCalledWith(content, images, { kind: "edited_resend" }, task.taskId)
 			expect(cancel).toHaveBeenCalledTimes(1)
 			expect(mockPostMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "showEditMessageDialog" }))
 			expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
@@ -3623,7 +3623,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 			expect(task.overwriteClineMessages).toHaveBeenCalledWith([expect.objectContaining({ ts: 1000 })], {
 				force: true,
 			})
-			expect(pending).toHaveBeenCalledWith(content, images, { kind: "edited_resend" })
+			expect(pending).toHaveBeenCalledWith(content, images, { kind: "edited_resend" }, task.taskId)
 			expect(cancel).toHaveBeenCalledTimes(1)
 			expect(mockPostMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "showEditMessageDialog" }))
 			expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
@@ -3661,7 +3661,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				handler({ type: "submitEditedMessage", value: 2000, editedMessageContent: "Edited" }),
 			).resolves.toBeUndefined()
 			expect(task.clineMessages).toEqual([expect.objectContaining({ ts: 1000 })])
-			expect(pending).toHaveBeenCalledWith("Edited", undefined, { kind: "edited_resend" })
+			expect(pending).toHaveBeenCalledWith("Edited", undefined, { kind: "edited_resend" }, task.taskId)
 			expect(mockPostMessage).toHaveBeenCalledWith({ type: "action", action: "chatButtonClicked" })
 			expect(mockPostMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "state" }))
 		})
@@ -3721,7 +3721,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 			])
 			expect(task.clineMessages).toEqual([expect.objectContaining({ ts: 1000 })])
 			expect(task.apiConversationHistory).toEqual([{ ts: 1000, role: "user", content: "Prefix" }])
-			expect(pending).toHaveBeenCalledWith("Edit one", undefined, { kind: "edited_resend" })
+			expect(pending).toHaveBeenCalledWith("Edit one", undefined, { kind: "edited_resend" }, task.taskId)
 			expect(task.continueTaskFromUserMessage).toHaveBeenCalledWith("Edit two", undefined, {
 				kind: "edited_resend",
 			})
@@ -4044,7 +4044,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				expect(task.overwriteClineMessages).toHaveBeenCalledWith([expect.objectContaining({ ts: 1000 })], {
 					force: true,
 				})
-				expect(pending).toHaveBeenCalledWith(content, images, { kind: "edited_resend" })
+				expect(pending).toHaveBeenCalledWith(content, images, { kind: "edited_resend" }, task.taskId)
 				expect(cancel).toHaveBeenCalledTimes(1)
 				expect(mockPostMessage).not.toHaveBeenCalledWith(
 					expect.objectContaining({ type: "showEditMessageDialog" }),
@@ -4240,7 +4240,7 @@ describe("ClineProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				await handler({ type: "submitEditedMessage", value: future, editedMessageContent: "Future edit" })
 				expect(task.clineMessages).toEqual([expect.objectContaining({ ts: 1000 })])
 				expect(task.apiConversationHistory).toEqual([{ ts: 1000, role: "user", content: "Prefix" }])
-				expect(pending).toHaveBeenCalledWith("Future edit", undefined, { kind: "edited_resend" })
+				expect(pending).toHaveBeenCalledWith("Future edit", undefined, { kind: "edited_resend" }, task.taskId)
 				expect(cancel).toHaveBeenCalledTimes(1)
 			})
 		})

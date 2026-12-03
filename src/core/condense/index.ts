@@ -326,10 +326,11 @@ const SUMMARY_PROMPT = `\
 Compress the conversation into continuation context for an unbounded chat. Preserve facts and exact evidence; do not invent completion. The next model turn must stay as capable as the original long history.
 
 Authority rules:
-- The newest user instruction is the active acceptance target and overrides older plans, summaries, and completions.
-- A checklist records progress facts; it does not define task scope. Never let an old checklist override newer user feedback.
+- Continue from the continuity anchor (the model's last declared next step) and incomplete EXTRA/task checklist items. That checklist records multiple requirements; completed items are not live targets.
+- A user instruction is the live target only if it arrived after the continuity anchor. Do not recopy historical user prompts as the live instruction.
+- A checklist records progress facts; it does not define task scope. Never let an old completed checklist override newer user feedback that arrived after the anchor.
 - Distinguish completed work, open work, verification evidence, modified files, decisions, and blockers.
-- If messages conflict, state the conflict and follow the newest user instruction.
+- If messages conflict, state the conflict and follow a user instruction only when it arrived after the anchor; otherwise follow the anchor and incomplete checklist items.
 - Never copy a prior assistant opening sentence, status mantra, or an older summary section verbatim. Nested "Previous Conversation" dumps cause the next turn to repeat itself.
 - Previous Conversation is compressed background facts, not the first message and not a nested copy of an older summary.
 - Continuation State lists unfinished work. It must not tell the next turn to recite this summary as chat.
@@ -337,9 +338,9 @@ Authority rules:
 Use exactly these sections:
 1. Previous Conversation: brief background facts only.
 2. Current Work and Decisions: recent actions, files, concrete results, failures, and rejected approaches. Incremental since the last summary.
-3. Continuation State: quote verbatim the model's last declared next step (continuity anchor) and the newest user instruction; state which arrived later; list unfinished work, verification status, and the immediate next action.
+3. Continuation State: quote verbatim the model's last declared next step (continuity anchor); quote a user instruction only if it arrived after that anchor; list unfinished checklist items, verification status, and the immediate next action.
 
-Be dense. Omit repeated narration, obsolete plans, environment dumps, hidden reasoning, and examples. Output only the summary.`
+Be dense. Omit repeated narration, obsolete plans, environment dumps, hidden reasoning, historical user prompts for completed work, and examples. Output only the summary.`
 // kilocode_change end
 
 export type SummarizeResponse = {
@@ -460,7 +461,167 @@ function quoteNewestUserInstruction(message: ApiMessage): string {
 	if (!text || text === CONDENSED_BACKGROUND_STUB || looksLikeToolDump(text)) {
 		return ""
 	}
-	return text
+	const { inner, wrapped } = extractLatestHumanMessage(text)
+	const quote = (wrapped ? inner : text).trim()
+	if (!quote || quote === CONDENSED_BACKGROUND_STUB || looksLikeToolDump(quote)) {
+		return ""
+	}
+	return quote
+}
+
+function normalizeInstructionText(text: string): string {
+	return text.replace(/\s+/g, " ").trim()
+}
+
+const LATEST_HUMAN_OPEN = "<latest_human_message>"
+const LATEST_HUMAN_CLOSE = "</latest_human_message>"
+
+function extractLatestHumanMessage(text: string): { inner: string; wrapped: boolean } {
+	const start = text.indexOf(LATEST_HUMAN_OPEN)
+	const end = text.indexOf(LATEST_HUMAN_CLOSE)
+	if (start === -1 || end === -1 || end <= start) {
+		return { inner: text, wrapped: false }
+	}
+	return {
+		inner: text.slice(start + LATEST_HUMAN_OPEN.length, end).trim(),
+		wrapped: true,
+	}
+}
+
+export function listChecklistItems(hostState: string): string[] {
+	const items: string[] = []
+	for (const line of hostState.split(/\r?\n/)) {
+		const match = line.match(/^\s*-\s*\[[xX \-]\]\s*(.+)$/)
+		if (!match) {
+			continue
+		}
+		const item = match[1].trim()
+		if (item.length >= 8) {
+			items.push(item)
+		}
+	}
+	return items
+}
+
+/**
+ * Stacked parallel prompts arrive as one user turn (newlines, lists, or
+ * sentence-final punctuation). Split so completed clauses can drop without
+ * deleting a brand-new remainder in the same message.
+ */
+export function splitInstructionClauses(text: string): string[] {
+	const normalized = text.replace(/\r\n/g, "\n").trim()
+	if (!normalized) {
+		return []
+	}
+
+	const clauses: string[] = []
+	for (const block of normalized.split(/\n{2,}/)) {
+		for (const rawLine of block.split("\n")) {
+			const line = rawLine.replace(/^(?:\d+[\.\)、]|[-*•])\s+/, "").trim()
+			if (!line) {
+				continue
+			}
+			const parts = line
+				.split(/(?<=[。！？；;])\s*|(?<=[.!?])\s+(?=[A-Z\u4e00-\u9fff])/)
+				.map((part) => part.trim())
+				.filter(Boolean)
+			clauses.push(...(parts.length > 0 ? parts : [line]))
+		}
+	}
+	return clauses.length > 0 ? clauses : [normalized]
+}
+
+function clauseMatchesItem(clause: string, item: string): boolean {
+	const needle = normalizeInstructionText(clause)
+	const target = normalizeInstructionText(item)
+	if (needle.length < 8 || target.length < 8) {
+		return false
+	}
+	if (needle.includes(target) || target.includes(needle)) {
+		return true
+	}
+	const prefix = needle.slice(0, Math.min(40, needle.length))
+	return prefix.length >= 16 && target.includes(prefix)
+}
+
+/**
+ * EXTRA/task already records remaining requirements. Recopying a user prompt
+ * that matches a checklist row (completed or still open) reopens historical
+ * wording as a live target. Brand-new instructions that are not yet in the
+ * file must still survive.
+ */
+export function instructionAbsorbedByChecklist(hostState: string, quote: string): boolean {
+	const needle = normalizeInstructionText(quote)
+	if (!hostState || needle.length < 8) {
+		return false
+	}
+	return stripAbsorbedInstructionClauses(hostState, quote) === ""
+}
+
+/**
+ * Drop stacked-prompt clauses that EXTRA/task already records. Keep only the
+ * remainder that is not yet a checklist row so condensation inherits focus
+ * work instead of historical wording. A clause that matches a row is dropped
+ * whole — parenthetical leftovers are the same requirement, not a new prompt.
+ */
+export function stripAbsorbedInstructionClauses(hostState: string, quote: string): string {
+	const trimmed = quote.trim()
+	if (!trimmed) {
+		return ""
+	}
+	const items = listChecklistItems(hostState)
+	if (items.length === 0) {
+		return trimmed
+	}
+
+	return splitInstructionClauses(trimmed)
+		.filter((clause) => !items.some((item) => clauseMatchesItem(clause, item)))
+		.join("\n")
+		.trim()
+}
+
+export function stripAbsorbedUserMessageText(text: string, hostState: string): string {
+	const { inner, wrapped } = extractLatestHumanMessage(text)
+	const remaining = stripAbsorbedInstructionClauses(hostState, inner)
+	if (!wrapped) {
+		return remaining
+	}
+	if (!remaining) {
+		return ""
+	}
+	const start = text.indexOf(LATEST_HUMAN_OPEN)
+	const end = text.indexOf(LATEST_HUMAN_CLOSE)
+	return `${text.slice(0, start)}${LATEST_HUMAN_OPEN}\n${remaining}\n${LATEST_HUMAN_CLOSE}${text.slice(end + LATEST_HUMAN_CLOSE.length)}`
+}
+
+/**
+ * A user instruction is live only if it arrived after the continuity anchor.
+ * Historical prompts that the EXTRA/task checklist already absorbed are not
+ * recopy targets. When no assistant statement survived, the newest real user
+ * instruction remains the fallback. Stacked parallel prompts keep only the
+ * clauses that are not yet in EXTRA/task.
+ */
+export function extractLiveUserInstruction(
+	messages: ApiMessage[],
+	anchorIndex: number,
+	hostState: string = "",
+): { quote: string; index: number; afterAnchor: boolean } {
+	const floor = anchorIndex >= 0 ? anchorIndex + 1 : 1
+	for (let index = messages.length - 1; index >= floor; index--) {
+		if (!isRealUserInstruction(messages[index])) {
+			continue
+		}
+		const quoted = quoteNewestUserInstruction(messages[index])
+		if (!quoted) {
+			continue
+		}
+		const remaining = stripAbsorbedInstructionClauses(hostState, quoted)
+		if (!remaining) {
+			continue
+		}
+		return { quote: remaining, index, afterAnchor: anchorIndex >= 0 && index > anchorIndex }
+	}
+	return { quote: "", index: -1, afterAnchor: false }
 }
 
 function assistantToolStep(message: ApiMessage): string {
@@ -620,33 +781,20 @@ export function buildLocalFallbackSummary(
 	// tool_use tail; keep holds the last declared next step.
 	const anchor = extractContinuityAnchor(history)
 	const anchorQuote = anchor.text.slice(0, LOCAL_FALLBACK_ANCHOR_MAX_CHARS).trim()
-	let newestUserIndex = -1
-	let newestUserQuote = ""
-	for (let index = history.length - 1; index >= 1; index--) {
-		if (!isRealUserInstruction(history[index])) {
-			continue
-		}
-		const quoted = quoteNewestUserInstruction(history[index])
-		if (!quoted) {
-			continue
-		}
-		newestUserIndex = index
-		newestUserQuote = quoted
-		break
-	}
-	const userAfterAnchor = newestUserIndex >= 0 && anchor.index >= 0 && newestUserIndex > anchor.index
+	const liveUser = extractLiveUserInstruction(history, anchor.index, collectedHostState)
 
 	// Current Work is the live next step, never a dump of discarded-half
-	// tool_use from an earlier task (field: D1 read_file recopy).
-	const currentWork = (anchorQuote || newestUserQuote).trim()
+	// tool_use from an earlier task (field: D1 read_file recopy), and never a
+	// historical user prompt that the checklist already absorbed.
+	const currentWork = (anchorQuote || liveUser.quote).trim()
 
 	const anchorBlock = anchorQuote
 		? `${CONTINUITY_ANCHOR_LABEL}\n${anchorQuote}`
 		: "No assistant statement survived before condensing; continue from the newest user instruction below."
-	const userBlock = newestUserQuote ? `\n\n${NEWEST_USER_LABEL}\n${newestUserQuote}` : ""
-	const arbitration = userAfterAnchor
+	const userBlock = liveUser.quote ? `\n\n${NEWEST_USER_LABEL}\n${liveUser.quote}` : ""
+	const arbitration = liveUser.afterAnchor
 		? "Arbitration: the quoted user instruction arrived after the anchor, so it is the live target and the anchor is its context."
-		: "Arbitration: continue exactly from the anchor's declared next step. An older host checklist snapshot describing an earlier task must not override the anchor. Only a user instruction arriving after the anchor overrides it."
+		: "Arbitration: continue exactly from the anchor's declared next step. Incomplete EXTRA/task checklist items record remaining requirements. Historical user prompts that arrived before the anchor are not live targets."
 
 	const footer = `\n\n3. Continuation State:\n${anchorBlock}${userBlock}\n\n${arbitration}\n\n[Fast local summary used because the configured condense provider failed: ${providerError.slice(0, 300)}]`
 	const header = `1. Previous Conversation:\n${compactBackgroundFacts(firstRaw)}\n\n2. Current Work and Recent Decisions:\n`
@@ -724,16 +872,42 @@ export function extractHostTaskStateBlock(text: string): { body: string; hostSta
 		return { body: text, hostState: "" }
 	}
 
-	const hostState = text.slice(start, end + HOST_TASK_STATE_CLOSE.length).trim()
+	const hostState = sanitizeHostTaskState(text.slice(start, end + HOST_TASK_STATE_CLOSE.length).trim())
 	const body = `${text.slice(0, start)}\n${text.slice(end + HOST_TASK_STATE_CLOSE.length)}`
 		.replace(/\n{3,}/g, "\n\n")
 		.trim()
 	return { body, hostState }
 }
 
+/**
+	* EXTRA/task records remaining requirements. Recopied "Newest user instruction"
+	* lines from older snapshots are historical prompts, not live targets.
+	* Checklist rows stay intact, including completed `[x]` items; only the
+	* recopied prompt label is removed.
+	*/
+export function sanitizeHostTaskState(hostState: string): string {
+	if (!hostState) {
+		return ""
+	}
+	const withoutSameLine = hostState.replace(
+		new RegExp(`(${escapeRegExp(HOST_TASK_STATE_OPEN)})[ \\t]*Newest user instruction:[^\\n]*`, "i"),
+		"$1",
+	)
+	const stripped = withoutSameLine
+		.split(/\r?\n/)
+		.filter((line) => !/^\s*Newest user instruction\b/i.test(line))
+		.join("\n")
+		.replace(/\n{3,}/g, "\n\n")
+		.trim()
+	if (!stripped.includes(HOST_TASK_STATE_OPEN)) {
+		return hostState
+	}
+	return stripped
+}
+
 export function upsertHostTaskState(text: string, hostState: string): string {
 	const { body } = extractHostTaskStateBlock(text)
-	const nextState = hostState.trim()
+	const nextState = sanitizeHostTaskState(hostState.trim())
 	if (!nextState) {
 		return body
 	}
@@ -1236,6 +1410,24 @@ function setApiMessageText(message: ApiMessage, text: string): ApiMessage {
 	* summary. This rewrite is a no-op when no summary exists, so uncompressed
 	* turns do not inject a stub or repeat an opening recap.
 	*/
+const ABSORBED_USER_STUB =
+	"Historical user prompt already recorded in EXTRA/task. Continue from incomplete checklist items and the continuity anchor."
+
+function stripAbsorbedKeepWindowUserMessage(message: ApiMessage, hostState: string): ApiMessage {
+	if (message.role !== "user" || hasToolResultBlocks(message)) {
+		return message
+	}
+	const { body } = extractHostTaskStateBlock(getApiMessageText(message))
+	if (!body || body === CONDENSED_BACKGROUND_STUB || looksLikeToolDump(body)) {
+		return message
+	}
+	const stripped = stripAbsorbedUserMessageText(body, hostState)
+	if (stripped === body) {
+		return message
+	}
+	return setApiMessageText(message, stripped || ABSORBED_USER_STUB)
+}
+
 export function reshapeCondensedApiHistory(messages: ApiMessage[]): ApiMessage[] {
 	const summaryIndex = messages.findIndex((message) => message.isSummary)
 	if (summaryIndex === -1) {
@@ -1267,6 +1459,9 @@ export function reshapeCondensedApiHistory(messages: ApiMessage[]): ApiMessage[]
 				stripOriginalOpeningFromSummary(stripFallbackBoilerplate(body), originalFirstText),
 			)
 		}
+		if (index > summaryIndex && hostState) {
+			return stripAbsorbedKeepWindowUserMessage(message, hostState)
+		}
 		return message
 	})
 
@@ -1285,7 +1480,8 @@ export function reshapeCondensedApiHistory(messages: ApiMessage[]): ApiMessage[]
 	if (lastUserAfterSummary !== -1) {
 		const target = next[lastUserAfterSummary]
 		const { body } = extractHostTaskStateBlock(getApiMessageText(target))
-		next[lastUserAfterSummary] = setApiMessageText(target, upsertHostTaskState(body, hostState))
+		const liveBody = body === ABSORBED_USER_STUB ? "" : body
+		next[lastUserAfterSummary] = setApiMessageText(target, upsertHostTaskState(liveBody, hostState))
 		return next
 	}
 

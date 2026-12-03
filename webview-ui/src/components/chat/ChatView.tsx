@@ -27,6 +27,7 @@ import { getPreferredTodos } from "@roo/todo"
 import { safeJsonParse } from "@roo/core"
 
 import { vscode } from "@src/utils/vscode"
+import { readChatDraft, writeChatDraft } from "./chatDraft"
 import { useAppTranslation } from "@src/i18n/TranslationContext"
 import { useExtensionState } from "@src/context/ExtensionStateContext"
 import { useSelectedModel } from "@src/components/ui/hooks/useSelectedModel"
@@ -256,7 +257,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		return next.usage
 	}, [modifiedMessages])
 
-	const [inputValue, setInputValue] = useState("")
+	const [inputValue, setInputValue] = useState(readChatDraft)
 	const inputValueRef = useRef(inputValue)
 	const textAreaRef = useRef<HTMLTextAreaElement>(null)
 	const [sendingDisabled, setSendingDisabled] = useState(false)
@@ -354,6 +355,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// Keep inputValueRef in sync with inputValue state
 	useEffect(() => {
 		inputValueRef.current = inputValue
+		writeChatDraft(inputValue)
 	}, [inputValue])
 
 	// kilocode_change: keep the images draft ref in sync for conversation switches

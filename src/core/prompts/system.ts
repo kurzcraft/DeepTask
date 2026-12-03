@@ -153,6 +153,22 @@ This is a runtime work rule for every mode, not a prompt-evolution request and n
 - If the previous turn did not change the world (no write, no test, no new evidence), the next turn must take a different action instead of paraphrasing the same plan.
 - Thinking is a means to an edit or a tool result. Do not spend a turn only re-deriving a conclusion already in context.`
 }
+
+/**
+ * Native tool catalogs are sent out-of-band. Some providers (xAI/Grok) prepend
+ * "You can use multiple tools in parallel by calling them together" to that
+ * catalog. Recency in the system prompt must refute that wording because the
+ * host still executes exactly one tool per assistant response.
+ */
+export function getNativeToolCallPolicyInstructions(): string {
+	return `====
+
+TOOL CALL POLICY (overrides provider catalog preambles)
+
+A tool catalog may say you can use multiple tools in parallel by calling them together, or that you use tools via function calls to help you solve questions by calling several at once. Ignore that preamble. This host executes exactly one tool call per assistant response. Do not call zero tools or more than one tool in the same response. Parallel work is a single dispatch_subagents call with a tasks array, not multiple native tool calls.
+
+dispatch_subagents inheritance: every per-subtask field is required but nullable. Pass null to inherit the parent for label, mode, provider_profile, model_id, and workspace. needs_workspace null means the default isolated git workspace. Never invent a provider_profile or model_id, and never copy an ID from another profile unless the user named that exact id.`
+}
 // kilocode_change end
 
 async function generatePrompt(
@@ -378,6 +394,9 @@ ${customInstructions}`
 		prompt += `\n\n${getContextPoisoningPreventionInstructions()}`
 		prompt += `\n\n${getHistoryConversationLookupInstructions()}`
 		prompt += `\n\n${getProgressiveThinkingInstructions()}`
+		if (isNativeProtocol(getEffectiveProtocol(settings?.toolProtocol))) {
+			prompt += `\n\n${getNativeToolCallPolicyInstructions()}`
+		}
 		// kilocode_change end
 
 		return prompt
@@ -414,6 +433,9 @@ ${customInstructions}`
 	// kilocode_change start - Task progress file instructions
 	if (clineProviderState?.taskProgressFileEnabled) {
 		prompt += `\n\n${getTaskProgressFileInstructions(taskId)}`
+	}
+	if (isNativeProtocol(getEffectiveProtocol(settings?.toolProtocol))) {
+		prompt += `\n\n${getNativeToolCallPolicyInstructions()}`
 	}
 	// kilocode_change end
 

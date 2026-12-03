@@ -6,6 +6,8 @@ import { CoalesceLatestWork } from "./helpers/coalesceLatestWork" // kilocode_ch
 import { clineMessagesSnapshotCursor, shouldPostClineMessages } from "./helpers/clineMessagesSnapshot" // kilocode_change
 import {
 	shouldCompactRendererFromSensor,
+	shouldRecycleDeadDocumentFromSensor,
+	shouldRecycleHeapFromSensor,
 	shouldRecycleWebviewFromSensor,
 } from "./helpers/recycleWebview" // kilocode_change
 import { IncrementalImageOmitter } from "../../shared/incrementalImageOmit" // kilocode_change
@@ -226,6 +228,9 @@ interface PendingCancelledTaskContinuation {
 	images?: string[]
 	options?: UserContinuationOptions
 	createdAt: number
+	// kilocode_change: a parked payload belongs to one conversation. Restoring
+	// another task must not steal it and start a second in-flight request.
+	taskId?: string
 }
 
 export class ClineProvider
@@ -272,20 +277,30 @@ export class ClineProvider
 	 * Drop the renderer document and rehydrate from the compact host snapshot.
 	 * Restart lasts because it destroys the V8 arena; long-run never does
 	 * (`retainContextWhenHidden`). Rewriting `webview.html` is the in-process
-	 * equivalent. Dead-document gray kinds and renderer heap percent ≥80 take
-	 * this path so `totalJSHeapSize / jsHeapSizeLimit` can fall below the 90%
-	 * banner. Moderate used-heap (≥512MB, percent still low) compact-in-place.
-	 * Storage and model I/O stay full.
+	 * equivalent. Dead-document gray kinds take this path immediately. Heap
+	 * percent ≥80 parks until the panel is hidden so a live chat does not
+	 * flash black, wipe the input, or dual-render the 90% banner. Moderate
+	 * used-heap (≥512MB, percent still low) compact-in-place. Storage and
+	 * model I/O stay full.
 	 */
 	private webviewRecycleInFlight = false
 	private lastWebviewRecycleAt = 0
 	private lastWebviewCompactAt = 0
+	private pendingHiddenHeapRecycle = false
 	private static readonly WEBVIEW_RECYCLE_COOLDOWN_MS = 30_000
 	private static readonly WEBVIEW_COMPACT_COOLDOWN_MS = 30_000
 
-	public async recycleWebviewDocument(): Promise<boolean> {
+	private isWebviewPanelVisible(): boolean {
+		return this.view?.visible === true
+	}
+
+	public async recycleWebviewDocument(options?: { allowVisible?: boolean }): Promise<boolean> {
 		const view = this.view
 		if (!view?.webview) {
+			return false
+		}
+		if (this.isWebviewPanelVisible() && options?.allowVisible !== true) {
+			this.pendingHiddenHeapRecycle = true
 			return false
 		}
 		const now = Date.now()
@@ -294,6 +309,7 @@ export class ClineProvider
 		}
 		this.webviewRecycleInFlight = true
 		this.lastWebviewRecycleAt = now
+		this.pendingHiddenHeapRecycle = false
 		try {
 			const html =
 				this.contextProxy.extensionMode === vscode.ExtensionMode.Development
@@ -311,6 +327,16 @@ export class ClineProvider
 		} finally {
 			this.webviewRecycleInFlight = false
 		}
+	}
+
+	private flushPendingHiddenHeapRecycle(): void {
+		if (this.isWebviewPanelVisible()) {
+			return
+		}
+		if (!this.pendingHiddenHeapRecycle) {
+			return
+		}
+		void this.recycleWebviewDocument()
 	}
 
 	/**
@@ -624,11 +650,12 @@ export class ClineProvider
 		text: string,
 		images?: string[],
 		options?: UserContinuationOptions,
+		taskId?: string,
 	): Promise<void> {
 		const run = this.pendingCancelledTaskContinuationChain
 			.catch(() => undefined)
 			.then(async () => {
-				this.setPendingCancelledTaskContinuation(text, images, options)
+				this.setPendingCancelledTaskContinuation(text, images, options, taskId)
 				await this.cancelTask()
 			})
 		this.pendingCancelledTaskContinuationChain = run.catch((error) => {
@@ -643,8 +670,17 @@ export class ClineProvider
 		text: string,
 		images?: string[],
 		options?: UserContinuationOptions,
+		taskId?: string,
 	): void {
-		this.pendingCancelledTaskContinuation = { text, images, options, createdAt: Date.now() }
+		const ownerTaskId =
+			taskId ?? this.getFocusedChatTask?.()?.taskId ?? this.getCurrentTask?.()?.taskId
+		this.pendingCancelledTaskContinuation = {
+			text,
+			images,
+			options,
+			createdAt: Date.now(),
+			taskId: ownerTaskId,
+		}
 		// kilocode_change start
 		// Arm the orphan-rescue guard: if no code path consumes this payload within
 		// the rescue window (cancelTask race-skip, liveElsewhere display-only
@@ -701,7 +737,12 @@ export class ClineProvider
 				if (task.isActivelyRunningTaskLoop?.()) {
 					// A live loop already owns the conversation; re-park and let the
 					// normal interrupt flow handle it rather than racing two loops.
-					this.setPendingCancelledTaskContinuation(parked.text, parked.images, parked.options)
+					this.setPendingCancelledTaskContinuation(
+						parked.text,
+						parked.images,
+						parked.options,
+						parked.taskId,
+					)
 					return true
 				}
 				await task.continueTaskFromUserMessage(parked.text, parked.images, parked.options)
@@ -732,7 +773,12 @@ export class ClineProvider
 				historyItem: undefined,
 			}))
 			if (historyItem) {
-				this.setPendingCancelledTaskContinuation(parked.text, parked.images, parked.options)
+				this.setPendingCancelledTaskContinuation(
+					parked.text,
+					parked.images,
+					parked.options,
+					parked.taskId ?? historyItem.id,
+				)
 				await this.createTaskWithHistoryItem(historyItem)
 				await this.postStateToWebview()
 				return
@@ -757,8 +803,19 @@ export class ClineProvider
 		// kilocode_change end
 	}
 
-	private consumePendingCancelledTaskContinuation(): PendingCancelledTaskContinuation | undefined {
+	private consumePendingCancelledTaskContinuation(
+		forTaskId?: string,
+	): PendingCancelledTaskContinuation | undefined {
 		const continuation = this.pendingCancelledTaskContinuation
+		if (!continuation) {
+			return undefined
+		}
+		// A parked payload for another conversation must stay parked. Consuming it
+		// here would auto-answer resume_task on the restored chat and open a second
+		// in-flight request against the same provider (same-config switch 5xx).
+		if (forTaskId && continuation.taskId && continuation.taskId !== forTaskId) {
+			return undefined
+		}
 		this.pendingCancelledTaskContinuation = undefined
 		// kilocode_change start
 		// Normal consumption disarms the orphan-rescue guard.
@@ -988,11 +1045,17 @@ export class ClineProvider
 
 	public ingestRuntimeSensor(values?: Record<string, unknown>) {
 		void this.runtimeSensor?.ingestWebview(values)
-		if (shouldRecycleWebviewFromSensor(values)) {
-			void this.recycleWebviewDocument()
+		const panelVisible = this.isWebviewPanelVisible()
+		if (shouldRecycleWebviewFromSensor(values, panelVisible)) {
+			void this.recycleWebviewDocument({
+				allowVisible: shouldRecycleDeadDocumentFromSensor(values),
+			})
 			return
 		}
-		if (shouldCompactRendererFromSensor(values)) {
+		if (shouldRecycleHeapFromSensor(values) && panelVisible) {
+			this.pendingHiddenHeapRecycle = true
+		}
+		if (shouldCompactRendererFromSensor(values, panelVisible)) {
 			void this.compactRendererInPlace()
 		}
 	}
@@ -1836,6 +1899,8 @@ export class ClineProvider
 			const viewStateDisposable = webviewView.onDidChangeViewState(() => {
 				if (this.view?.visible) {
 					this.postMessageToWebview({ type: "action", action: "didBecomeVisible" })
+				} else {
+					this.flushPendingHiddenHeapRecycle()
 				}
 			})
 
@@ -1845,6 +1910,8 @@ export class ClineProvider
 			const visibilityDisposable = webviewView.onDidChangeVisibility(() => {
 				if (this.view?.visible) {
 					this.postMessageToWebview({ type: "action", action: "didBecomeVisible" })
+				} else {
+					this.flushPendingHiddenHeapRecycle()
 				}
 			})
 
@@ -2114,10 +2181,23 @@ export class ClineProvider
 
 			if (profile?.name) {
 				try {
-					await this.activateProviderProfile(
-						{ name: profile.name },
-						{ persistModeConfig: false, persistTaskHistory: false },
-					)
+					// kilocode_change: same-config conversation switches must not
+					// rebuild the live handler or emit ProviderProfileChanged.
+					// That path can abort an in-flight stream and surface as 5xx.
+					const { currentApiConfigName, apiConfiguration } = await this.getState()
+					const currentModelId = apiConfiguration ? getModelId(apiConfiguration) : undefined
+					const sameProfile = profile.name === currentApiConfigName
+					const sameModel = !historyItem.apiModelId || historyItem.apiModelId === currentModelId
+					if (sameProfile && sameModel) {
+						this.log(
+							`[createTaskWithHistoryItem] Skipping provider activation; '${profile.name}' already active`,
+						)
+					} else {
+						await this.activateProviderProfile(
+							{ name: profile.name },
+							{ persistModeConfig: false, persistTaskHistory: false },
+						)
+					}
 				} catch (error) {
 					// Log the error but continue with task restoration.
 					this.log(
@@ -2261,7 +2341,7 @@ export class ClineProvider
 			await task.hydratePersistedMessages()
 			await this.postStateToWebview()
 		} else if (shouldStartTask) {
-			const pendingCancelledContinuation = this.consumePendingCancelledTaskContinuation()
+			const pendingCancelledContinuation = this.consumePendingCancelledTaskContinuation(task.taskId)
 			const pendingContinuation = pendingEdit
 				? {
 						text: pendingEdit.editedContent,
@@ -2403,10 +2483,11 @@ export class ClineProvider
 		const nonce = getNonce()
 
 		// Get the OpenRouter base URL from configuration
-		const { apiConfiguration } = await this.getState()
+		const { apiConfiguration, language } = await this.getState()
 		const openRouterBaseUrl = apiConfiguration.openRouterBaseUrl || "https://openrouter.ai"
 		// Extract the domain for CSP
 		const openRouterDomain = openRouterBaseUrl.match(/^(https?:\/\/[^\/]+)/)?.[1] || "https://openrouter.ai"
+		const bootLanguage = language ?? formatLanguage(vscode.env.language)
 
 		const stylesUri = getUri(webview, this.contextProxy.extensionUri, [
 			"webview-ui",
@@ -2450,7 +2531,7 @@ export class ClineProvider
 
 		return /*html*/ `
 			<!DOCTYPE html>
-			<html lang="en">
+			<html lang="${bootLanguage}">
 				<head>
 					<meta charset="utf-8">
 					<meta name="viewport" content="width=device-width,initial-scale=1,shrink-to-fit=no">
@@ -2463,6 +2544,7 @@ export class ClineProvider
 						window.AUDIO_BASE_URI = "${audioUri}"
 						window.MATERIAL_ICONS_BASE_URI = "${materialIconsUri}"
 						window.KILOCODE_BACKEND_BASE_URL = "${process.env.KILOCODE_BACKEND_BASE_URL ?? ""}"
+						window.__DEEPTASK_LANGUAGE__ = ${JSON.stringify(bootLanguage)}
 					</script>
 					<title>Kilo Code</title>
 				</head>
@@ -2523,15 +2605,16 @@ export class ClineProvider
 		const nonce = getNonce()
 
 		// Get the OpenRouter base URL from configuration
-		const { apiConfiguration } = await this.getState()
+		const { apiConfiguration, language } = await this.getState()
 		const openRouterBaseUrl = apiConfiguration.openRouterBaseUrl || "https://openrouter.ai"
 		// Extract the domain for CSP
 		const openRouterDomain = openRouterBaseUrl.match(/^(https?:\/\/[^\/]+)/)?.[1] || "https://openrouter.ai"
+		const bootLanguage = language ?? formatLanguage(vscode.env.language)
 
 		// Tip: Install the es6-string-html VS Code extension to enable code highlighting below
 		return /*html*/ `
         <!DOCTYPE html>
-        <html lang="en">
+        <html lang="${bootLanguage}">
           <head>
             <meta charset="utf-8">
             <meta name="viewport" content="width=device-width,initial-scale=1,shrink-to-fit=no">
@@ -2546,6 +2629,7 @@ export class ClineProvider
 				window.AUDIO_BASE_URI = "${audioUri}"
 				window.MATERIAL_ICONS_BASE_URI = "${materialIconsUri}"
 				window.KILOCODE_BACKEND_BASE_URL = "${process.env.KILOCODE_BACKEND_BASE_URL ?? ""}"
+				window.__DEEPTASK_LANGUAGE__ = ${JSON.stringify(bootLanguage)}
 			</script>
             <title>Kilo Code</title>
           </head>
@@ -5285,7 +5369,7 @@ export class ClineProvider
 			// Persistence failure must not turn a real human message into a no-op. The
 			// pending continuation is already the complete user payload, so deliver it
 			// through a fresh task when the old history cannot be restored.
-			const pendingContinuation = this.consumePendingCancelledTaskContinuation()
+			const pendingContinuation = this.consumePendingCancelledTaskContinuation(task.taskId)
 			await this.removeClineFromStack()
 			if (pendingContinuation) {
 				try {

@@ -935,6 +935,12 @@ describe("SYSTEM_PROMPT", () => {
 		expect(prompt).toContain("RULES")
 		expect(prompt).toContain("SYSTEM INFORMATION")
 		expect(prompt).toContain("OBJECTIVE")
+
+		expect(prompt).toContain("TOOL CALL POLICY (overrides provider catalog preambles)")
+		expect(prompt).toContain("This host executes exactly one tool call per assistant response")
+		expect(prompt).toContain("Parallel work is a single dispatch_subagents call with a tasks array")
+		expect(prompt).toContain("Pass null to inherit the parent")
+		expect(prompt).toContain("Never invent a provider_profile or model_id")
 	})
 
 	it("should default to XML tool instructions when toolProtocol is undefined", async () => {

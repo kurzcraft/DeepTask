@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>Download Deeptask 9.4.3</strong></a>
+  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>Download Deeptask 9.4.4</strong></a>
   ·
   <a href="#start-in-three-minutes">Quick Start</a>
   ·
@@ -35,7 +35,9 @@
   <a href="#architecture-and-trust">Architecture</a>
 </p>
 
-> **Deeptask 9.4.3** recycles the renderer document when heap percent ≥80 (`totalJSHeapSize / jsHeapSizeLimit`, same floor as the 90% banner) so the V8 arena that `retainContextWhenHidden` keeps can drop. In-place compact (9.4.2) cannot shrink that arena, so the banner never cleared. Used-heap ≥512MB still compact in place when percent is below 80. Dead documents (empty `#root`, missing `#root`) still rewrite `webview.html`. `freeze` / boot / teardown kinds do not recycle. Child-process fallback echo-pty writes are buffered until `open()` then flushed, and the swapped panel is `show(true)`, so heap pressure never requires a black terminal. Storage and model I/O stay full. Falsification: ≥80% still only compact in place; 512MB with low percent still blinks the panel; freeze recycles a backgrounded view; fallback terminal stays blank.
+> **Deeptask 9.4.4** condensation no longer recopies historical user prompts as `Newest user instruction`. The EXTRA/task checklist is the remaining-requirements record: completed `[x]` rows stay facts, not live targets. Host snapshots inherit the continuity anchor plus unfinished checklist rows. User prompts and reasoning stay verbatim in the display transcript (historical and live tail skip the 120-char preview). Switching chats on the same provider no longer reports abort as 5xx or rebuilds a live handler. Explicit refresh keeps the composer draft and boot language; hidden recycle no longer blanks the panel or dual-renders Chinese and English. System prompts match the live tools: parallel tool calls are allowed, subagents inherit the parent provider by default, and `bind_task_progress` requires `path`. Command/tool payloads still take the cheap preview. Storage and model I/O stay full. Falsification: a stacked prompt that matches a completed checklist row is still named the live instruction after condensation; abort still surfaces as 5xx; refresh still clears the input; the catalog still says one tool per turn.
+>
+> **9.4.3** recycles the renderer document when heap percent ≥80 (`totalJSHeapSize / jsHeapSizeLimit`, same floor as the 90% banner) so the V8 arena that `retainContextWhenHidden` keeps can drop. In-place compact (9.4.2) cannot shrink that arena, so the banner never cleared. Used-heap ≥512MB still compact in place when percent is below 80. Dead documents (empty `#root`, missing `#root`) still rewrite `webview.html`. `freeze` / boot / teardown kinds do not recycle. Child-process fallback echo-pty writes are buffered until `open()` then flushed, and the swapped panel is `show(true)`, so heap pressure never requires a black terminal. Storage and model I/O stay full. Falsification: ≥80% still only compact in place; 512MB with low percent still blinks the panel; freeze recycles a backgrounded view; fallback terminal stays blank.
 >
 > **9.4.2** keeps the live webview document during long-run heap pressure. Only a dead document rewrites `webview.html`. JS heap ≥512MB compact in place (`compactRenderer`). Page Lifecycle `freeze` does not recycle and does not compact.
 >
@@ -186,17 +188,17 @@ Apart from "the model's own conversation handling that commands cannot do" (work
 
 ## Start in three minutes
 
-1. Download `deeptask-9.4.3.vsix` from [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest).
+1. Download `deeptask-9.4.4.vsix` from [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest).
 2. Install in VSCodium:
 
     ```bash
-    codium --install-extension ./deeptask-9.4.3.vsix --force
+    codium --install-extension ./deeptask-9.4.4.vsix --force
     ```
 
     Or install in VS Code:
 
     ```bash
-    code --install-extension ./deeptask-9.4.3.vsix --force
+    code --install-extension ./deeptask-9.4.4.vsix --force
     ```
 
 3. Open Deeptask settings, select **OpenAI Compatible**, and enter the API base URL, API key, and model ID.

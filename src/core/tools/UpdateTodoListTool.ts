@@ -6,6 +6,7 @@ import cloneDeep from "clone-deep"
 import crypto from "crypto"
 import { TodoItem, TodoStatus, todoStatusSchema } from "@roo-code/types"
 import { getLatestTodo } from "../../shared/todo"
+import { inheritOptionalString } from "./ParallelTools"
 
 interface BindTaskProgressParams {
 	path?: string
@@ -18,13 +19,13 @@ export class BindTaskProgressTool extends BaseTool<"bind_task_progress"> {
 
 	parseLegacy(params: Partial<Record<string, string>>): BindTaskProgressParams {
 		return {
-			path: params.path?.trim() || undefined,
+			path: inheritOptionalString(params.path),
 		}
 	}
 
 	async execute(params: BindTaskProgressParams, task: Task, callbacks: ToolCallbacks): Promise<void> {
 		const { pushToolResult, handleError, askApproval } = callbacks
-		const requestedPath = params.path?.trim() || undefined
+		const requestedPath = inheritOptionalString(params.path)
 
 		try {
 			let boundTodos: TodoItem[]

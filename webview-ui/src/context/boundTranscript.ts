@@ -43,6 +43,14 @@ function isUserPromptDisplayMessage(message: Pick<ClineMessage, "type" | "say">)
 	return message.type === "say" && (message.say === "task" || message.say === "user_feedback")
 }
 
+function isReasoningDisplayMessage(message: Pick<ClineMessage, "type" | "say">): boolean {
+	return message.type === "say" && message.say === "reasoning"
+}
+
+function isVerbatimDisplayMessage(message: Pick<ClineMessage, "type" | "say">): boolean {
+	return isUserPromptDisplayMessage(message) || isReasoningDisplayMessage(message)
+}
+
 function cheapPreviewText(text: string, limit = BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT): string {
 	if (text.length <= limit) {
 		return text
@@ -80,9 +88,10 @@ function projectRow(message: ClineMessage, compact: boolean, stripImages: boolea
 		return message
 	}
 
-	// User prompts stay verbatim. Cheap-previewing task/user_feedback made the
-	// header and every "You said" row unreadable after they left the 64-row tail.
-	if (isUserPromptDisplayMessage(message) && !stripImages) {
+	// User prompts and reasoning stay verbatim. Cheap-previewing those rows
+	// made the header, "You said" rows, and thinking blocks unreadable after
+	// they left the 64-row tail.
+	if (isVerbatimDisplayMessage(message) && !stripImages) {
 		return message
 	}
 
@@ -92,7 +101,7 @@ function projectRow(message: ClineMessage, compact: boolean, stripImages: boolea
 	let reasoning = message.reasoning
 	let contextCondense = message.contextCondense
 
-	if (compact && !isUserPromptDisplayMessage(message)) {
+	if (compact && !isVerbatimDisplayMessage(message)) {
 		if (message.type === "say" && message.say === "api_req_started" && text) {
 			const projectedText = compactApiReqText(text)
 			if (projectedText !== text) {

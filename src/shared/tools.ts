@@ -191,10 +191,12 @@ export type NativeToolArgs = {
 	dispatch_subagents: {
 		tasks: Array<{
 			task: string
-			label?: string
-			mode?: string
-			needs_workspace?: boolean
-			workspace?: string
+			label?: string | null
+			mode?: string | null
+			provider_profile?: string | null
+			model_id?: string | null
+			needs_workspace?: boolean | null
+			workspace?: string | null
 		}>
 	}
 	workspace_status: Record<string, never>

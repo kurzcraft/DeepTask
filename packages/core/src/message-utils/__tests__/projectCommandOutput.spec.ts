@@ -268,6 +268,33 @@ describe("projectCommandOutput", () => {
 		expect(projected.text).toBe(prompt)
 	})
 
+	it("keeps historical and live-tail reasoning verbatim, including JSON-looking text", () => {
+		const thinking = "live-reasoning-".padEnd(WEBVIEW_TRANSCRIPT_TEXT_CHAR_LIMIT + 80, "z")
+		const jsonLooking = `{"thought":"${"x".repeat(WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 40)}"}`
+		const historical = { ts: 1, type: "say", say: "reasoning", text: thinking } as ClineMessage
+		const live = {
+			ts: 2,
+			type: "say",
+			say: "reasoning",
+			text: jsonLooking,
+			partial: true,
+		} as ClineMessage
+		const tail = Array.from({ length: WEBVIEW_TRANSCRIPT_DISPLAY_TAIL }, (_, i) =>
+			sayText(10 + i, "a".repeat(500)),
+		)
+		const projected = projectClineMessagesForDisplay([historical, ...tail.slice(0, -1), live])
+
+		expect(projected[0]).toBe(historical)
+		expect(projected[0]!.text).toBe(thinking)
+		expect(projected[0]!.text!.endsWith("…")).toBe(false)
+		const last = projected[projected.length - 1]!
+		expect(last).toBe(live)
+		expect(last.text).toBe(jsonLooking)
+		expect(projectCommandMessageForDisplay(live)).toBe(live)
+		expect(historical.text).toBe(thinking)
+		expect(live.text).toBe(jsonLooking)
+	})
+
 	it("indexes every completed user_feedback row with a capped preview", () => {
 		const messages: ClineMessage[] = [
 			sayText(1, "task"),

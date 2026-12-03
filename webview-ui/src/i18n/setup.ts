@@ -1,5 +1,6 @@
 import i18next from "i18next"
 import { initReactI18next } from "react-i18next"
+import { getWebviewBootLanguage } from "./bootLanguage"
 
 // Build translations object
 const translations: Record<string, Record<string, any>> = {}
@@ -28,17 +29,6 @@ Object.entries(localeFiles).forEach(([path, module]) => {
 
 console.log("Dynamically loaded translations:", Object.keys(translations))
 
-// Initialize i18next for React
-// This will be initialized with the VSCode language in TranslationProvider
-i18next.use(initReactI18next).init({
-	lng: "en", // Default language (will be overridden)
-	fallbackLng: "en",
-	debug: false,
-	interpolation: {
-		escapeValue: false, // React already escapes by default
-	},
-})
-
 export function loadTranslations() {
 	Object.entries(translations).forEach(([lang, namespaces]) => {
 		try {
@@ -50,5 +40,17 @@ export function loadTranslations() {
 		}
 	})
 }
+
+// Initialize i18next for React. Boot language comes from the host HTML so a
+// recycle does not paint English then zh-CN on the 90% memory banner.
+i18next.use(initReactI18next).init({
+	lng: getWebviewBootLanguage(),
+	fallbackLng: "en",
+	debug: false,
+	interpolation: {
+		escapeValue: false, // React already escapes by default
+	},
+})
+loadTranslations()
 
 export default i18next

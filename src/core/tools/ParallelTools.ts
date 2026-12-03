@@ -52,6 +52,28 @@ export function sanitizeSwitchTarget(raw: string | undefined): string {
 
 export interface SubagentTaskSpec {
 	task: string
+	label?: string | null
+	mode?: string | null
+	provider_profile?: string | null
+	model_id?: string | null
+	needs_workspace?: boolean | null
+	workspace?: string | null
+}
+
+/** Strict-schema null / host-stringified "null" means inherit the parent. */
+export function inheritOptionalString(value: string | null | undefined): string | undefined {
+	if (value == null) {
+		return undefined
+	}
+	const trimmed = value.trim()
+	if (!trimmed || INVALID_SWITCH_TOKENS.has(trimmed.toLowerCase())) {
+		return undefined
+	}
+	return trimmed
+}
+
+export type NormalizedSubagentSpec = {
+	task: string
 	label?: string
 	mode?: string
 	provider_profile?: string
@@ -60,19 +82,31 @@ export interface SubagentTaskSpec {
 	workspace?: string
 }
 
+export function normalizeSubagentSpec(spec: SubagentTaskSpec): NormalizedSubagentSpec {
+	return {
+		task: spec.task,
+		label: inheritOptionalString(spec.label),
+		mode: inheritOptionalString(spec.mode),
+		provider_profile: inheritOptionalString(spec.provider_profile),
+		model_id: inheritOptionalString(spec.model_id),
+		needs_workspace: spec.needs_workspace === false ? false : spec.needs_workspace === true ? true : undefined,
+		workspace: inheritOptionalString(spec.workspace),
+	}
+}
+
 export class DispatchSubagentsTool extends BaseTool<"dispatch_subagents"> {
 	readonly name = "dispatch_subagents" as const
 
 	parseLegacy(params: Partial<Record<string, string>>): { tasks: SubagentTaskSpec[] } {
-		return { tasks: parseTasksParam(params.tasks) }
+		return { tasks: parseTasksParam(params.tasks).map(normalizeSubagentSpec) }
 	}
 
 	async execute(params: { tasks: SubagentTaskSpec[] }, task: Task, callbacks: ToolCallbacks): Promise<void> {
 		const { askApproval, handleError, pushToolResult, toolCallId } = callbacks
 
 		try {
-			const specs = params.tasks ?? []
-			if (!Array.isArray(specs) || specs.length === 0) {
+			const specs = (params.tasks ?? []).map(normalizeSubagentSpec)
+			if (!Array.isArray(params.tasks) || params.tasks.length === 0) {
 				pushToolResult(formatResponse.toolError("Provide a non-empty `tasks` array."))
 				return
 			}
@@ -102,7 +136,7 @@ export class DispatchSubagentsTool extends BaseTool<"dispatch_subagents"> {
 			// overrides. Unspecified fields inherit the parent task's values.
 			const customModes = (await provider.customModesManager?.getCustomModes?.()) ?? []
 			const resolveSubagentOverrides = async (
-				spec: SubagentTaskSpec,
+				spec: NormalizedSubagentSpec,
 			): Promise<{
 				error?: string
 				mode?: string

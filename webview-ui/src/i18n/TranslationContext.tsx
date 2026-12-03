@@ -1,6 +1,6 @@
 import React, { createContext, useContext, ReactNode, useEffect, useCallback } from "react"
 import { useTranslation } from "react-i18next"
-import i18next, { loadTranslations } from "./setup"
+import i18next from "./setup"
 import { useExtensionSettings } from "@/context/ExtensionStateContext"
 
 // Create context for translations
@@ -20,17 +20,11 @@ export const TranslationProvider: React.FC<{ children: ReactNode }> = ({ childre
 	// entire translation tree on every messageUpdated.
 	const { language } = useExtensionSettings()
 
-	// Load translations once when the component mounts
 	useEffect(() => {
-		try {
-			loadTranslations()
-		} catch (error) {
-			console.error("Failed to load translations:", error)
+		if (!language || i18n.language === language) {
+			return
 		}
-	}, [])
-
-	useEffect(() => {
-		i18n.changeLanguage(language)
+		void i18n.changeLanguage(language)
 	}, [i18n, language])
 
 	// Memoize the translation function to prevent unnecessary re-renders

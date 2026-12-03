@@ -1,6 +1,8 @@
 // kilocode_change - new file
 import {
 	shouldCompactRendererFromSensor,
+	shouldRecycleDeadDocumentFromSensor,
+	shouldRecycleHeapFromSensor,
 	shouldRecycleWebviewFromSensor,
 	WEBVIEW_RECYCLE_HEAP_MB,
 	WEBVIEW_RECYCLE_HEAP_PERCENT,
@@ -10,6 +12,8 @@ describe("shouldRecycleWebviewFromSensor", () => {
 	it("recycles dead-document gray kinds so the next launch rehydrates from the compact snapshot", () => {
 		expect(shouldRecycleWebviewFromSensor({ kind: "blank" })).toBe(true)
 		expect(shouldRecycleWebviewFromSensor({ kind: "missing-root" })).toBe(true)
+		expect(shouldRecycleDeadDocumentFromSensor({ kind: "blank" })).toBe(true)
+		expect(shouldRecycleDeadDocumentFromSensor({ kind: "missing-root" })).toBe(true)
 	})
 
 	it("does not recycle freeze, boot, or teardown kinds that flash a live panel", () => {
@@ -21,30 +25,67 @@ describe("shouldRecycleWebviewFromSensor", () => {
 		expect(shouldRecycleWebviewFromSensor({ kind: "tick" })).toBe(false)
 	})
 
-	it("recycles when renderer heap percent crosses the banner headroom", () => {
+	it("does not rewrite a visible live panel when renderer heap percent crosses the banner headroom", () => {
 		expect(
 			shouldRecycleWebviewFromSensor({
 				kind: "tick",
 				webview: { heapPercent: WEBVIEW_RECYCLE_HEAP_PERCENT },
 			}),
-		).toBe(true)
+		).toBe(false)
+		expect(
+			shouldRecycleWebviewFromSensor(
+				{
+					kind: "tick",
+					webview: { heapPercent: WEBVIEW_RECYCLE_HEAP_PERCENT },
+				},
+				true,
+			),
+		).toBe(false)
 		expect(
 			shouldRecycleWebviewFromSensor({
 				kind: "tick",
 				webview: { heapPercent: WEBVIEW_RECYCLE_HEAP_PERCENT - 1 },
 			}),
 		).toBe(false)
+		expect(shouldRecycleHeapFromSensor({
+			kind: "tick",
+			webview: { heapPercent: WEBVIEW_RECYCLE_HEAP_PERCENT },
+		})).toBe(true)
+	})
+
+	it("recycles high-percent heap only after the panel is hidden", () => {
 		expect(
 			shouldRecycleWebviewFromSensor({
 				kind: "tick",
-				webview: { heapTotalMb: 3686, heapLimitMb: 4096 },
+				webview: { heapPercent: WEBVIEW_RECYCLE_HEAP_PERCENT, hidden: true },
 			}),
+		).toBe(true)
+		expect(
+			shouldRecycleWebviewFromSensor({
+				kind: "tick",
+				webview: { heapPercent: WEBVIEW_RECYCLE_HEAP_PERCENT, visibility: "hidden" },
+			}),
+		).toBe(true)
+		expect(
+			shouldRecycleWebviewFromSensor(
+				{
+					kind: "tick",
+					webview: { heapTotalMb: 3686, heapLimitMb: 4096 },
+				},
+				false,
+			),
 		).toBe(true)
 	})
 
 	it("does not recycle freeze even when heap percent is high", () => {
 		expect(
 			shouldRecycleWebviewFromSensor({
+				kind: "freeze",
+				webview: { heapPercent: 95 },
+			}),
+		).toBe(false)
+		expect(
+			shouldRecycleHeapFromSensor({
 				kind: "freeze",
 				webview: { heapPercent: 95 },
 			}),
@@ -88,14 +129,41 @@ describe("shouldCompactRendererFromSensor", () => {
 		).toBe(false)
 	})
 
-	it("does not compact a dead document or a high-percent heap that still needs a hard recycle", () => {
-		expect(shouldCompactRendererFromSensor({ kind: "blank" })).toBe(false)
-		expect(shouldCompactRendererFromSensor({ kind: "missing-root" })).toBe(false)
+	it("compacts a visible high-percent heap instead of rewriting html", () => {
 		expect(
 			shouldCompactRendererFromSensor({
 				kind: "tick",
 				webview: { heapUsedMb: 800, heapPercent: 90 },
 			}),
+		).toBe(true)
+		expect(
+			shouldCompactRendererFromSensor(
+				{
+					kind: "tick",
+					webview: { heapUsedMb: 800, heapPercent: 90 },
+				},
+				true,
+			),
+		).toBe(true)
+	})
+
+	it("does not compact a dead document or a hidden high-percent heap that still needs a hard recycle", () => {
+		expect(shouldCompactRendererFromSensor({ kind: "blank" })).toBe(false)
+		expect(shouldCompactRendererFromSensor({ kind: "missing-root" })).toBe(false)
+		expect(
+			shouldCompactRendererFromSensor({
+				kind: "tick",
+				webview: { heapUsedMb: 800, heapPercent: 90, hidden: true },
+			}),
+		).toBe(false)
+		expect(
+			shouldCompactRendererFromSensor(
+				{
+					kind: "tick",
+					webview: { heapUsedMb: 800, heapPercent: 90 },
+				},
+				false,
+			),
 		).toBe(false)
 	})
 

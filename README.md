@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.4.3</strong></a>
+  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.4.4</strong></a>
   ·
   <a href="#三分钟开始">快速开始</a>
   ·
@@ -35,7 +35,9 @@
   <a href="#架构与可信度">架构</a>
 </p>
 
-> **Deeptask 9.4.3** 渲染器堆占用 ≥80%（`totalJSHeapSize / jsHeapSizeLimit`，与 90% 横幅同一 floor）时硬回收文档，丢掉 `retainContextWhenHidden` 一直留着的 V8 堆。9.4.2 就地压缩缩不了 arena，横幅清不掉。used-heap ≥512MB 且百分比仍低于 80 才就地压缩。死文档（空 `#root`、丢 `#root`）仍重写 `webview.html`。`freeze` / 启动卸载种类不回收。子进程回退的 echo pty 在 `open()` 前缓冲再 flush，并 `show(true)`，降堆不必黑屏。存储与模型 I/O 仍是全文。证伪：≥80% 仍只就地压缩；低百分比 512MB 仍闪面板；后台 freeze 仍硬回收；回退终端仍空白。
+> **Deeptask 9.4.4** 压缩不再把历史用户提示词回注成 `Newest user instruction`。EXTRA/task 清单才是剩余需求：已完成 `[x]` 行是事实，不是活目标。Host 快照只继承 continuity anchor 与未完成清单行。用户提示词与 reasoning 在显示层保持全文（历史行与 live 尾部都不走 120 预览）。同配置切对话不再把 abort 报成 5xx，也不重建活 handler。显式刷新保留输入草稿与 boot 语言，隐藏回收不再闪黑或中英双显。系统提示词与活工具一致：允许并行工具、子代理默认继承父提供商、`bind_task_progress` 必填 `path`。命令/工具载荷仍走廉价预览。存储与模型 I/O 仍是全文。证伪：匹配已完成清单行的堆叠提示词压缩后仍被点名为活指令；abort 仍报 5xx；刷新仍清空输入；目录仍写每回合只能一个工具。
+>
+> **9.4.3** 渲染器堆占用 ≥80%（`totalJSHeapSize / jsHeapSizeLimit`，与 90% 横幅同一 floor）时硬回收文档，丢掉 `retainContextWhenHidden` 一直留着的 V8 堆。9.4.2 就地压缩缩不了 arena，横幅清不掉。used-heap ≥512MB 且百分比仍低于 80 才就地压缩。死文档（空 `#root`、丢 `#root`）仍重写 `webview.html`。`freeze` / 启动卸载种类不回收。子进程回退的 echo pty 在 `open()` 前缓冲再 flush，并 `show(true)`，降堆不必黑屏。存储与模型 I/O 仍是全文。证伪：≥80% 仍只就地压缩；低百分比 512MB 仍闪面板；后台 freeze 仍硬回收；回退终端仍空白。
 >
 > **9.4.2** 长跑堆压不再闪白：只有真正死掉的文档才重写 `webview.html`。JS 堆 ≥512MB 改为就地压缩（`compactRenderer`）。Page Lifecycle `freeze` 既不硬回收也不压缩。
 >
@@ -181,17 +183,17 @@ Deeptask 选择寄生在 VSCodium 里而不是做成独立软件，是刻意为�
 
 ## 三分钟开始
 
-1. 从 [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest) 下载 `deeptask-9.4.3.vsix`。
+1. 从 [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest) 下载 `deeptask-9.4.4.vsix`。
 2. 安装到 VSCodium：
 
     ```bash
-    codium --install-extension ./deeptask-9.4.3.vsix --force
+    codium --install-extension ./deeptask-9.4.4.vsix --force
     ```
 
     或安装到 VS Code：
 
     ```bash
-    code --install-extension ./deeptask-9.4.3.vsix --force
+    code --install-extension ./deeptask-9.4.4.vsix --force
     ```
 
 3. 打开 Deeptask 设置，选择 **OpenAI Compatible**，填写 API Base URL、API Key 和模型 ID。

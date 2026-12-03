@@ -138,6 +138,40 @@ describe("bindTaskProgressTool", () => {
 		expect(task.bindTaskProgressFile).toHaveBeenCalledWith(lightPath)
 		expect(pushToolResult).toHaveBeenCalledWith(expect.stringContaining(lightPath))
 	})
+
+	it("treats strict-schema null and host-stringified null as keep-current binding", async () => {
+		const pushToolResult = vi.fn()
+		const postStateToWebview = vi.fn().mockResolvedValue(undefined)
+		const makeTask = () =>
+			({
+				consecutiveMistakeCount: 0,
+				recordToolError: vi.fn(),
+				didToolFailInCurrentTurn: false,
+				providerRef: { deref: () => ({ postStateToWebview }) },
+				todoList: [],
+				bindTaskProgressFile: vi.fn().mockResolvedValue(actionableTodos),
+				syncTaskProgressWithTodoList: vi.fn().mockResolvedValue(actionableTodos),
+				shouldRequireProgressListExpansion: vi.fn().mockReturnValue(false),
+				hasActionableProgressListForContinuation: vi.fn().mockReturnValue(true),
+				markProgressListExpandedForContinuation: vi.fn(),
+				ask: undefined,
+			}) as unknown as Task
+
+		for (const path of [null, "null", "undefined", ""] as Array<string | null>) {
+			const task = makeTask()
+			await updateTodoListTool.execute({ path: path as string | undefined }, task, {
+				askApproval: vi.fn().mockResolvedValue(true),
+				handleError: vi.fn(),
+				pushToolResult,
+				removeClosingTag: vi.fn(),
+				toolProtocol: "native",
+			})
+			expect(task.bindTaskProgressFile).toHaveBeenCalledWith(undefined)
+		}
+
+		expect(updateTodoListTool.parseLegacy({ path: "null" }).path).toBeUndefined()
+		expect(updateTodoListTool.parseLegacy({ path: "EXTRA/task/root.md" }).path).toBe("EXTRA/task/root.md")
+	})
 })
 
 describe("parseMarkdownChecklist", () => {

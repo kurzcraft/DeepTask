@@ -66,9 +66,10 @@ describe("continuity anchor across condensation (field 2026-11-06 export shape)"
 		const opens = summary.match(new RegExp(HOST_TASK_STATE_OPEN.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"))
 		expect(opens?.length).toBe(1)
 
-		// Explicit arbitration: the anchor outranks the stale D1 host checklist.
+		// Explicit arbitration: the anchor outranks historical user prompts.
 		expect(summary).toContain("continue exactly from the anchor's declared next step")
-		expect(summary).toContain("must not override the anchor")
+		expect(summary).toContain("Historical user prompts that arrived before the anchor are not live targets")
+		expect(summary).not.toContain("[Tool result: d1 log.txt epoch 12 ok]")
 	})
 
 	it("falls back to the newest user instruction only when no assistant statement survived", () => {

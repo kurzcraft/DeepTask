@@ -16,17 +16,17 @@ const COMMAND_OUTPUT_DISPLAY_MARKER = (omitted: number) =>
  * of that plus an unvirtualized Markdown tree gray-screened the renderer.
  * 9.3.6 then omitted everything outside a 64-row sliding page — continuous
  * scroll position broke. Keep every row in order so Virtuoso can virtualize a
- * single list. Newest WEBVIEW_TRANSCRIPT_DISPLAY_TAIL rows stay 8k-truncated;
- * older rows keep a cheap preview so a 13k-row / 22MB snapshot stays under
- * 3MB of IPC JSON. Images cap at WEBVIEW_TRANSCRIPT_IMAGE_ROWS. Storage and
- * model I/O stay full.
+ * single list. Newest WEBVIEW_TRANSCRIPT_DISPLAY_TAIL rows stay 8k-truncated
+ * except user prompts and reasoning, which stay verbatim; older rows keep a
+ * cheap preview so a 13k-row / 22MB snapshot stays under 3MB of IPC JSON.
+ * Images cap at WEBVIEW_TRANSCRIPT_IMAGE_ROWS. Storage and model I/O stay full.
  */
 export const WEBVIEW_TRANSCRIPT_DISPLAY_TAIL = 64
 export const WEBVIEW_TRANSCRIPT_IMAGE_ROWS = 4
 /** Cheap preview for rows older than the verbatim tail. Sized so 13k rows of
  *  field text stay under the 3MB IPC budget without dropping the list. */
 export const WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT = 120
-/** Display-only cap for tool / reasoning / leftover text inside the tail. */
+/** Display-only cap for tool / leftover text inside the tail. */
 export const WEBVIEW_TRANSCRIPT_TEXT_CHAR_LIMIT = COMMAND_OUTPUT_DISPLAY_CHAR_LIMIT
 /** Preview budget for the left-rail user-message index (not ChatRow text). */
 export const USER_MESSAGE_RAIL_PREVIEW_CHARS = 120
@@ -52,6 +52,14 @@ function isUserPromptDisplayMessage(message: Pick<ClineMessage, "type" | "say">)
 	return message.type === "say" && (message.say === "task" || message.say === "user_feedback")
 }
 
+function isReasoningDisplayMessage(message: Pick<ClineMessage, "type" | "say">): boolean {
+	return message.type === "say" && message.say === "reasoning"
+}
+
+function isVerbatimDisplayMessage(message: Pick<ClineMessage, "type" | "say">): boolean {
+	return isUserPromptDisplayMessage(message) || isReasoningDisplayMessage(message)
+}
+
 function cheapPreviewText(text: string, limit = WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT): string {
 	if (text.length <= limit) {
 		return text
@@ -74,10 +82,9 @@ function projectHistoricalRowForDisplay(message: ClineMessage): ClineMessage {
 		return message
 	}
 
-	// User prompts stay verbatim. The 120-char cheap preview is for command /
-	// tool / assistant payloads that Markdown would amplify; truncating the
-	// task header and every user_feedback row made the prompt unreadable.
-	if (isUserPromptDisplayMessage(message)) {
+	// User prompts and reasoning stay verbatim. The 120-char cheap preview is
+	// for command / tool / leftover payloads that Markdown would amplify.
+	if (isVerbatimDisplayMessage(message)) {
 		return message
 	}
 
@@ -351,6 +358,12 @@ export function projectCommandMessageForDisplay(message: ClineMessage): ClineMes
 		return message
 	}
 
+	// Live tail still runs this projector on every messageUpdated tick.
+	// User prompts and reasoning must not take the 8k / JSON / leftover cuts.
+	if (isVerbatimDisplayMessage(message)) {
+		return message
+	}
+
 	let next: ClineMessage = message
 
 	if (isCommandDisplayMessage(next) && next.text) {
@@ -368,7 +381,11 @@ export function projectCommandMessageForDisplay(message: ClineMessage): ClineMes
 		if (projectedText !== next.text) {
 			next = { ...next, text: projectedText }
 		}
-	} else if (next.text && (next.ask === "tool" || looksLikeJsonPayload(next.text))) {
+	} else if (
+		next.text &&
+		(next.ask === "tool" || looksLikeJsonPayload(next.text)) &&
+		!isVerbatimDisplayMessage(next)
+	) {
 		const projectedText = projectJsonTextForDisplay(next.text)
 		if (projectedText !== next.text) {
 			next = { ...next, text: projectedText }
@@ -376,18 +393,11 @@ export function projectCommandMessageForDisplay(message: ClineMessage): ClineMes
 	} else if (
 		next.text &&
 		next.text.length > WEBVIEW_TRANSCRIPT_TEXT_CHAR_LIMIT &&
-		!isUserPromptDisplayMessage(next)
+		!isVerbatimDisplayMessage(next)
 	) {
 		const projectedText = truncateDisplayOutput(next.text)
 		if (projectedText !== next.text) {
 			next = { ...next, text: projectedText }
-		}
-	}
-
-	if (next.reasoning && next.reasoning.length > WEBVIEW_TRANSCRIPT_TEXT_CHAR_LIMIT) {
-		const projectedReasoning = truncateDisplayOutput(next.reasoning)
-		if (projectedReasoning !== next.reasoning) {
-			next = { ...next, reasoning: projectedReasoning }
 		}
 	}
 
@@ -415,10 +425,11 @@ export function projectCommandExecutionStatusTextForDisplay(text: string): strin
 
 /**
  * Project UI transcripts for the webview as one continuous list. Historical
- * rows keep a cheap preview (not omitted, not paged). Command/tool/api_req
- * rows in the newest tail send an 8k preview, including the in-flight partial
- * command. Callers must not persist the returned array. Expand still loads
- * storage via requestCommandOutput.
+ * rows keep a cheap preview (not omitted, not paged) except user prompts and
+ * reasoning, which stay verbatim. Command/tool/api_req rows in the newest tail
+ * send an 8k preview, including the in-flight partial command. Callers must
+ * not persist the returned array. Expand still loads storage via
+ * requestCommandOutput.
  */
 export function projectClineMessagesForDisplay(messages: ClineMessage[]): ClineMessage[] {
 	return projectClineMessagesForDisplayWithMeta(messages).messages

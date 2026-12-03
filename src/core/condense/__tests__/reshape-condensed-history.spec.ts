@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import {
 	HOST_TASK_STATE_CLOSE,
 	HOST_TASK_STATE_OPEN,
+	extractHostTaskStateBlock,
 	reshapeCondensedApiHistory,
 	upsertHostTaskState,
 } from "../index"
@@ -61,7 +62,9 @@ describe("reshapeCondensedApiHistory", () => {
 		expect(lastUser.role).toBe("user")
 		expect(lastUser.content).toContain("latest keep-window user turn")
 		expect(lastUser.content).toContain(HOST_TASK_STATE_OPEN)
-		expect(lastUser.content).toContain("压缩后要连续进度")
+		expect(lastUser.content).toContain("reshape condensed API payload")
+		expect(lastUser.content).not.toContain("Newest user instruction:")
+		expect(lastUser.content).not.toContain("压缩后要连续进度")
 		expect(reshaped.find((message) => message.isSummary)?.content).not.toContain(HOST_TASK_STATE_OPEN)
 	})
 
@@ -107,6 +110,38 @@ describe("reshapeCondensedApiHistory", () => {
 		expect(reshaped[1].isSummary).toBe(true)
 		expect(reshaped[2].role).toBe("user")
 		expect(reshaped[2].content).toContain(HOST_TASK_STATE_OPEN)
+		expect(reshaped[2].content).not.toContain("Newest user instruction:")
+		expect(reshaped[2].content).toContain("reshape condensed API payload")
 		expect(reshaped[3].content).toBe("tool tail")
+	})
+
+	it("strips completed stacked keep-window clauses and keeps the brand-new remainder", () => {
+		const stackedHost = `${HOST_TASK_STATE_OPEN}
+- [x] 终端黑屏非唯一解（9.4.3 已可见回退，不重做）
+- [x] 去掉 reasoning 显示层省略（live 尾部不走 120 预览）
+- [-] 并行指令堆叠提示词按任务完成项剥离
+${HOST_TASK_STATE_CLOSE}`
+		const stacked =
+			"终端黑屏非唯一解（9.4.3 已可见回退，不重做）。去掉 reasoning 显示层省略（live 尾部不走 120 预览）。brand-new instruction about packaging 9.4.4"
+		const messages: ApiMessage[] = [
+			{ role: "user", content: "original stacked opening", ts: 1 },
+			{
+				role: "assistant",
+				content: upsertHostTaskState("Summary recap", stackedHost),
+				isSummary: true,
+				ts: 2,
+			},
+			{ role: "user", content: stacked, ts: 3 },
+		]
+
+		const reshaped = reshapeCondensedApiHistory(messages)
+		const lastUser = String(reshaped[reshaped.length - 1].content)
+		const { body, hostState: pinned } = extractHostTaskStateBlock(lastUser)
+		expect(body).toContain("brand-new instruction about packaging 9.4.4")
+		expect(body).not.toContain("终端黑屏非唯一解")
+		expect(body).not.toContain("去掉 reasoning 显示层省略")
+		expect(pinned).toContain(HOST_TASK_STATE_OPEN)
+		expect(pinned).toContain("- [x] 终端黑屏非唯一解")
+		expect(pinned).toContain("并行指令堆叠提示词按任务完成项剥离")
 	})
 })

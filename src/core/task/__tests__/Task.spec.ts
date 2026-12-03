@@ -2657,7 +2657,8 @@ describe("Queued message processing after condense", () => {
 		expect(JSON.stringify(history)).not.toContain("current_task_focus")
 		expect(history.some((message) => message.role === "user")).toBe(false)
 		expect(String(history[0].content)).toContain("current_task_state")
-		expect(String(history[0].content)).toContain("修复压缩后新拓展任务失焦并完成真实验收")
+		expect(String(history[0].content)).not.toContain("Newest user instruction:")
+		expect(String(history[0].content)).not.toContain("修复压缩后新拓展任务失焦并完成真实验收")
 		expect(String(history[0].content)).toContain("验证新的压缩聚焦")
 	})
 
@@ -2682,7 +2683,8 @@ describe("Queued message processing after condense", () => {
 		expect(result[0].isSummary).toBe(true)
 		expect(result.some((message) => String(message.content).includes("current_task_focus"))).toBe(false)
 		expect(String(result[0].content)).toContain("current_task_state")
-		expect(String(result[0].content)).toContain("continue the live EXTRA/task checklist")
+		expect(String(result[0].content)).not.toContain("Newest user instruction:")
+		expect(String(result[0].content)).not.toContain("continue the live EXTRA/task checklist")
 		expect(String(result[0].content)).toContain("do not roll progress back")
 	})
 
@@ -2715,6 +2717,8 @@ describe("Queued message processing after condense", () => {
 		const text = String(snapshot)
 		expect(text).toContain('<current_task_state authority="host">')
 		expect(text).toContain("Authoritative EXTRA/task file: EXTRA/task/A.md")
+		expect(text).not.toContain("Newest user instruction:")
+		expect(text).not.toContain("只认旧的任务清单 bug 修复")
 		// No double write: the in-memory todoList must not appear when the file exists
 		expect(text).not.toContain("in-memory mirror should not be serialized when file exists")
 		expect(text).not.toContain("Native checklist:")
@@ -2744,6 +2748,8 @@ describe("Queued message processing after condense", () => {
 		const text = String(snapshot)
 		expect(text).toContain("Native checklist:")
 		expect(text).toContain("内存兜底清单条目")
+		expect(text).not.toContain("Newest user instruction:")
+		expect(text).not.toContain("fallback focus")
 	})
 	// kilocode_change end
 
@@ -4590,7 +4596,7 @@ describe("Queued message processing after condense", () => {
 
 		await task.continueTaskFromUserMessage("interrupt with new work")
 
-		expect(setPending).toHaveBeenCalledWith("interrupt with new work", [])
+		expect(setPending).toHaveBeenCalledWith("interrupt with new work", [], undefined, task.taskId)
 		expect(cancelTask).toHaveBeenCalledTimes(1)
 		expect(saySpy).not.toHaveBeenCalled()
 		expect(initiateSpy).not.toHaveBeenCalled()
@@ -4655,7 +4661,7 @@ describe("Queued message processing after condense", () => {
 
 		await task.continueTaskFromUserMessage("continue while old loop unwinds")
 
-		expect(setPending).toHaveBeenCalledWith("continue while old loop unwinds", [])
+		expect(setPending).toHaveBeenCalledWith("continue while old loop unwinds", [], undefined, task.taskId)
 		expect(cancelTask).toHaveBeenCalledTimes(1)
 		expect(saySpy).not.toHaveBeenCalled()
 		expect(initiateSpy).not.toHaveBeenCalled()
@@ -4681,7 +4687,7 @@ describe("Queued message processing after condense", () => {
 
 		await task.continueTaskFromUserMessage("edited instruction", undefined, { kind: "edited_resend" })
 
-		expect(setPending).toHaveBeenCalledWith("edited instruction", [], { kind: "edited_resend" })
+		expect(setPending).toHaveBeenCalledWith("edited instruction", [], { kind: "edited_resend" }, task.taskId)
 		expect(cancelTask).toHaveBeenCalledTimes(1)
 	})
 
@@ -4743,7 +4749,7 @@ describe("Queued message processing after condense", () => {
 
 		expect(saySpy).toHaveBeenCalledTimes(1)
 		expect(initiateSpy).toHaveBeenCalledTimes(1)
-		expect(setPending).toHaveBeenCalledWith("second new instruction", [])
+		expect(setPending).toHaveBeenCalledWith("second new instruction", [], undefined, task.taskId)
 		expect(cancelTask).toHaveBeenCalledTimes(1)
 	})
 
@@ -4811,6 +4817,66 @@ describe("Queued message processing after condense", () => {
 		;(task as any).applyPendingApiConfiguration()
 
 		expect(task.apiConfiguration).toEqual(latestEdit)
+	})
+
+	it("does not classify a cancelled stream as retryable 5xx", () => {
+		const provider = createProvider()
+		const task = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "initial task",
+			startTask: false,
+			context: provider.context,
+		})
+		const abortError = new Error("aborted")
+		abortError.name = "AbortError"
+		const aborted = new AbortController()
+		aborted.abort()
+
+		expect((task as any).isNonRetryableCancelledStream(new Error("Request cancelled by user"))).toBe(true)
+		expect((task as any).isNonRetryableCancelledStream(abortError)).toBe(true)
+		expect((task as any).isNonRetryableCancelledStream(new Error("500 Internal Server Error"), aborted.signal)).toBe(
+			true,
+		)
+		expect((task as any).isNonRetryableCancelledStream(new Error("500 Internal Server Error"))).toBe(false)
+
+		task.abort = true
+		expect((task as any).isNonRetryableCancelledStream(new Error("500 Internal Server Error"))).toBe(true)
+	})
+
+	it("does not auto-retry a first-chunk abort as a 5xx", async () => {
+		const provider = createProvider()
+		provider.getState = vi.fn().mockResolvedValue({ autoApprovalEnabled: true })
+		const task = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "initial task",
+			startTask: false,
+			context: provider.context,
+		})
+		const createMessage = vi.fn().mockImplementation(async function* () {
+			throw new Error("Request cancelled by user")
+		})
+		;(task as any).api = {
+			getModel: vi.fn().mockReturnValue({
+				id: "test-model",
+				info: { contextWindow: 1000, maxTokens: 100, supportsPromptCache: false },
+			}),
+			countTokens: vi.fn().mockResolvedValue(50),
+			createMessage,
+		} as any
+		const askSpy = vi.spyOn(task, "ask")
+		const backoffSpy = vi.spyOn(task as any, "backoffAndAnnounce")
+
+		await expect(async () => {
+			for await (const _chunk of task.attemptApiRequest(0, { skipProviderRateLimit: true })) {
+				// Consume until the cancelled first chunk rejects.
+			}
+		}).rejects.toThrow("Request cancelled by user")
+
+		expect(createMessage).toHaveBeenCalledTimes(1)
+		expect(askSpy).not.toHaveBeenCalledWith("api_req_failed", expect.anything())
+		expect(backoffSpy).not.toHaveBeenCalled()
 	})
 
 	it("recovers first-chunk context overflow by reducing context before retrying", async () => {

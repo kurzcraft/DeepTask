@@ -1,4 +1,11 @@
-import { dispatchSubagentsTool, workspaceStatusTool, workspaceCreateTool, workspaceMergeTool } from "../ParallelTools"
+import {
+	dispatchSubagentsTool,
+	inheritOptionalString,
+	normalizeSubagentSpec,
+	workspaceStatusTool,
+	workspaceCreateTool,
+	workspaceMergeTool,
+} from "../ParallelTools"
 import { checkAutoApproval } from "../../auto-approval"
 
 const makeCallbacks = () => ({
@@ -44,6 +51,113 @@ describe("DispatchSubagentsTool", () => {
 
 	test("parseLegacy returns empty array for invalid JSON", () => {
 		expect(dispatchSubagentsTool.parseLegacy({ tasks: "not json" }).tasks).toEqual([])
+	})
+
+	test("inheritOptionalString treats JSON null and host-stringified null as inherit", () => {
+		expect(inheritOptionalString(null)).toBeUndefined()
+		expect(inheritOptionalString(undefined)).toBeUndefined()
+		expect(inheritOptionalString("")).toBeUndefined()
+		expect(inheritOptionalString("null")).toBeUndefined()
+		expect(inheritOptionalString("undefined")).toBeUndefined()
+		expect(inheritOptionalString(" code ")).toBe("code")
+	})
+
+	test("normalizeSubagentSpec maps strict-schema null inherit fields to undefined", () => {
+		expect(
+			normalizeSubagentSpec({
+				task: "read files",
+				label: null,
+				mode: "null",
+				provider_profile: null,
+				model_id: "undefined",
+				needs_workspace: null,
+				workspace: "",
+			}),
+		).toEqual({
+			task: "read files",
+			label: undefined,
+			mode: undefined,
+			provider_profile: undefined,
+			model_id: undefined,
+			needs_workspace: undefined,
+			workspace: undefined,
+		})
+	})
+
+	test("parseLegacy strips stringified null inherit fields", () => {
+		const params = dispatchSubagentsTool.parseLegacy({
+			tasks: JSON.stringify([
+				{
+					task: "inherit parent",
+					label: null,
+					mode: null,
+					provider_profile: "null",
+					model_id: null,
+					needs_workspace: null,
+					workspace: null,
+				},
+			]),
+		})
+		expect(params.tasks[0]).toMatchObject({
+			task: "inherit parent",
+			label: undefined,
+			mode: undefined,
+			provider_profile: undefined,
+			model_id: undefined,
+			needs_workspace: undefined,
+			workspace: undefined,
+		})
+	})
+
+	test("execute inherits parent provider/model when inherit fields are null", async () => {
+		const callbacks = makeCallbacks()
+		const provider = makeProvider({ agentSubagentDispatchEnabled: true })
+		provider.providerSettingsManager = {
+			listConfig: vi.fn(async () => {
+				throw new Error("must not load a profile when inheriting")
+			}),
+			getProfile: vi.fn(async () => {
+				throw new Error("must not load a profile when inheriting")
+			}),
+		}
+		provider.customModesManager = { getCustomModes: vi.fn(async () => []) }
+		provider.parallelManager = {
+			folderPathForPath: (cwd: string) => cwd,
+			spawn: vi.fn(() => ({ sessionId: "sa-inherit", done: Promise.resolve() })),
+			getSession: () => ({
+				info: { label: "inherit", status: "completed", result: "ok" },
+			}),
+			cancelChildrenOf: vi.fn(),
+			broadcast: vi.fn(async () => undefined),
+		}
+		await dispatchSubagentsTool.execute(
+			{
+				tasks: [
+					{
+						task: "inherit parent config",
+						label: null,
+						mode: null,
+						provider_profile: null,
+						model_id: null,
+						needs_workspace: false,
+						workspace: null,
+					},
+				],
+			},
+			makeTask(provider),
+			callbacks,
+		)
+		expect(provider.providerSettingsManager.listConfig).not.toHaveBeenCalled()
+		expect(provider.parallelManager.spawn).toHaveBeenCalledWith(
+			expect.anything(),
+			expect.objectContaining({
+				label: "subagent-1",
+				mode: undefined,
+				apiConfiguration: undefined,
+				providerProfileName: undefined,
+				sharedWorkspace: true,
+			}),
+		)
 	})
 
 	test("execute rejects an empty tasks list", async () => {
