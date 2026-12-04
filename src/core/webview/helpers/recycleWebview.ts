@@ -3,23 +3,26 @@
  * Decide whether a runtime-sensor payload should drop the renderer document.
  *
  * Rewriting `webview.html` is the only in-process way to drop the V8 arena
- * that `retainContextWhenHidden` otherwise keeps. Doing that while the panel
- * is visible flashes black, remounts React (empty input), and rehydrates
- * i18n as en→zh so the 90% banner dual-renders. Host defers the rewrite
- * until the panel is hidden; visible high-heap compact-in-place instead.
+ * that `retainContextWhenHidden` otherwise keeps. Compact-in-place cannot
+ * shrink `totalJSHeapSize`, so a visible panel that stays at ≥80% climbs
+ * to the 90% banner and then grays. 9.4.5 recycles at the banner even
+ * while visible; 80–89% still parks until hidden so a live chat does not
+ * flash. Recycle invalidates the host cursor and drops the document
+ * immediately — do not force-post into a dying/gray renderer. The next
+ * webviewDidLaunch rehydrates a compact tail, not the full transcript.
  *
  * Recycle when:
  *   - the document is dead (hydrated empty `#root`, or missing `#root`)
  *     even if visible — the UI is already gray
- *   - renderer heap percent ≥ 80 (ahead of the 90% banner), but only
- *     once hidden so the live panel stays continuous
+ *   - renderer heap percent ≥ 90 (MemoryWarningBanner) even if visible
+ *   - renderer heap percent ≥ 80, but only once hidden
  *
  * Do not recycle on boot/teardown kinds (`unhydrated`, `pagehide`, `unload`)
  * or they loop with the rewrite itself. Do not recycle `freeze`: it fires
  * when the panel is backgrounded, not when the UI is gray.
  *
- * Moderate used-heap (≥512MB) still compact in place. That cannot shrink
- * `totalJSHeapSize`; percent ≥80 takes the hard path once hidden.
+ * Moderate used-heap (≥512MB, percent still below 80) still compact in
+ * place. Storage and model I/O stay full.
  */
 export const WEBVIEW_RECYCLE_GRAY_KINDS = ["blank", "missing-root"] as const
 
@@ -29,6 +32,9 @@ export const WEBVIEW_RECYCLE_HEAP_MB = 512
 
 /** Match MemoryWarningBanner (90%) minus headroom so recycle fires first. */
 export const WEBVIEW_RECYCLE_HEAP_PERCENT = 80
+
+/** Same floor as MemoryWarningBanner. Visible panels recycle here. */
+export const WEBVIEW_RECYCLE_BANNER_PERCENT = 90
 
 function sensorKind(values?: Record<string, unknown>): string {
 	return typeof values?.kind === "string" ? values.kind : ""
@@ -101,6 +107,14 @@ export function shouldRecycleHeapFromSensor(values?: Record<string, unknown>): b
 	return percent !== undefined && percent >= WEBVIEW_RECYCLE_HEAP_PERCENT
 }
 
+export function shouldRecycleBannerHeapFromSensor(values?: Record<string, unknown>): boolean {
+	if (!shouldRecycleHeapFromSensor(values)) {
+		return false
+	}
+	const percent = sensorHeapPercent(values)
+	return percent !== undefined && percent >= WEBVIEW_RECYCLE_BANNER_PERCENT
+}
+
 export function shouldRecycleWebviewFromSensor(
 	values?: Record<string, unknown>,
 	panelVisible?: boolean,
@@ -110,6 +124,9 @@ export function shouldRecycleWebviewFromSensor(
 	}
 	if (!shouldRecycleHeapFromSensor(values)) {
 		return false
+	}
+	if (shouldRecycleBannerHeapFromSensor(values)) {
+		return true
 	}
 	if (isSensorWebviewHidden(values) || panelVisible === false) {
 		return true

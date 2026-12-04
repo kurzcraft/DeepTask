@@ -1,9 +1,11 @@
 // kilocode_change - new file
 import {
 	shouldCompactRendererFromSensor,
+	shouldRecycleBannerHeapFromSensor,
 	shouldRecycleDeadDocumentFromSensor,
 	shouldRecycleHeapFromSensor,
 	shouldRecycleWebviewFromSensor,
+	WEBVIEW_RECYCLE_BANNER_PERCENT,
 	WEBVIEW_RECYCLE_HEAP_MB,
 	WEBVIEW_RECYCLE_HEAP_PERCENT,
 } from "../recycleWebview"
@@ -25,7 +27,7 @@ describe("shouldRecycleWebviewFromSensor", () => {
 		expect(shouldRecycleWebviewFromSensor({ kind: "tick" })).toBe(false)
 	})
 
-	it("does not rewrite a visible live panel when renderer heap percent crosses the banner headroom", () => {
+	it("does not rewrite a visible live panel at 80–89% (banner headroom still parks)", () => {
 		expect(
 			shouldRecycleWebviewFromSensor({
 				kind: "tick",
@@ -51,6 +53,36 @@ describe("shouldRecycleWebviewFromSensor", () => {
 			kind: "tick",
 			webview: { heapPercent: WEBVIEW_RECYCLE_HEAP_PERCENT },
 		})).toBe(true)
+		expect(shouldRecycleBannerHeapFromSensor({
+			kind: "tick",
+			webview: { heapPercent: WEBVIEW_RECYCLE_HEAP_PERCENT },
+		})).toBe(false)
+	})
+
+	it("rewrites a visible live panel at the 90% banner so compact-in-place cannot climb into a gray screen", () => {
+		expect(
+			shouldRecycleWebviewFromSensor({
+				kind: "tick",
+				webview: { heapPercent: WEBVIEW_RECYCLE_BANNER_PERCENT },
+			}),
+		).toBe(true)
+		expect(
+			shouldRecycleWebviewFromSensor(
+				{
+					kind: "tick",
+					webview: { heapPercent: WEBVIEW_RECYCLE_BANNER_PERCENT },
+				},
+				true,
+			),
+		).toBe(true)
+		expect(shouldRecycleBannerHeapFromSensor({
+			kind: "tick",
+			webview: { heapPercent: WEBVIEW_RECYCLE_BANNER_PERCENT },
+		})).toBe(true)
+		expect(shouldCompactRendererFromSensor({
+			kind: "tick",
+			webview: { heapUsedMb: 800, heapPercent: WEBVIEW_RECYCLE_BANNER_PERCENT },
+		})).toBe(false)
 	})
 
 	it("recycles high-percent heap only after the panel is hidden", () => {
@@ -129,22 +161,28 @@ describe("shouldCompactRendererFromSensor", () => {
 		).toBe(false)
 	})
 
-	it("compacts a visible high-percent heap instead of rewriting html", () => {
+	it("compacts a visible 80–89% heap instead of rewriting html", () => {
 		expect(
 			shouldCompactRendererFromSensor({
 				kind: "tick",
-				webview: { heapUsedMb: 800, heapPercent: 90 },
+				webview: { heapUsedMb: 800, heapPercent: WEBVIEW_RECYCLE_HEAP_PERCENT },
 			}),
 		).toBe(true)
 		expect(
 			shouldCompactRendererFromSensor(
 				{
 					kind: "tick",
-					webview: { heapUsedMb: 800, heapPercent: 90 },
+					webview: { heapUsedMb: 800, heapPercent: WEBVIEW_RECYCLE_HEAP_PERCENT },
 				},
 				true,
 			),
 		).toBe(true)
+		expect(
+			shouldCompactRendererFromSensor({
+				kind: "tick",
+				webview: { heapUsedMb: 800, heapPercent: WEBVIEW_RECYCLE_BANNER_PERCENT },
+			}),
+		).toBe(false)
 	})
 
 	it("does not compact a dead document or a hidden high-percent heap that still needs a hard recycle", () => {

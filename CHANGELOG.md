@@ -1,5 +1,11 @@
 # Deeptask
 
+## 9.4.5
+
+### Patch Changes
+
+- Recycle a visible panel at the 90% MemoryWarningBanner immediately. 9.4.3 parked every ≥80% rewrite until hidden, so compact-in-place let a live chat climb past the banner and gray. 80–89% still parks until hidden so a live chat does not flash. Recycle invalidates the host cursor and drops `webview.html` without force-posting into the dying/gray document; the next `webviewDidLaunch` rehydrates a compact tail. Dead-document gray kinds still rewrite immediately. Used-heap ≥512MB with percent below 80 still compact in place. Storage and model I/O stay full. Falsification: a visible 90% panel still only parks; 80% still rewrites while visible; recycle posts into the dying document; launch rehydrates the full resident transcript.
+
 ## 9.4.4
 
 ### Patch Changes

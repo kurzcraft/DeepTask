@@ -6,6 +6,7 @@ import { CoalesceLatestWork } from "./helpers/coalesceLatestWork" // kilocode_ch
 import { clineMessagesSnapshotCursor, shouldPostClineMessages } from "./helpers/clineMessagesSnapshot" // kilocode_change
 import {
 	shouldCompactRendererFromSensor,
+	shouldRecycleBannerHeapFromSensor,
 	shouldRecycleDeadDocumentFromSensor,
 	shouldRecycleHeapFromSensor,
 	shouldRecycleWebviewFromSensor,
@@ -278,10 +279,13 @@ export class ClineProvider
 	 * Restart lasts because it destroys the V8 arena; long-run never does
 	 * (`retainContextWhenHidden`). Rewriting `webview.html` is the in-process
 	 * equivalent. Dead-document gray kinds take this path immediately. Heap
-	 * percent ≥80 parks until the panel is hidden so a live chat does not
-	 * flash black, wipe the input, or dual-render the 90% banner. Moderate
-	 * used-heap (≥512MB, percent still low) compact-in-place. Storage and
-	 * model I/O stay full.
+	 * percent ≥90 (MemoryWarningBanner) recycles even while visible — compact
+	 * in place cannot shrink `totalJSHeapSize`, so parking until hidden lets
+	 * a live chat climb past the banner and gray. 80–89% still parks until
+	 * hidden. Do not force-post into the dying/gray document; invalidate the
+	 * host cursor so webviewDidLaunch rehydrates a compact tail. Moderate
+	 * used-heap (≥512MB, percent still below 80) compact-in-place. Storage
+	 * and model I/O stay full. Composer draft survives via webview state.
 	 */
 	private webviewRecycleInFlight = false
 	private lastWebviewRecycleAt = 0
@@ -308,9 +312,12 @@ export class ClineProvider
 			return false
 		}
 		this.webviewRecycleInFlight = true
-		this.lastWebviewRecycleAt = now
-		this.pendingHiddenHeapRecycle = false
 		try {
+			// Invalidate the host cursor, then drop the document immediately.
+			// Force-posting into a 90% / gray renderer delays the rewrite and
+			// can keep the dead document. webviewDidLaunch force-posts the
+			// compact projector into the new document.
+			this.invalidatePostedClineMessagesCursor()
 			const html =
 				this.contextProxy.extensionMode === vscode.ExtensionMode.Development
 					? await this.getHMRHtmlContent(view.webview)
@@ -318,6 +325,8 @@ export class ClineProvider
 			this.isViewLaunched = false
 			this.invalidatePostedClineMessagesCursor()
 			view.webview.html = html
+			this.lastWebviewRecycleAt = Date.now()
+			this.pendingHiddenHeapRecycle = false
 			return true
 		} catch (error) {
 			this.log(
@@ -329,14 +338,14 @@ export class ClineProvider
 		}
 	}
 
-	private flushPendingHiddenHeapRecycle(): void {
+	private flushPendingHiddenHeapRecycle(): Promise<boolean> | undefined {
 		if (this.isWebviewPanelVisible()) {
-			return
+			return undefined
 		}
 		if (!this.pendingHiddenHeapRecycle) {
-			return
+			return undefined
 		}
-		void this.recycleWebviewDocument()
+		return this.recycleWebviewDocument()
 	}
 
 	/**
@@ -1048,7 +1057,8 @@ export class ClineProvider
 		const panelVisible = this.isWebviewPanelVisible()
 		if (shouldRecycleWebviewFromSensor(values, panelVisible)) {
 			void this.recycleWebviewDocument({
-				allowVisible: shouldRecycleDeadDocumentFromSensor(values),
+				allowVisible:
+					shouldRecycleDeadDocumentFromSensor(values) || shouldRecycleBannerHeapFromSensor(values),
 			})
 			return
 		}

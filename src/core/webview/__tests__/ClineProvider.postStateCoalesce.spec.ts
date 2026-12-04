@@ -473,11 +473,25 @@ describe("ClineProvider postStateToWebview coalesce", () => {
 	})
 
 	it("cools down so a second rewrite cannot loop with the recycle itself", async () => {
+		const postState = vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
 		vi.spyOn(provider as any, "getHtmlContent").mockResolvedValue("<html>recycled</html>")
 		;(provider as any).view = { webview: { html: "<html>stale</html>" }, visible: false }
 
 		expect(await provider.recycleWebviewDocument()).toBe(true)
+		expect(postState).not.toHaveBeenCalled()
 		expect(await provider.recycleWebviewDocument()).toBe(false)
+	})
+
+	it("drops a gray document without waiting on a compact snapshot post", async () => {
+		const postState = vi.spyOn(provider, "postStateToWebview").mockRejectedValue(new Error("compact snapshot failed"))
+		vi.spyOn(provider as any, "getHtmlContent").mockResolvedValue("<html>recycled</html>")
+		const view = { webview: { html: "<html>stale</html>" }, visible: false }
+		;(provider as any).view = view
+
+		expect(await provider.recycleWebviewDocument()).toBe(true)
+		expect(postState).not.toHaveBeenCalled()
+		expect(view.webview.html).toBe("<html>recycled</html>")
+		expect((provider as any).pendingHiddenHeapRecycle).toBe(false)
 	})
 
 	it("recycles the document from a blank sensor and ignores a later tick", async () => {
@@ -503,16 +517,17 @@ describe("ClineProvider postStateToWebview coalesce", () => {
 		expect(compact).toHaveBeenCalledTimes(1)
 	})
 
-	it("parks a visible high-percent heap and rewrites only after the panel hides", async () => {
+	it("parks a visible 80% heap and rewrites only after the panel hides", async () => {
 		const recycle = vi.spyOn(provider, "recycleWebviewDocument")
 		const compact = vi.spyOn(provider, "compactRendererInPlace").mockResolvedValue(true)
+		const postState = vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
 		vi.spyOn(provider as any, "getHtmlContent").mockResolvedValue("<html>recycled</html>")
 		const view = { webview: { html: "<html>live</html>" }, visible: true }
 		;(provider as any).view = view
 
 		provider.ingestRuntimeSensor({
 			kind: "tick",
-			webview: { heapUsedMb: 800, heapPercent: 90 },
+			webview: { heapUsedMb: 800, heapPercent: 80 },
 		})
 
 		expect(recycle).not.toHaveBeenCalled()
@@ -521,12 +536,35 @@ describe("ClineProvider postStateToWebview coalesce", () => {
 		expect((provider as any).pendingHiddenHeapRecycle).toBe(true)
 
 		view.visible = false
-		;(provider as any).flushPendingHiddenHeapRecycle()
-		await Promise.resolve()
+		await (provider as any).flushPendingHiddenHeapRecycle()
 
 		expect(recycle).toHaveBeenCalledTimes(1)
 		expect(view.webview.html).toBe("<html>recycled</html>")
 		expect((provider as any).pendingHiddenHeapRecycle).toBe(false)
+		expect(postState).not.toHaveBeenCalled()
+	})
+
+	it("rewrites a visible live panel at 90% without posting into the dying document", async () => {
+		const compact = vi.spyOn(provider, "compactRendererInPlace").mockResolvedValue(true)
+		const recycle = vi.spyOn(provider, "recycleWebviewDocument")
+		const postState = vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+		vi.spyOn(provider as any, "getHtmlContent").mockResolvedValue("<html>recycled</html>")
+		const view = { webview: { html: "<html>live</html>" }, visible: true }
+		;(provider as any).view = view
+		;(provider as any).isViewLaunched = true
+
+		provider.ingestRuntimeSensor({
+			kind: "tick",
+			webview: { heapUsedMb: 800, heapPercent: 90 },
+		})
+
+		expect(recycle).toHaveBeenCalledWith({ allowVisible: true })
+		await recycle.mock.results[0]!.value
+		expect(view.webview.html).toBe("<html>recycled</html>")
+		expect((provider as any).isViewLaunched).toBe(false)
+		expect(compact).not.toHaveBeenCalled()
+		expect((provider as any).pendingHiddenHeapRecycle).toBe(false)
+		expect(postState).not.toHaveBeenCalled()
 	})
 
 	it("rewrites webview.html when a hidden renderer heap percent crosses 80", async () => {
