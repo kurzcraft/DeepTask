@@ -10,7 +10,7 @@
 
 <p align="center">
   <strong>把跨小时、跨会话、持续变化的软件任务真正做完。</strong><br />
-  长时间运行不失控，随时补充意见不中断，自动执行与人工审查自由切换。
+  RSI 递归自我进化：无人干预时在本机硬件容量内不间断运行；随时补充意见不中断。
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.4.5</strong></a>
+  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.4.6</strong></a>
   ·
   <a href="#三分钟开始">快速开始</a>
   ·
@@ -35,7 +35,9 @@
   <a href="#架构与可信度">架构</a>
 </p>
 
-> **Deeptask 9.4.5** 可见面板到 90% MemoryWarningBanner 立刻硬回收文档。9.4.3 把 ≥80% 都停到隐藏才 rewrite，就地压缩让活聊天爬过横幅再灰屏。80–89% 仍停到隐藏，活聊天不闪。回收只作废宿主 cursor 并立刻丢掉 `webview.html`，不往濒死/灰文档 force-post；下次 `webviewDidLaunch` 从 compact 尾重水合。死文档仍立刻 rewrite。used-heap ≥512MB 且百分比低于 80 仍就地压缩。存储与模型 I/O 仍是全文。证伪：可见 90% 仍只停隐藏；80% 仍在可见时 rewrite；回收往濒死文档发快照；launch 重水合全量 transcript。
+> **Deeptask 9.4.6** 聊天主体是 head+tail，不是 4.8 万行连续列表。第 0 行保住任务身份，ChatView 不会落到空开始页。最新 64 行 8k 截断；省略的 api_req/condense 变成隐藏 metric stub。左轨点到投影外的刻度会请求 focus 窗口；流式 `messageUpdated` 不再把 resident 数组撑回去。存储与模型 I/O 仍是全文。证伪：长 wait-command 仍水合 4.8 万行；空 `messages` 不是开始页；点缺失刻度不请求窗口。
+>
+> **9.4.5** 可见面板到 90% MemoryWarningBanner 立刻硬回收文档。9.4.3 把 ≥80% 都停到隐藏才 rewrite，就地压缩让活聊天爬过横幅再灰屏。80–89% 仍停到隐藏，活聊天不闪。回收只作废宿主 cursor 并立刻丢掉 `webview.html`，不往濒死/灰文档 force-post；下次 `webviewDidLaunch` 从 compact 尾重水合。死文档仍立刻 rewrite。used-heap ≥512MB 且百分比低于 80 仍就地压缩。存储与模型 I/O 仍是全文。证伪：可见 90% 仍只停隐藏；80% 仍在可见时 rewrite；回收往濒死文档发快照；launch 重水合全量 transcript。
 >
 > **9.4.4** 压缩不再把历史用户提示词回注成 `Newest user instruction`。EXTRA/task 清单才是剩余需求：已完成 `[x]` 行是事实，不是活目标。Host 快照只继承 continuity anchor 与未完成清单行。用户提示词与 reasoning 在显示层保持全文。同配置切对话不再把 abort 报成 5xx。显式刷新保留输入草稿与 boot 语言。系统提示词与活工具一致。
 >
@@ -63,6 +65,9 @@
 | Agent 执行中又发现新要求             | 直接继续发送修改意见，最新反馈会成为新的工作焦点，而非等待旧任务结束         |
 | 需要中途换模型、换提供商或换配置     | Agent 可自动切换模式、提供商配置与模型，并在连通与上下文容量通过后原子落盘   |
 | 对话过长或需要隔天继续               | 自动压缩上下文，并用 `EXTRA/task/`、脚本和耐久日志恢复真实进度               |
+| 关窗、崩溃或任意事件后无人值守接续   | 对话里让 Agent 复制 `deeptask-self-wake` 做成 skill，挂守护或关掉服务        |
+| 对话过长要自动新开 sibling 接续      | Agent 用内置 `deeptask-new-conversation` 点左轨文件夹开 sibling，当前对话不停 |
+| 新对话要接上一次任务的真实状态       | Agent 用内置 `deeptask-history-view` 有界下载并读取前置任务历史，不灌整份 JSON |
 | 使用自建、代理或本地模型服务         | 通过 OpenAI Compatible 填写 endpoint、模型与 API Key，并检测或覆盖上下文窗口 |
 
 ## 为什么适合长程任务
@@ -103,6 +108,22 @@ Deeptask 9.2.0 之后，**Agent 能自己创建新模式、自己改写提示词
 
 理论上，除了“模型通过命令做不了的自身对话处理”（如工作区迁移与上下文压缩），其余一切都交给模型的命令执行、文件读写与 Git 工作区——模型甚至能改写 `~/.deeptask/` 配置目录本身。**这就是 Agent 界的 Minecraft：不是给你固定玩法，而是给你方块，让你自己搭。**
 
+### RSI：无人干预时在硬件容量内不间断递归自我进化
+
+Deeptask 的产品目标不是“多聊几轮”，而是 **RSI（Recursive Self-Improvement）基础设施**：Agent 在本机硬件容量内持续改代码、改提示词、改模式、跑验证，关窗或崩溃后仍能接上同一条工作流。压缩把开场请求收成 `Background context only`，活目标只留 host 任务状态与未完成 `EXTRA/task` 清单；可见面板到 90% 立刻硬回收文档，重水合只带 head+tail，不把 4.8 万行连续列表灌回渲染器。存储与模型 I/O 仍是全文。证伪：关窗后必须人手工开对话；90% 灰屏后任务身份丢失；压缩把历史提示词回注成新目标。
+
+### 任意触发都可以对话里做成 skill，并启停服务
+
+关窗自唤醒只是默认范本，不是唯一入口。直接对 Agent 说“全部窗口关掉后再激活这条对话”“训练收敛后拉起”“每 N 分钟巡检一次”，它会复制内置 [`deeptask-self-wake`](src/defaults/skills/deeptask-self-wake/SKILL.md)，改 `--on` / `--task-id` / `--workspace` / `--message`，用 `start` 挂守护、`stop` 关掉服务。稳定路径是 `deeptask.selectConversation` 按对话 ID 切左轨，再向 `#deeptask-chat-input` 发激活词。其他事件同理：文件锁、状态文件、进程退出，都可以做成另一条 skill。
+
+### 自动新开对话接续：点左轨文件夹开 sibling，不是切回旧聊天
+
+对话过长或需要另开一条干净上下文时，对 Agent 说“开新对话”“点左轨文件夹”“sibling 接续”。它用内置 [`deeptask-new-conversation`](src/defaults/skills/deeptask-new-conversation/SKILL.md) 调用 `deeptask.newConversation`，载荷与点击 [`parallel-rail-folder-name`](webview-ui/src/components/chat/ParallelConversations.tsx) 相同：在该文件夹主工作区开 sibling，当前对话不停。宿主实时读左轨活文件夹（精确路径 → 唯一文件夹名 → 当前对话 folder → cwd）。这不是自唤醒：自唤醒按对话 ID 切回已有聊天；OCR 点文件夹名、点折叠箭头、复制 `deeptask-self-wake` 改 `--task-id` 都不是这条路径。新对话再用 `deeptask-history-view` 有界读前置任务。
+
+### 跨对话接续：Agent 自己下载并读取前置任务历史
+
+新对话不会假装记得上一场。系统提示词注入 `HISTORY CONVERSATION LOOKUP`：Agent 必须用内置 [`deeptask-history-view`](src/defaults/skills/deeptask-history-view/SKILL.md) 搜索 `taskHistory.json`、有界抽出 `ui_messages.json` 转录，读前置任务的详细状态再动手。禁止把整份会话 JSON 读进主会话。清单、脚本、耐久日志在 `EXTRA/`；历史对话在磁盘。跨会话记忆是文件协议，不是聊天窗口里的无限 token。
+
 ### 执行中持续纠偏，让任务跟随真实需求变化
 
 任务运行时仍可发送新要求。Deeptask 会把反馈识别为扩展、修订或替换目标，保留已经真实完成的部分，并把最新指令锚定为后续工作和上下文压缩的焦点。完成后继续提出需求，也会建立新的工作轮次，而不是重复旧结论。
@@ -113,9 +134,9 @@ Deeptask 9.2.0 之后，**Agent 能自己创建新模式、自己改写提示词
 
 [查看执行中修正与任务扩展教程](./docs/deeptask/guides/USER_GUIDE.md#在执行中持续修正)
 
-### 长对话连续完整历史，不靠分页换页
+### 长对话 head+tail，不靠分页换页
 
-聊天主体是一条连续 Virtuoso 列表，覆盖全部已保存行，滚动位置接续。64 行滑窗换页会把人钉到错误一端，等于一次跳几十行，因此已拆除。内存靠有界虚拟化、历史行 120 字预览、最新 64 行 8k 截断和最多 4 张图；磁盘与模型 I/O 仍是全文。左侧用户消息轨道是轻量全历史索引（`ts` + 位置 + 截断预览），点击刻度在同一列表内跳转，而不是再取一页。
+聊天主体是 head（第 0 行任务身份）+ 最新 64 行 tail 的 Virtuoso 列表，中间省略；空 `messages` 才是开始页。64 行滑窗换页会把人钉到错误一端，因此已拆除。内存靠有界虚拟化、历史行 120 字预览、最新 64 行 8k 截断和最多 4 张图；磁盘与模型 I/O 仍是全文。左侧用户消息轨道是轻量全历史索引（`ts` + 位置 + 截断预览）；点到投影外的刻度会请求 focus 窗口，而不是自动滑窗换页。
 
 ### EXTRA 把对话变成可恢复的工程现场
 
@@ -185,17 +206,17 @@ Deeptask 选择寄生在 VSCodium 里而不是做成独立软件，是刻意为�
 
 ## 三分钟开始
 
-1. 从 [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest) 下载 `deeptask-9.4.5.vsix`。
+1. 从 [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest) 下载 `deeptask-9.4.6.vsix`。
 2. 安装到 VSCodium：
 
     ```bash
-    codium --install-extension ./deeptask-9.4.5.vsix --force
+    codium --install-extension ./deeptask-9.4.6.vsix --force
     ```
 
     或安装到 VS Code：
 
     ```bash
-    code --install-extension ./deeptask-9.4.5.vsix --force
+    code --install-extension ./deeptask-9.4.6.vsix --force
     ```
 
 3. 打开 Deeptask 设置，选择 **OpenAI Compatible**，填写 API Base URL、API Key 和模型 ID。

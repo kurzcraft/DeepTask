@@ -2133,6 +2133,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			if (localIndex >= 0) {
 				setHighlightedMessageIndex(localIndex)
 				scrollToPinnedMessage("auto")
+			} else {
+				// Head+tail omits the middle. Request a focus window; the
+				// next snapshot keeps this ts so scrollToPinnedMessage can land.
+				vscode.postMessage({ type: "requestTranscriptPage", messageTs: ts })
 			}
 
 			if (highlightClearTimerRef.current) {

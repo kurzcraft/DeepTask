@@ -56,7 +56,7 @@ export interface ExtensionStateContextType extends ExtensionState {
 	// The host may omit clineMessages on incremental state posts. The webview
 	// slice always keeps an array so ChatView never sees undefined.
 	clineMessages: ClineMessage[]
-	// kilocode_change: omitted-row count from host compact projection (0 = continuous list).
+	// kilocode_change: omitted-row count from compact projection (0 = live continuous list).
 	clineMessagesTombstoned?: number
 	userMessageRail?: Array<{ ts: number; index: number; preview: string }>
 	transcriptLength?: number
@@ -285,7 +285,7 @@ export interface ExtensionMessageSlice {
 	clineMessages: ClineMessage[]
 	parallelSessionMessages?: Record<string, ClineMessage[]>
 	// kilocode_change start: bounded transcript diagnostics
-	/** Rows omitted by host compact projection (0 = continuous list). */
+	/** Rows omitted by compact projection (0 = live continuous list). */
 	clineMessagesTombstoned?: number
 	userMessageRail?: Array<{ ts: number; index: number; preview: string }>
 	transcriptLength?: number
@@ -475,7 +475,6 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 	// identity or the memoized settings context value.
 	const [clineMessages, setClineMessages] = useState<ClineMessage[]>([])
 	const [parallelSessionMessages, setParallelSessionMessages] = useState<Record<string, ClineMessage[]>>({})
-	const [hostTombstonedCount, setHostTombstonedCount] = useState<number | undefined>(undefined)
 	const [userMessageRail, setUserMessageRail] = useState<Array<{ ts: number; index: number; preview: string }>>([])
 	const [transcriptLength, setTranscriptLength] = useState<number | undefined>(undefined)
 	// kilocode_change end
@@ -540,10 +539,9 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 					// the host transcript cursor is unchanged. Do not treat a missing
 					// field as an empty conversation.
 					if (newState.clineMessages !== undefined) {
-						// Compact the resident transcript to row 0 + stubs + tail.
-						// Host already omitted historical rows; this also bounds
-						// messageUpdated appends that would otherwise grow the array.
-						setHostTombstonedCount(newState.clineMessagesTombstoned)
+						// Live posts keep the continuous cheap-previewed list.
+						// Recycle / in-place compact send omittedHint > 0 so the
+						// projector omits the middle until the next live snapshot.
 						setClineMessages(
 							boundTranscriptProjector.project(newState.clineMessages, newState.clineMessagesTombstoned),
 						)
@@ -586,15 +584,17 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 					break
 				}
 				case "compactRenderer": {
-					// Heap-pressure compact: re-project the resident transcript
-					// without rewriting webview.html. Identity-stable rows stay
-					// mounted so the panel does not flash.
-					setClineMessages((prevMessages) => boundTranscriptProjector.project(prevMessages))
+					// Heap-pressure compact: omit the middle in the resident
+					// transcript without rewriting webview.html. Identity-stable
+					// tail rows stay mounted so the panel does not flash.
+					setClineMessages((prevMessages) =>
+						boundTranscriptProjector.project(prevMessages, undefined, true),
+					)
 					setParallelSessionMessages((prevMessages) =>
 						Object.fromEntries(
 							Object.entries(prevMessages).map(([sessionId, list]) => [
 								sessionId,
-								getParallelProjector(sessionId).project(list),
+								getParallelProjector(sessionId).project(list, undefined, true),
 							]),
 						),
 					)
@@ -839,12 +839,12 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 		() => ({
 			clineMessages,
 			parallelSessionMessages,
-			// Prefer the host omitted-row count (0 for the continuous list).
-			clineMessagesTombstoned: hostTombstonedCount ?? boundTranscriptProjector.tombstonedCount,
+			// Projector already folds the host omittedHint plus streaming omits.
+			clineMessagesTombstoned: boundTranscriptProjector.tombstonedCount,
 			userMessageRail,
 			transcriptLength,
 		}),
-		[clineMessages, parallelSessionMessages, hostTombstonedCount, userMessageRail, transcriptLength],
+		[clineMessages, parallelSessionMessages, userMessageRail, transcriptLength],
 	)
 
 	const contextValue = useMemo<ExtensionSettingsContextType>(

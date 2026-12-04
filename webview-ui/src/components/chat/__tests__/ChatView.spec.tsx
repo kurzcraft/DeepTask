@@ -510,7 +510,7 @@ describe("ChatView - streaming output following", () => {
 		expect(mockVirtuosoScrollTo).toHaveBeenCalledTimes(1)
 	})
 
-	it("jumps a rail tick inside the continuous list without requesting a sliding page", async () => {
+	it("jumps a rail tick already in the projected list without requesting a focus window", async () => {
 		const result = renderChatView()
 		mockPostMessage({
 			clineMessages: [
@@ -546,7 +546,35 @@ describe("ChatView - streaming output following", () => {
 		expect(latestVirtuosoProps.data?.map((message) => message.ts)).toEqual([10, 11, 90])
 	})
 
-	it("keeps the continuous list when the active task changes", async () => {
+	it("requests a focus window when a rail tick is outside the projected list", async () => {
+		const result = renderChatView()
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: 1, text: "Active task" },
+				{ type: "say", say: "text", ts: 90, text: "live tail" },
+			],
+			userMessageRail: [
+				{ ts: 10, index: 1, preview: "first question" },
+				{ ts: 50, index: 40, preview: "later question" },
+			],
+			transcriptLength: 90,
+			clineMessagesTombstoned: 88,
+		})
+		await waitFor(() => expect(result.getByTestId("user-message-rail")).toBeInTheDocument())
+		expect(result.getByTestId("transcript-collapsed-banner")).toHaveAttribute("data-collapsed-count", "88")
+		expect(latestVirtuosoProps.data?.map((message) => message.ts)).toEqual([90])
+
+		vi.mocked(vscode.postMessage).mockClear()
+		mockVirtuosoScrollToIndex.mockClear()
+		fireEvent.click(result.getAllByTestId("user-message-rail-tick")[0])
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "requestTranscriptPage",
+			messageTs: 10,
+		})
+		expect(mockVirtuosoScrollToIndex).not.toHaveBeenCalled()
+	})
+
+	it("replaces the projected list when the active task changes", async () => {
 		const result = renderChatView()
 		mockPostMessage({
 			clineMessages: [

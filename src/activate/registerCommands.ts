@@ -20,6 +20,7 @@ import { t } from "../i18n"
 import { getAppUrl } from "@roo-code/types" // kilocode_change
 import { generateTerminalCommand } from "../utils/terminalCommandGenerator" // kilocode_change
 import { AgentManagerProvider } from "../core/kilocode/agent-manager/AgentManagerProvider" // kilocode_change
+import { resolveRailFolderPath } from "./resolveRailFolder" // kilocode_change: live left-rail folder click
 
 /**
  * Helper to get the visible ClineProvider instance or log if not found.
@@ -307,6 +308,50 @@ const getCommandsMap = ({ context, outputChannel }: RegisterCommandOptions): Rec
 			})
 		} catch (error) {
 			outputChannel.appendLine(`Error in selectConversation: ${error}`)
+		}
+	},
+	newConversation: async (folderHint?: string) => {
+		try {
+			await vscode.commands.executeCommand(`${ClineProvider.sideBarId}.focus`)
+			await delay(100)
+			let visibleProvider = getVisibleProviderOrLog(outputChannel)
+			if (!visibleProvider) {
+				const tabProvider = await openClineInNewTab({ context, outputChannel })
+				await delay(100)
+				visibleProvider = tabProvider
+			}
+			if (!visibleProvider) {
+				return
+			}
+			const manager = visibleProvider.parallelManager
+			const folders = await manager.getFolders()
+			const currentTask = visibleProvider.getCurrentTask()
+			const currentBound = currentTask ? manager.conversationForSession(currentTask.taskId) : undefined
+			const hint = typeof folderHint === "string" ? folderHint.trim() : ""
+			const folderPath = resolveRailFolderPath(folders, hint, {
+				folderPath: currentBound?.folderPath,
+				cwd: currentTask?.cwd ?? visibleProvider.cwd,
+			})
+			if (!folderPath) {
+				outputChannel.appendLine(
+					hint
+						? `newConversation: no live left-rail folder matches ${hint}`
+						: "newConversation: no live left-rail folder (parallel-rail-folder-name)",
+				)
+				return
+			}
+			// Same payload as clicking data-testid="parallel-rail-folder-name".
+			const { webviewMessageHandler } = await import("../core/webview/webviewMessageHandler")
+			await webviewMessageHandler(visibleProvider, {
+				type: "parallel.newConversation",
+				values: { folderPath, workspacePath: folderPath },
+			})
+			visibleProvider.postMessageToWebview({
+				type: "action",
+				action: "focusChatInput",
+			})
+		} catch (error) {
+			outputChannel.appendLine(`Error in newConversation: ${error}`)
 		}
 	},
 	generateTerminalCommand: async () => await generateTerminalCommand({ outputChannel, context }), // kilocode_change

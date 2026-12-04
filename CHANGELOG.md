@@ -1,5 +1,12 @@
 # Deeptask
 
+## 9.4.6
+
+### Patch Changes
+
+- Post a true head+tail chat, not a 48k continuous list. Row 0 stays so ChatView does not fall through to the empty start page. Newest 64 rows stay 8k-truncated. Omitted api_req/condense rows become hidden metric stubs. A rail tick outside the projected list requests a focus window; streaming `messageUpdated` no longer grows the resident array back. Storage and model I/O stay full. Falsification: a long wait-command chat still hydrates 48k rows; empty `messages` is not the start page; jumping a missing rail tick does not request a window.
+- Ship `deeptask-new-conversation` as a bundled skill. Agents open a sibling chat with `deeptask.newConversation` / `vscode://deeptask.deeptask/newConversation?folder=`, the same payload as clicking `parallel-rail-folder-name`. The host resolves the live left-rail folder at click time (exact `data-folder-path` → unique name → current conversation folder → cwd). This is not self-wake: self-wake uses `deeptask.selectConversation` by id. First launch seeds `~/.deeptask/skills/deeptask-new-conversation/` and never overwrites a user copy. Falsification: OCR-clicking the folder name; clicking the chevron; copying `deeptask-self-wake` and changing `--task-id`.
+
 ## 9.4.5
 
 ### Patch Changes

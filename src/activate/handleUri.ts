@@ -17,6 +17,14 @@ export const handleUri = async (uri: vscode.Uri) => {
 		return
 	}
 
+	// kilocode_change start: same as clicking data-testid="parallel-rail-folder-name".
+	if (path === "/newConversation" || path === "/newChat") {
+		const folder =
+			query.get("folder") ?? query.get("folderPath") ?? query.get("path") ?? query.get("name") ?? ""
+		await vscode.commands.executeCommand(`${Package.name}.newConversation`, folder)
+		return
+	}
+
 	// kilocode_change start: Handle /kilocode/chat path specially - it needs to open the extension first
 	// before we can get a provider instance
 	if (path === "/kilocode/chat") {

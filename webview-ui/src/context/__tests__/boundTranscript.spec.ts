@@ -3,6 +3,7 @@ import type { ClineMessage } from "@roo-code/types"
 import { describe, expect, it } from "vitest"
 
 import {
+	BOUND_TRANSCRIPT_FOCUS_RADIUS,
 	BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT,
 	BOUND_TRANSCRIPT_IMAGE_ROWS,
 	BOUND_TRANSCRIPT_TAIL,
@@ -28,6 +29,7 @@ describe("createBoundTranscriptProjector", () => {
 		expect(BOUND_TRANSCRIPT_TAIL).toBe(64)
 		expect(BOUND_TRANSCRIPT_IMAGE_ROWS).toBe(4)
 		expect(BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT).toBe(120)
+		expect(BOUND_TRANSCRIPT_FOCUS_RADIUS).toBe(32)
 	})
 
 	it("returns the input untouched when no images need stripping", () => {
@@ -38,22 +40,35 @@ describe("createBoundTranscriptProjector", () => {
 		expect(projector.tombstonedCount).toBe(0)
 	})
 
-	it("keeps every historical row in one continuous list", () => {
+	it("keeps a continuous cheap-previewed list by default so the UI does not fold history", () => {
 		const projector = createBoundTranscriptProjector(10, 4)
 		const messages = bulk(30)
 		const out = projector.project(messages)
 
 		expect(out).toHaveLength(30)
-		expect(out).not.toBe(messages)
-		expect((out[0] as { webviewTombstone?: boolean }).webviewTombstone).toBeUndefined()
 		expect(out[0]).toBe(messages[0])
 		expect(out[0]!.text).toHaveLength(2000)
 		expect(out[1]!.text!.length).toBeLessThanOrEqual(BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
-		expect(out[29]).toBe(messages[29])
+		expect(out.some((row) => row.ts === 2)).toBe(true)
 		expect(projector.tombstonedCount).toBe(0)
 	})
 
-	it("does not fold historical api_req rows into prefix stubs", () => {
+	it("omits the middle of a long list when compact is requested", () => {
+		const projector = createBoundTranscriptProjector(10, 4)
+		const messages = bulk(30)
+		const out = projector.project(messages, undefined, true)
+
+		expect(out).toHaveLength(11)
+		expect(out[0]).toBe(messages[0])
+		expect(out[0]!.ts).toBe(1)
+		expect(out[0]!.text).toHaveLength(2000)
+		expect(out.slice(1).map((row) => row.ts)).toEqual([21, 22, 23, 24, 25, 26, 27, 28, 29, 30])
+		expect(out.some((row) => row.ts === 2)).toBe(false)
+		expect((out[0] as { webviewTombstone?: boolean }).webviewTombstone).toBeUndefined()
+		expect(projector.tombstonedCount).toBe(19)
+	})
+
+	it("keeps omitted api_req rows as hidden metric stubs", () => {
 		const projector = createBoundTranscriptProjector(4, 2)
 		const taskRow = { ts: 1, type: "say", say: "text", text: "do the thing" } as ClineMessage
 		const apiReq = {
@@ -63,13 +78,15 @@ describe("createBoundTranscriptProjector", () => {
 			text: JSON.stringify({ tokensIn: 100, tokensOut: 50, cost: 0.5 }),
 		} as ClineMessage
 		const messages = [taskRow, apiReq, ...bulk(10, 3)]
-		const out = projector.project(messages)
-		expect(out).toHaveLength(12)
-		expect((out[1] as { webviewTombstone?: boolean }).webviewTombstone).toBeUndefined()
+		const out = projector.project(messages, undefined, true)
+		expect(out).toHaveLength(6)
+		expect(out[1]!.say).toBe("api_req_started")
+		expect((out[1] as { webviewTombstone?: boolean }).webviewTombstone).toBe(true)
 		expect(JSON.parse(out[1]!.text!)).toMatchObject({ tokensIn: 100, tokensOut: 50, cost: 0.5 })
+		expect(projector.tombstonedCount).toBe(7)
 	})
 
-	it("does not fold historical condense rows into prefix stubs", () => {
+	it("keeps omitted condense rows as hidden metric stubs", () => {
 		const projector = createBoundTranscriptProjector(4, 2)
 		const taskRow = { ts: 1, type: "say", say: "text", text: "do the thing" } as ClineMessage
 		const condense = {
@@ -80,29 +97,32 @@ describe("createBoundTranscriptProjector", () => {
 			contextCondense: { cost: 0.25, newContextTokens: 1200, summary: "keep cost, drop summary" },
 		} as unknown as ClineMessage
 		const messages = [taskRow, condense, ...bulk(10, 3)]
-		const out = projector.project(messages)
-		expect(out).toHaveLength(12)
-		expect((out[1] as { webviewTombstone?: boolean }).webviewTombstone).toBeUndefined()
+		const out = projector.project(messages, undefined, true)
+		expect(out).toHaveLength(6)
+		expect((out[1] as { webviewTombstone?: boolean }).webviewTombstone).toBe(true)
 		expect(out[1]!.say).toBe("condense_context")
 		expect(out[1]!.text!.length).toBeLessThanOrEqual(BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
 		expect(out[1]!.contextCondense?.summary).toBe("")
 		expect(condense.text).toContain("long summary")
 	})
 
-	it("cheap-previews rows that have left the verbatim tail", () => {
-		const projector = createBoundTranscriptProjector(10, 4)
-		const messages = bulk(30)
-		const out = projector.project(messages)
-		expect(out[0]).toBe(messages[0])
-		expect(out[0]!.text).toHaveLength(2000)
-		for (let i = 1; i < 20; i++) {
-			expect(out[i]!.text!.length).toBeLessThanOrEqual(BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
-			expect(out[i]!.text).toMatch(/^payload-\d+-/)
-		}
-		for (let i = 20; i < 30; i++) {
-			expect(out[i]).toBe(messages[i])
-			expect(out[i]!.text!.length).toBe(2000)
-		}
+	it("keeps a host focus window that already fits the radius", () => {
+		const projector = createBoundTranscriptProjector(4, 2, 5, 2)
+		const compact = [msg(1), msg(8), msg(9), msg(10), ...bulk(4, 20)]
+		const out = projector.project(compact, 12)
+		expect(out.map((row) => row.ts)).toEqual([1, 8, 9, 10, 20, 21, 22, 23])
+		expect(out[1]!.text!.length).toBeLessThanOrEqual(BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
+		expect(projector.tombstonedCount).toBe(12)
+	})
+
+	it("does not treat a 48k unprojected snapshot as a focus window", () => {
+		const projector = createBoundTranscriptProjector(10, 4, 4, 2)
+		const messages = bulk(80)
+		const out = projector.project(messages, 0, true)
+		expect(out).toHaveLength(11)
+		expect(out[0]!.ts).toBe(1)
+		expect(out[1]!.ts).toBe(71)
+		expect(projector.tombstonedCount).toBe(69)
 	})
 
 	it("keeps historical and live-tail reasoning verbatim", () => {
@@ -122,7 +142,7 @@ describe("createBoundTranscriptProjector", () => {
 			partial: true,
 		} as ClineMessage
 		const messages = [historical, ...bulk(29, 2), live]
-		const out = projector.project(messages)
+		const out = projector.project(messages, undefined, true)
 
 		expect(out[0]).toBe(historical)
 		expect(out[0]!.text).toBe(thinking)
@@ -136,91 +156,84 @@ describe("createBoundTranscriptProjector", () => {
 		const prompt = "leading-user-prompt-".padEnd(BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 80, "x")
 		const historical = { ts: 1, type: "say", say: "text", text: prompt } as ClineMessage
 		const messages = [historical, ...bulk(29, 2)]
-		const out = projector.project(messages)
+		const out = projector.project(messages, undefined, true)
 
 		expect(out[0]).toBe(historical)
 		expect(out[0]!.text).toBe(prompt)
 		expect(out[0]!.text!.endsWith("…")).toBe(false)
-		expect(out[1]!.text!.length).toBeLessThanOrEqual(BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
-		expect(out[1]!.text!.endsWith("…")).toBe(true)
+		expect(out).toHaveLength(11)
+		expect(out[1]!.ts).toBe(21)
 	})
 
-	it("keeps compacted-row identity across messageUpdated appends", () => {
+	it("omits the row that just left the tail across compact messageUpdated appends", () => {
 		const projector = createBoundTranscriptProjector(10, 4)
-		const first = projector.project(bulk(30))
-		const appended = [...first, msg(31)]
-		const second = projector.project(appended)
-		expect(second).toHaveLength(first.length + 1)
-		// Already-compacted historical rows keep identity. The one row that
-		// just left the tail is cloned once; the new tail row is the append.
-		for (let i = 0; i < 20; i++) {
-			expect(second[i]).toBe(first[i])
-		}
-		expect(second[20]!.text!.length).toBeLessThanOrEqual(BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
-		expect(second[second.length - 1]).toBe(appended[appended.length - 1])
-	})
-
-	it("does not drop rows on a single messageUpdated append", () => {
-		const projector = createBoundTranscriptProjector(10, 4)
-		const first = projector.project(bulk(30))
-		expect(first).toHaveLength(30)
+		const first = projector.project(bulk(30), undefined, true)
+		expect(first.map((row) => row.ts)).toEqual([1, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30])
 		const second = projector.project([...first, msg(31)])
-		expect(second).toHaveLength(31)
-		expect(second.map((row) => row.ts)).toEqual([...first.map((row) => row.ts), 31])
+		expect(second.map((row) => row.ts)).toEqual([1, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31])
+		expect(second[0]).toBe(first[0])
+		for (let i = 2; i < first.length; i++) {
+			expect(second[i - 1]).toBe(first[i])
+		}
+		expect(second[second.length - 1]!.ts).toBe(31)
+		expect(projector.tombstonedCount).toBe(20)
 	})
 
-	it("honors the host omittedHint for the collapse banner across streaming appends", () => {
-		const projector = createBoundTranscriptProjector(10, 4)
-		const compact = projector.project(bulk(30), 0)
-		expect(projector.tombstonedCount).toBe(0)
+	it("adds host omittedHint to streaming omits for the collapse banner", () => {
+		// Radius 2 → focusMax 5. 19 middle rows are not a host focus window.
+		const projector = createBoundTranscriptProjector(10, 4, 4, 2)
+		const compact = projector.project(bulk(30), 0, true)
+		expect(compact).toHaveLength(11)
+		expect(projector.tombstonedCount).toBe(19)
 		projector.project([...compact, msg(31)])
-		expect(projector.tombstonedCount).toBe(0)
+		expect(projector.tombstonedCount).toBe(20)
+	})
+
+	it("keeps a compact host snapshot's omittedHint when nothing else drops", () => {
+		const projector = createBoundTranscriptProjector(10, 4)
+		const compact = [msg(1), ...bulk(10, 21)]
+		const out = projector.project(compact, 19)
+		expect(out).toHaveLength(11)
+		expect(projector.tombstonedCount).toBe(19)
 	})
 
 	it("resets on task switch (new head)", () => {
 		const projector = createBoundTranscriptProjector(10, 4)
-		projector.project(bulk(30, 1))
+		projector.project(bulk(30, 1), undefined, true)
 		const nextTask = bulk(5, 1000)
 		const out = projector.project(nextTask)
 		expect(out).toBe(nextTask)
+		expect(projector.tombstonedCount).toBe(0)
 	})
 
 	it("resets on rewind to a shorter prefix", () => {
 		const projector = createBoundTranscriptProjector(10, 4)
-		projector.project(bulk(30, 1))
+		projector.project(bulk(30, 1), undefined, true)
 		const rewound = bulk(5, 1)
 		const out = projector.project(rewound)
 		expect(out).toBe(rewound)
 	})
 
-	it("never drops row 0 from a long continuous list", () => {
+	it("never drops row 0 from a long list", () => {
 		const projector = createBoundTranscriptProjector(10, 4)
 		const messages = bulk(500, 1)
-		const out = projector.project(messages)
-		expect(out).toHaveLength(500)
+		const out = projector.project(messages, undefined, true)
+		expect(out).toHaveLength(11)
 		expect(out[0]!.ts).toBe(messages[0]!.ts)
 		expect(out[0]).toBe(messages[0])
 		expect(out[0]!.text).toHaveLength(2000)
 		expect((out[0] as { webviewTombstone?: boolean }).webviewTombstone).toBeUndefined()
-		expect(projector.tombstonedCount).toBe(0)
+		expect(projector.tombstonedCount).toBe(489)
 	})
 
 	// kilocode_change start: image budget within the verbatim window
 	it("keeps images only on the newest IMAGE_ROWS image-bearing rows", () => {
 		const projector = createBoundTranscriptProjector(10, 4, 5)
-		// Continuous list keeps every row; the image budget still caps blobs at 5.
 		const messages = [...bulk(2), ...Array.from({ length: 60 }, (_, i) => imgMsg(3 + i))]
-		const out = projector.project(messages)
+		const out = projector.project(messages, undefined, true)
+		expect(out).toHaveLength(11)
 		const withImages = out.filter((m) => (m as { images?: unknown }).images !== undefined)
-		const stripped = out.filter((m) => (m as { webviewImagesStripped?: boolean }).webviewImagesStripped === true)
 		expect(withImages.length).toBeLessThanOrEqual(5)
-		expect(stripped.length).toBeGreaterThan(0)
-		// Stripped rows keep their text so the row still renders meaningfully.
-		for (const row of stripped) {
-			expect(row.text).toContain("payload-")
-			expect((row as { images?: unknown }).images).toBeUndefined()
-		}
-		// Tombstoned rows are excluded from the image budget entirely.
 		const tombstonedWithImages = out.filter(
 			(m) =>
 				(m as { webviewTombstone?: boolean }).webviewTombstone === true &&
@@ -229,22 +242,18 @@ describe("createBoundTranscriptProjector", () => {
 		expect(tombstonedWithImages).toHaveLength(0)
 	})
 
-	it("historical image rows compact text and drop blobs in one clone", () => {
+	it("drops historical image rows instead of keeping cheap-preview clones", () => {
 		const projector = createBoundTranscriptProjector(10, 4, 5)
 		const messages = [...bulk(2), ...Array.from({ length: 40 }, (_, i) => imgMsg(3 + i))]
-		const out = projector.project(messages)
-		// 42 rows, tail 10 → first 32 are historical. Leading say:text stays verbatim.
+		const out = projector.project(messages, undefined, true)
+		expect(out).toHaveLength(11)
 		expect(out[0]).toBe(messages[0])
 		expect(out[0]!.text).toHaveLength(2000)
-		for (let i = 1; i < 32; i++) {
-			expect(out[i]!.text!.length).toBeLessThanOrEqual(BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
-			expect((out[i] as { images?: unknown }).images).toBeUndefined()
-		}
+		expect(out[1]!.ts).toBe(33)
 		expect(out.filter((m) => (m as { images?: unknown }).images !== undefined)).toHaveLength(5)
-		// Cache keys on the clone, not the source: re-projecting the projected
-		// list must not rebuild historical rows (that rebuild would pin source).
 		const again = projector.project(out)
-		for (let i = 0; i < 32; i++) {
+		expect(again).toHaveLength(11)
+		for (let i = 0; i < out.length; i++) {
 			expect(again[i]).toBe(out[i])
 		}
 	})
@@ -252,33 +261,27 @@ describe("createBoundTranscriptProjector", () => {
 	it("image-strip clones keep stable identity across messageUpdated appends", () => {
 		const projector = createBoundTranscriptProjector(10, 4, 5)
 		const base = [...bulk(2), ...Array.from({ length: 40 }, (_, i) => imgMsg(3 + i))]
-		const first = projector.project(base)
-		const appended = [...first, imgMsg(43)]
-		const second = projector.project(appended)
+		const first = projector.project(base, undefined, true)
+		const second = projector.project([...first, imgMsg(43)])
+		expect(second).toHaveLength(11)
+		expect(second[0]).toBe(first[0])
 		let changed = 0
-		for (let i = 0; i < first.length; i++) {
-			if (second[i] !== first[i]) {
+		for (let i = 2; i < first.length; i++) {
+			if (second[i - 1] !== first[i]) {
 				changed++
-				const textCompacted =
-					second[i]!.text!.length <= BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1
-				const imagesDropped =
-					(second[i] as { images?: unknown }).images === undefined &&
-					(first[i] as { images?: unknown }).images !== undefined
-				// Tail-exit cheap-previews; image-budget-exit drops the blob.
-				expect(textCompacted || imagesDropped).toBe(true)
+				expect((second[i - 1] as { images?: unknown }).images).toBeUndefined()
+				expect((first[i] as { images?: unknown }).images).toBeDefined()
 			}
 		}
-		// At most the row leaving the verbatim tail and the row leaving the image budget.
-		expect(changed).toBeLessThanOrEqual(2)
-		for (let i = 0; i < 20; i++) {
-			expect(second[i]).toBe(first[i])
-		}
+		// The row leaving the image budget is cloned once; the rest keep identity.
+		expect(changed).toBeLessThanOrEqual(1)
+		expect(second.filter((m) => (m as { images?: unknown }).images !== undefined).length).toBeLessThanOrEqual(5)
 	})
 
 	it("re-strips images when messageUpdated replaces an older row in place", () => {
 		const projector = createBoundTranscriptProjector(10, 4, 5)
 		const messages = Array.from({ length: 12 }, (_, i) => imgMsg(1 + i))
-		const first = projector.project(messages)
+		const first = projector.project(messages, undefined, true)
 		const stripped = first.find((m) => (m as { webviewImagesStripped?: boolean }).webviewImagesStripped === true)
 		expect(stripped).toBeDefined()
 
@@ -293,8 +296,8 @@ describe("createBoundTranscriptProjector", () => {
 		expect(second.filter((m) => (m as { images?: unknown }).images !== undefined).length).toBeLessThanOrEqual(5)
 	})
 
-	it("applies the image budget on a short continuous list", () => {
-		const projector = createBoundTranscriptProjector(10, 4, 5)
+	it("applies the image budget on a short list", () => {
+		const projector = createBoundTranscriptProjector(20, 4, 5)
 		const messages = Array.from({ length: 12 }, (_, i) => imgMsg(1 + i))
 		const out = projector.project(messages)
 		const withImages = out.filter((m) => (m as { images?: unknown }).images !== undefined)

@@ -597,10 +597,10 @@ export type ExtensionState = Pick<
 	// cursor is unchanged; the webview keeps its existing slice.
 	clineMessages?: ClineMessage[]
 	/**
-	 * kilocode_change: rows omitted by host compact projection. Continuous
-	 * history keeps every row, so this is 0. Kept so the collapse banner stays
-	 * correct if a future bound reintroduces omission. Omitted on incremental
-	 * posts that skip clineMessages.
+	 * kilocode_change: rows omitted by recycle / in-place compact (head +
+	 * live tail + hidden metric stubs). 0 on the live continuous list.
+	 * The collapse banner uses this count. Omitted on incremental posts
+	 * that skip clineMessages.
 	 */
 	clineMessagesTombstoned?: number
 	/**
@@ -1024,6 +1024,7 @@ export interface WebviewMessage {
 		| "reviewScopeSelected" // kilocode_change: Review mode scope selection
 		| "runtimeSensor" // kilocode_change: gray-panel runtime sensor
 		| "requestCommandOutput" // kilocode_change: fetch full stored command output by ts
+		| "requestTranscriptPage" // kilocode_change: jump a rail tick outside the live tail
 	text?: string
 	archived?: boolean // kilocode_change: archive/unarchive target for parallel sidebar items
 	suggestionLength?: number // kilocode_change: Length of accepted suggestion for telemetry

@@ -267,6 +267,8 @@ export class ClineProvider
 	private lastPostedClineMessagesCursor: string | undefined
 	private readonly stateSnapshotWork = new CoalesceLatestWork((force) => this.flushStateToWebview(force))
 	private readonly incrementalImageOmitter = new IncrementalImageOmitter()
+	/** Display-only: jumped rail tick outside the live tail. Recycle/task-switch clears it. */
+	private transcriptFocusTs: number | undefined
 
 	/** Abort/overwrite must not let a later omit post keep a stale webview transcript. */
 	public invalidatePostedClineMessagesCursor(): void {
@@ -274,23 +276,36 @@ export class ClineProvider
 		this.incrementalImageOmitter.invalidate()
 	}
 
+	/** Jump a rail tick outside the live tail: next snapshot keeps a focus window. */
+	public async focusTranscriptTimestamp(ts: number | undefined): Promise<void> {
+		this.transcriptFocusTs = typeof ts === "number" && Number.isFinite(ts) ? ts : undefined
+		this.invalidatePostedClineMessagesCursor()
+		await this.postStateToWebview({ force: true })
+	}
+
 	/**
 	 * Drop the renderer document and rehydrate from the compact host snapshot.
-	 * Restart lasts because it destroys the V8 arena; long-run never does
-	 * (`retainContextWhenHidden`). Rewriting `webview.html` is the in-process
-	 * equivalent. Dead-document gray kinds take this path immediately. Heap
-	 * percent ≥90 (MemoryWarningBanner) recycles even while visible — compact
-	 * in place cannot shrink `totalJSHeapSize`, so parking until hidden lets
-	 * a live chat climb past the banner and gray. 80–89% still parks until
-	 * hidden. Do not force-post into the dying/gray document; invalidate the
-	 * host cursor so webviewDidLaunch rehydrates a compact tail. Moderate
-	 * used-heap (≥512MB, percent still below 80) compact-in-place. Storage
-	 * and model I/O stay full. Composer draft survives via webview state.
+	 * Live display keeps the continuous cheap-previewed list (no collapse
+	 * banner). Recycle / in-place compact stick omitMiddle until the next
+	 * task switch so a 48k-row snapshot cannot JSON.parse on the new
+	 * document. Restart lasts because it destroys the V8 arena; long-run
+	 * never does (`retainContextWhenHidden`). Rewriting `webview.html` is
+	 * the in-process equivalent. Dead-document gray kinds take this path
+	 * immediately. Heap percent ≥90 (MemoryWarningBanner) recycles even
+	 * while visible — compact in place cannot shrink `totalJSHeapSize`, so
+	 * parking until hidden lets a live chat climb past the banner and gray.
+	 * 80–89% still parks until hidden. Do not force-post into the dying/gray
+	 * document; invalidate the host cursor so webviewDidLaunch rehydrates a
+	 * compact tail. Moderate used-heap (≥512MB, percent still below 80)
+	 * compact-in-place. Storage and model I/O stay full. Composer draft
+	 * survives via webview state.
 	 */
 	private webviewRecycleInFlight = false
 	private lastWebviewRecycleAt = 0
 	private lastWebviewCompactAt = 0
 	private pendingHiddenHeapRecycle = false
+	/** Recycle / in-place compact: next snapshots omit the middle until task switch. */
+	private omitMiddleOnPost = false
 	private static readonly WEBVIEW_RECYCLE_COOLDOWN_MS = 30_000
 	private static readonly WEBVIEW_COMPACT_COOLDOWN_MS = 30_000
 
@@ -316,7 +331,10 @@ export class ClineProvider
 			// Invalidate the host cursor, then drop the document immediately.
 			// Force-posting into a 90% / gray renderer delays the rewrite and
 			// can keep the dead document. webviewDidLaunch force-posts the
-			// compact projector into the new document.
+			// compact projector into the new document. Drop any jump window so
+			// rehydration stays a true head+tail, not a 48k-row snapshot.
+			this.transcriptFocusTs = undefined
+			this.omitMiddleOnPost = true
 			this.invalidatePostedClineMessagesCursor()
 			const html =
 				this.contextProxy.extensionMode === vscode.ExtensionMode.Development
@@ -351,6 +369,7 @@ export class ClineProvider
 	/**
 		* Keep the live document. Force the next snapshot through the compact
 		* projector so historical rows/images drop without unmounting React.
+		* Sticks until the next task switch; live posts otherwise keep history.
 		*/
 	public async compactRendererInPlace(): Promise<boolean> {
 		const now = Date.now()
@@ -358,6 +377,7 @@ export class ClineProvider
 			return false
 		}
 		this.lastWebviewCompactAt = now
+		this.omitMiddleOnPost = true
 		this.invalidatePostedClineMessagesCursor()
 		await this.postStateToWebview({ force: true })
 		await this.postMessageToWebview({ type: "compactRenderer" })
@@ -3998,7 +4018,11 @@ export class ClineProvider
 							}
 						}
 						const stored = this.getFocusedChatTask()?.clineMessages || []
-						const projected = projectClineMessagesForDisplayWithMeta(stored)
+						const projected = projectClineMessagesForDisplayWithMeta(
+							stored,
+							this.transcriptFocusTs,
+							this.omitMiddleOnPost,
+						)
 						return {
 							clineMessages: projected.messages,
 							clineMessagesTombstoned: projected.tombstonedCount,
@@ -4854,6 +4878,8 @@ export class ClineProvider
 
 	// kilocode_change start: parallel conversations
 	public async focusTask(taskId: string): Promise<void> {
+		this.transcriptFocusTs = undefined
+		this.omitMiddleOnPost = false
 		let index = this.clineStack.findIndex((task) => task.taskId === taskId || task.subagent?.sessionId === taskId)
 		if (index === -1) {
 			const live = this.parallelManager?.getSession?.(taskId)?.task
@@ -5477,6 +5503,8 @@ export class ClineProvider
 	// Clear the current task without treating it as a subtask.
 	// This is used when the user cancels a task that is not a subtask.
 	public async clearTask(): Promise<void> {
+		this.transcriptFocusTs = undefined
+		this.omitMiddleOnPost = false
 		if (this.clineStack.length > 0) {
 			const task = this.clineStack[this.clineStack.length - 1]
 			console.log(`[clearTask] clearing task ${task.taskId}.${task.instanceId}`)

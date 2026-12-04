@@ -9,7 +9,8 @@
  * while visible; 80–89% still parks until hidden so a live chat does not
  * flash. Recycle invalidates the host cursor and drops the document
  * immediately — do not force-post into a dying/gray renderer. The next
- * webviewDidLaunch rehydrates a compact tail, not the full transcript.
+ * webviewDidLaunch rehydrates a compact tail, not the live continuous list.
+ * Live display otherwise keeps every cheap-previewed row (no collapse banner).
  *
  * Recycle when:
  *   - the document is dead (hydrated empty `#root`, or missing `#root`)

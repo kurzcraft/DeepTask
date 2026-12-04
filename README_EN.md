@@ -10,7 +10,7 @@
 
 <p align="center">
   <strong>Finish software work that runs for hours, spans sessions, and keeps changing.</strong><br />
-  Long-running execution stays visible, feedback stays actionable, and automation never removes your control.
+  RSI: unattended recursive self-improvement inside this machine's hardware budget; feedback never requires stopping the run.
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>Download Deeptask 9.4.5</strong></a>
+  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>Download Deeptask 9.4.6</strong></a>
   ·
   <a href="#start-in-three-minutes">Quick Start</a>
   ·
@@ -35,7 +35,9 @@
   <a href="#architecture-and-trust">Architecture</a>
 </p>
 
-> **Deeptask 9.4.5** recycles a visible panel at the 90% MemoryWarningBanner immediately. 9.4.3 parked every ≥80% rewrite until hidden, so compact-in-place let a live chat climb past the banner and gray. 80–89% still parks until hidden so a live chat does not flash. Recycle invalidates the host cursor and drops `webview.html` without force-posting into the dying/gray document; the next `webviewDidLaunch` rehydrates a compact tail. Dead documents still rewrite immediately. Used-heap ≥512MB with percent below 80 still compact in place. Storage and model I/O stay full. Falsification: a visible 90% panel still only parks; 80% still rewrites while visible; recycle posts into the dying document; launch rehydrates the full resident transcript.
+> **Deeptask 9.4.6** posts a true head+tail chat, not a 48k continuous list. Row 0 keeps task identity so ChatView does not fall through to the empty start page. Newest 64 rows stay 8k-truncated; omitted api_req/condense rows become hidden metric stubs. A rail tick outside the projected list requests a focus window; streaming `messageUpdated` no longer grows the resident array back. Storage and model I/O stay full. Falsification: a long wait-command chat still hydrates 48k rows; empty `messages` is not the start page; jumping a missing rail tick does not request a window.
+>
+> **9.4.5** recycles a visible panel at the 90% MemoryWarningBanner immediately. 9.4.3 parked every ≥80% rewrite until hidden, so compact-in-place let a live chat climb past the banner and gray. 80–89% still parks until hidden so a live chat does not flash. Recycle invalidates the host cursor and drops `webview.html` without force-posting into the dying/gray document; the next `webviewDidLaunch` rehydrates a compact tail. Dead documents still rewrite immediately. Used-heap ≥512MB with percent below 80 still compact in place. Storage and model I/O stay full. Falsification: a visible 90% panel still only parks; 80% still rewrites while visible; recycle posts into the dying document; launch rehydrates the full resident transcript.
 >
 > **9.4.4** condensation no longer recopies historical user prompts as `Newest user instruction`. The EXTRA/task checklist is the remaining-requirements record: completed `[x]` rows stay facts, not live targets. Host snapshots inherit the continuity anchor plus unfinished checklist rows. User prompts and reasoning stay verbatim. Switching chats on the same provider no longer reports abort as 5xx. Explicit refresh keeps the composer draft and boot language. System prompts match the live tools.
 >
@@ -65,6 +67,9 @@
 | Discover a new requirement while the Agent is working    | Send the correction immediately; the latest feedback becomes the active focus                 |
 | Switch mode, provider, or model mid-task                 | Let the Agent auto-switch agent mode, provider profiles, and models after connectivity checks |
 | Continue tomorrow or after the conversation becomes long | Condense context and restore real state from `EXTRA/task/`, scripts, logs, and Git            |
+| Resume unattended after close, crash, or any other event | Ask the Agent in chat to copy `deeptask-self-wake` into a skill, then start or stop the daemon |
+| A long chat must auto-open a sibling continuation        | The Agent uses bundled `deeptask-new-conversation` to click the left-rail folder and open a sibling; the current chat keeps running |
+| A new chat must inherit the previous task's real state   | The Agent uses bundled `deeptask-history-view` to download and read a bounded prior transcript, never the whole JSON |
 | Use a hosted proxy, gateway, or local model              | Configure an OpenAI-compatible endpoint and detect or override its context window             |
 
 ## Built for long-running work
@@ -105,6 +110,22 @@ Since 9.2.0, **the agent can create its own modes, rewrite its own prompts, orch
 
 In theory, apart from "the model's own conversation handling that commands cannot do" (workspace migration and context condensation), everything else is delegated to the model's command execution, file I/O, and the Git workspace — the model can even rewrite the `~/.deeptask/` config directory itself. **This is Minecraft for the agent world: not a fixed gameplay, but blocks you assemble yourself.**
 
+### RSI: unattended recursive self-improvement inside this machine's hardware budget
+
+Deeptask is RSI infrastructure, not a longer chat. The agent keeps rewriting code, prompts, and modes, then verifying, without a human in the loop, as long as this machine still has heap, disk, and tokens. Condensation stubs the opening request as `Background context only`; live targets stay in host task state and unfinished `EXTRA/task` rows. A visible panel at 90% recycles immediately and rehydrates head+tail, not a 48k continuous list. Storage and model I/O stay full. Falsification: a closed window requires a human to reopen the chat; a 90% gray panel loses task identity; condensation recopies historical prompts as the new objective.
+
+### Any trigger can become a skill in chat, then start or stop the service
+
+Window-close wake is only the default template. Tell the agent "relaunch this chat after every window is gone", "wake when training converges", or "patrol every N minutes": it copies bundled [`deeptask-self-wake`](src/defaults/skills/deeptask-self-wake/SKILL.md), changes `--on` / `--task-id` / `--workspace` / `--message`, then `start`s a daemon or `stop`s it. The stable path is `deeptask.selectConversation` by conversation ID, then an activation phrase into `#deeptask-chat-input`. File locks, status files, and process exits become other skills the same way.
+
+### Auto-open a sibling continuation: click the left-rail folder, do not switch back to the old chat
+
+When a conversation is too long or needs a clean context, tell the agent "open a new conversation", "click the folder name on the rail", or "sibling continuation". It uses bundled [`deeptask-new-conversation`](src/defaults/skills/deeptask-new-conversation/SKILL.md) to call `deeptask.newConversation`, the same payload as clicking [`parallel-rail-folder-name`](webview-ui/src/components/chat/ParallelConversations.tsx): a sibling opens in that folder's main workspace and the current chat keeps running. The host reads live left-rail folders in order (exact path → unique folder name → current conversation folder → cwd). This is not self-wake: self-wake switches back to an existing chat by ID. OCR-clicking the folder name, clicking the chevron, or copying `deeptask-self-wake` and changing `--task-id` are not this path. The new chat then uses `deeptask-history-view` for a bounded prior-task read.
+
+### Cross-chat continuation: the agent downloads and reads prior task history itself
+
+A new conversation does not pretend to remember the last one. System prompts inject `HISTORY CONVERSATION LOOKUP`: the agent must use bundled [`deeptask-history-view`](src/defaults/skills/deeptask-history-view/SKILL.md) to search `taskHistory.json` and extract a bounded `ui_messages.json` transcript before it acts. Dumping whole conversation JSON into the main session is forbidden. Checklists, scripts, and durable logs live in `EXTRA/`; past chats live on disk. Cross-session memory is a file protocol, not unlimited tokens in the chat window.
+
 ### Correct a running task as the real requirement changes
 
 You can send new instructions while the task is active. Deeptask registers the feedback as an extension, revision, or replacement objective, preserves genuinely completed work, and anchors subsequent execution and context condensation on the newest requirement. Feedback sent after completion creates a new work turn instead of repeating the previous conclusion.
@@ -115,9 +136,9 @@ This produces an engineering form of near-infinite continuity: a task can evolve
 
 [Learn how to correct and extend active work](./docs/deeptask/guides/USER_GUIDE_EN.md#correct-the-task-while-it-runs)
 
-### Continuous full-history chat, not sliding pages
+### Head+tail chat, not sliding pages
 
-The chat body is one continuous Virtuoso list of every saved row, so scroll position stays continuous. 64-row sliding pages pinned people to the wrong end of the window — a jump of dozens of rows — and are gone. Memory stays bounded by virtualization, 120-char historical previews, 8k truncation on the newest 64 rows, and a 4-image cap; storage and model I/O stay full. The left user-message rail is a light full-history index (`ts` + placement + capped preview); clicking a tick jumps inside the same list instead of fetching another page.
+The chat body is a Virtuoso list of the head (row 0, task identity) plus the newest 64-row tail; the middle is omitted. Empty `messages` is the start page. 64-row sliding pages pinned people to the wrong end of the window and are gone. Memory stays bounded by virtualization, 120-char historical previews, 8k truncation on the newest 64 rows, and a 4-image cap; storage and model I/O stay full. The left user-message rail is a light full-history index (`ts` + placement + capped preview); a tick outside the projected list requests a focus window instead of auto-paging.
 
 ### EXTRA turns a conversation into a recoverable workspace
 
@@ -190,17 +211,17 @@ Apart from "the model's own conversation handling that commands cannot do" (work
 
 ## Start in three minutes
 
-1. Download `deeptask-9.4.5.vsix` from [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest).
+1. Download `deeptask-9.4.6.vsix` from [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest).
 2. Install in VSCodium:
 
     ```bash
-    codium --install-extension ./deeptask-9.4.5.vsix --force
+    codium --install-extension ./deeptask-9.4.6.vsix --force
     ```
 
     Or install in VS Code:
 
     ```bash
-    code --install-extension ./deeptask-9.4.5.vsix --force
+    code --install-extension ./deeptask-9.4.6.vsix --force
     ```
 
 3. Open Deeptask settings, select **OpenAI Compatible**, and enter the API base URL, API key, and model ID.

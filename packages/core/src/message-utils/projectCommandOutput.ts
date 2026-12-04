@@ -12,20 +12,21 @@ const COMMAND_OUTPUT_DISPLAY_MARKER = (omitted: number) =>
 	`\n… [truncated ${omitted} chars, expand to load full output] …\n`
 
 /**
- * Host-side IPC bound. 9.3.4 still posted a 16k-row tombstone array; JSON.parse
- * of that plus an unvirtualized Markdown tree gray-screened the renderer.
- * 9.3.6 then omitted everything outside a 64-row sliding page — continuous
- * scroll position broke. Keep every row in order so Virtuoso can virtualize a
- * single list. Newest WEBVIEW_TRANSCRIPT_DISPLAY_TAIL rows stay 8k-truncated
- * except user prompts and reasoning, which stay verbatim; older rows keep a
- * cheap preview so a 13k-row / 22MB snapshot stays under 3MB of IPC JSON.
+ * Host-side IPC bound. Live display keeps a continuous list (cheap-preview
+ * historical rows, image budget, 8k command tail) so ChatView does not fold
+ * the middle behind a collapse banner. Recycle / in-place compact still pass
+ * omitMiddle=true: row 0, newest WEBVIEW_TRANSCRIPT_DISPLAY_TAIL, hidden
+ * metric stubs for omitted api_req/condense rows. A 48k-row / 13MB Scientist
+ * snapshot must not JSON.parse on recycle. Jumping a rail tick outside a
+ * compact tail requests a focus window; do not auto-page on scroll.
  * Images cap at WEBVIEW_TRANSCRIPT_IMAGE_ROWS. Storage and model I/O stay full.
  */
 export const WEBVIEW_TRANSCRIPT_DISPLAY_TAIL = 64
 export const WEBVIEW_TRANSCRIPT_IMAGE_ROWS = 4
-/** Cheap preview for rows older than the verbatim tail. Sized so 13k rows of
- *  field text stay under the 3MB IPC budget without dropping the list. */
+/** Cheap preview for omitted metric stubs (api_req / condense). */
 export const WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT = 120
+/** Rows kept on each side of a jumped timestamp outside the live tail. */
+export const WEBVIEW_TRANSCRIPT_FOCUS_RADIUS = 32
 /** Display-only cap for tool / leftover text inside the tail. */
 export const WEBVIEW_TRANSCRIPT_TEXT_CHAR_LIMIT = COMMAND_OUTPUT_DISPLAY_CHAR_LIMIT
 /** Preview budget for the left-rail user-message index (not ChatRow text). */
@@ -133,33 +134,101 @@ function projectHistoricalRowForDisplay(message: ClineMessage, isLeading = false
 	return next
 }
 
+function isMetricStubSource(message: ClineMessage): boolean {
+	if (message.type === "say") {
+		return message.say === "api_req_started" || message.say === "condense_context"
+	}
+	return false
+}
+
+function metricStubForDisplay(message: ClineMessage): ClineMessage {
+	const projected = projectHistoricalRowForDisplay(message, false)
+	const clone: Record<string, unknown> = { ...projected, webviewTombstone: true }
+	delete clone.images
+	return clone as ClineMessage
+}
+
+function focusRangeForDisplay(
+	messages: ClineMessage[],
+	focusTs: number | undefined,
+	tailStart: number,
+	radius: number,
+): { from: number; to: number } | undefined {
+	if (typeof focusTs !== "number") {
+		return undefined
+	}
+	const idx = messages.findIndex((message) => message.ts === focusTs)
+	if (idx <= 0 || idx >= tailStart) {
+		return undefined
+	}
+	return {
+		from: Math.max(1, idx - radius),
+		to: Math.min(tailStart, idx + radius + 1),
+	}
+}
+
 function compactTranscriptForDisplay(
 	messages: ClineMessage[],
 	tail: number,
+	focusTs?: number,
+	omitMiddle = false,
 ): { messages: ClineMessage[]; tombstonedCount: number; changed: boolean } {
 	if (messages.length <= tail) {
 		return { messages, tombstonedCount: 0, changed: false }
 	}
 
-	const start = messages.length - tail
-	let changed = false
-	const next = new Array<ClineMessage>(messages.length)
-	for (let i = 0; i < messages.length; i++) {
-		const message = messages[i]!
-		if (i < start) {
-			const projected = projectHistoricalRowForDisplay(message, i === 0)
-			next[i] = projected
-			if (projected !== message) {
-				changed = true
+	const tailStart = messages.length - tail
+	if (!omitMiddle) {
+		let changed = false
+		const next = new Array<ClineMessage>(messages.length)
+		for (let i = 0; i < messages.length; i++) {
+			const message = messages[i]!
+			if (i < tailStart) {
+				const projected = projectHistoricalRowForDisplay(message, i === 0)
+				next[i] = projected
+				if (projected !== message) {
+					changed = true
+				}
+			} else {
+				next[i] = message
 			}
-		} else {
-			next[i] = message
+		}
+		return {
+			messages: changed ? next : messages,
+			tombstonedCount: 0,
+			changed,
 		}
 	}
+
+	// Head (task identity) + live tail. Shorter lists still keep row 0 so
+	// ChatView does not treat a missing head as the empty start page.
+	const focus = focusRangeForDisplay(messages, focusTs, tailStart, WEBVIEW_TRANSCRIPT_FOCUS_RADIUS)
+	const next: ClineMessage[] = [messages[0]!]
+	let omitted = 0
+	let stubs = 0
+
+	for (let i = 1; i < tailStart; i++) {
+		const message = messages[i]!
+		if (focus && i >= focus.from && i < focus.to) {
+			next.push(projectHistoricalRowForDisplay(message, false))
+			continue
+		}
+		if (isMetricStubSource(message)) {
+			next.push(metricStubForDisplay(message))
+			stubs++
+			continue
+		}
+		omitted++
+	}
+
+	for (let i = tailStart; i < messages.length; i++) {
+		next.push(messages[i]!)
+	}
+
 	return {
-		messages: changed ? next : messages,
-		tombstonedCount: 0,
-		changed,
+		messages: next,
+		tombstonedCount: omitted + stubs,
+		changed: true,
 	}
 }
 
@@ -231,29 +300,36 @@ export function projectUserMessageRailIndex(messages: readonly ClineMessage[]): 
 }
 
 /**
- * Keep every row in order for Virtuoso. Rows older than the newest
- * WEBVIEW_TRANSCRIPT_DISPLAY_TAIL keep a cheap preview so a 13k-row / 22MB
- * snapshot stays under 3MB of IPC JSON. Image blobs are capped to the newest
- * WEBVIEW_TRANSCRIPT_IMAGE_ROWS. Storage and model I/O stay full.
+ * Bound display projection. Default keeps every row (cheap-preview historical
+ * payloads, image budget) so the UI can scroll the full transcript. Pass
+ * omitMiddle=true for recycle / in-place compact: row 0 stays so ChatView
+ * does not fall through to the empty start page; newest
+ * WEBVIEW_TRANSCRIPT_DISPLAY_TAIL rows stay 8k-truncated; omitted
+ * api_req/condense rows become hidden metric stubs. A jumped timestamp may
+ * keep a cheap-previewed focus window. Storage and model I/O stay full.
  */
 export function projectTranscriptBoundForDisplay(
 	messages: ClineMessage[],
 	tail = WEBVIEW_TRANSCRIPT_DISPLAY_TAIL,
 	imageRows = WEBVIEW_TRANSCRIPT_IMAGE_ROWS,
+	focusTs?: number,
+	omitMiddle = false,
 ): ClineMessage[] {
-	return projectTranscriptBoundForDisplayWithMeta(messages, tail, imageRows).messages
+	return projectTranscriptBoundForDisplayWithMeta(messages, tail, imageRows, focusTs, omitMiddle).messages
 }
 
 export function projectTranscriptBoundForDisplayWithMeta(
 	messages: ClineMessage[],
 	tail = WEBVIEW_TRANSCRIPT_DISPLAY_TAIL,
 	imageRows = WEBVIEW_TRANSCRIPT_IMAGE_ROWS,
+	focusTs?: number,
+	omitMiddle = false,
 ): { messages: ClineMessage[]; tombstonedCount: number } {
 	if (messages.length === 0) {
 		return { messages, tombstonedCount: 0 }
 	}
 
-	const compacted = compactTranscriptForDisplay(messages, tail)
+	const compacted = compactTranscriptForDisplay(messages, tail, focusTs, omitMiddle)
 	const imaged = applyImageBudget(compacted.messages, imageRows)
 	return {
 		messages: imaged.changed || compacted.changed ? imaged.messages : messages,
@@ -439,18 +515,27 @@ export function projectCommandExecutionStatusTextForDisplay(text: string): strin
 }
 
 /**
- * Project UI transcripts for the webview as one continuous list. Historical
- * rows keep a cheap preview (not omitted, not paged) except user prompts and
- * reasoning, which stay verbatim. Command/tool/api_req rows in the newest tail
- * send an 8k preview, including the in-flight partial command. Callers must
- * not persist the returned array. Expand still loads storage via
- * requestCommandOutput.
+ * Project UI transcripts for the webview as head + optional focus window +
+ * live tail. Command/tool/api_req rows in the newest projected tail send an
+ * 8k preview, including the in-flight partial command. Callers must not
+ * persist the returned array. Expand still loads storage via
+ * requestCommandOutput. Live posts keep the continuous list; recycle /
+ * in-place compact pass omitMiddle=true. Jumping a rail tick outside a
+ * compact tail passes focusTs.
  */
-export function projectClineMessagesForDisplay(messages: ClineMessage[]): ClineMessage[] {
-	return projectClineMessagesForDisplayWithMeta(messages).messages
+export function projectClineMessagesForDisplay(
+ messages: ClineMessage[],
+ focusTs?: number,
+ omitMiddle = false,
+): ClineMessage[] {
+ return projectClineMessagesForDisplayWithMeta(messages, focusTs, omitMiddle).messages
 }
 
-export function projectClineMessagesForDisplayWithMeta(messages: ClineMessage[]): {
+export function projectClineMessagesForDisplayWithMeta(
+ messages: ClineMessage[],
+ focusTs?: number,
+ omitMiddle = false,
+): {
 	messages: ClineMessage[]
 	tombstonedCount: number
 } {
@@ -458,10 +543,18 @@ export function projectClineMessagesForDisplayWithMeta(messages: ClineMessage[])
 		return { messages, tombstonedCount: 0 }
 	}
 
-	const bounded = projectTranscriptBoundForDisplayWithMeta(messages)
+	const bounded = projectTranscriptBoundForDisplayWithMeta(
+		messages,
+		WEBVIEW_TRANSCRIPT_DISPLAY_TAIL,
+		WEBVIEW_TRANSCRIPT_IMAGE_ROWS,
+		focusTs,
+		omitMiddle,
+	)
 	let changed = bounded.messages !== messages
 	const verbatimStart =
-		messages.length > WEBVIEW_TRANSCRIPT_DISPLAY_TAIL ? messages.length - WEBVIEW_TRANSCRIPT_DISPLAY_TAIL : 0
+		bounded.messages.length > WEBVIEW_TRANSCRIPT_DISPLAY_TAIL
+			? bounded.messages.length - WEBVIEW_TRANSCRIPT_DISPLAY_TAIL
+			: 0
 	const projected = bounded.messages.map((message, index) => {
 		if (index < verbatimStart || (message as { webviewTombstone?: boolean }).webviewTombstone === true) {
 			return message
@@ -496,5 +589,7 @@ export function foldCommandsForDisplay(
 	previousOutput?: readonly ClineMessage[],
 ): ClineMessage[] {
 	const folded = consolidateCommandsIncremental(messages, previousInput, previousOutput)
-	return projectClineMessagesForDisplay(folded)
+	// ChatView folds an already-projected list. Do not omit again or a
+	// jumped focus window / metric stubs / live history would disappear.
+	return projectClineMessagesForDisplayWithMeta(folded, undefined, false).messages
 }

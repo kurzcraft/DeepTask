@@ -1796,6 +1796,10 @@ export const webviewMessageHandler = async (
 			})
 			break
 		}
+		case "requestTranscriptPage": {
+			await provider.focusTranscriptTimestamp(message.messageTs)
+			break
+		}
 		case "clearTask":
 			// Clear task resets the current session. Delegation flows are
 			// handled via metadata; parent resumption occurs through

@@ -59,6 +59,7 @@ export const commandIds = [
 	"helpButtonClicked", // kilocode_change
 	"focusChatInput", // kilocode_change
 	"selectConversation", // kilocode_change: switch left-rail chat by id
+	"newConversation", // kilocode_change: click left-rail folder name (open sibling)
 	"importSettings", // kilocode_change
 	"exportSettings", // kilocode_change
 	"generateTerminalCommand", // kilocode_change

@@ -3,7 +3,7 @@
 	"displayName": "%extension.displayName%",
 	"description": "%extension.description%",
 	"publisher": "deeptask",
-	"version": "9.4.5",
+	"version": "9.4.6",
 	"icon": "assets/icons/logo-outline-black.png",
 	"galleryBanner": {
 		"color": "#FFFFFF",
@@ -274,6 +274,11 @@
 			{
 				"command": "deeptask.selectConversation",
 				"title": "%command.selectConversation.title%",
+				"category": "%configuration.title%"
+			},
+			{
+				"command": "deeptask.newConversation",
+				"title": "%command.newConversation.title%",
 				"category": "%configuration.title%"
 			},
 			{

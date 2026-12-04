@@ -6,6 +6,7 @@ import {
 	COMMAND_OUTPUT_DISPLAY_CHAR_LIMIT,
 	USER_MESSAGE_RAIL_PREVIEW_CHARS,
 	WEBVIEW_TRANSCRIPT_DISPLAY_TAIL,
+	WEBVIEW_TRANSCRIPT_FOCUS_RADIUS,
 	WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT,
 	WEBVIEW_TRANSCRIPT_IMAGE_ROWS,
 	WEBVIEW_TRANSCRIPT_TEXT_CHAR_LIMIT,
@@ -116,26 +117,45 @@ describe("projectCommandOutput", () => {
 		expect(projected.text!.length).toBeLessThan(original.text!.length)
 	})
 
-	it("keeps every historical row in order and cheap-previews payloads older than the tail", () => {
+	it("keeps a continuous cheap-previewed list by default so the UI does not fold history", () => {
 		const messages = Array.from({ length: 30 }, (_, i) => sayText(i + 1, `payload-${i + 1}-`.padEnd(2000, "x")))
 		const { messages: out, tombstonedCount } = projectTranscriptBoundForDisplayWithMeta(messages, 10, 5)
 
 		expect(out).toHaveLength(30)
+		expect(out[0]).toBe(messages[0])
+		expect(out[0]!.text).toHaveLength(2000)
+		expect(out[1]!.text!.length).toBeLessThanOrEqual(WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
+		expect(out[19]!.text!.length).toBeLessThanOrEqual(WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
+		expect(out[20]).toBe(messages[20])
+		expect(tombstonedCount).toBe(0)
+		expect(messages[1]!.text).toHaveLength(2000)
+	})
+
+	it("recycle compact posts a true head+tail and omits the middle", () => {
+		const messages = Array.from({ length: 30 }, (_, i) => sayText(i + 1, `payload-${i + 1}-`.padEnd(2000, "x")))
+		const { messages: out, tombstonedCount } = projectTranscriptBoundForDisplayWithMeta(
+			messages,
+			10,
+			5,
+			undefined,
+			true,
+		)
+
+		expect(out).toHaveLength(11)
 		expect(out[0]!.webviewTombstone).toBeUndefined()
 		expect(out[0]!.ts).toBe(1)
 		expect(out[0]).toBe(messages[0])
 		expect(out[0]!.text).toHaveLength(2000)
-		expect(out[1]!.text!.length).toBeLessThanOrEqual(WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
-		expect(out[1]!.text).toContain("payload-2-")
+		expect(out.map((message) => message.ts)).toEqual([1, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30])
 		for (let i = 0; i < 10; i++) {
-			expect(out[20 + i]).toBe(messages[20 + i])
+			expect(out[1 + i]).toBe(messages[20 + i])
 		}
-		expect(tombstonedCount).toBe(0)
+		expect(tombstonedCount).toBe(19)
 		expect(messages[0]!.text).toHaveLength(2000)
 		expect(messages[1]!.text).toHaveLength(2000)
 	})
 
-	it("keeps historical api_req cost JSON and blanks condense summaries without dropping rows", () => {
+	it("keeps omitted api_req/condense rows as hidden metric stubs", () => {
 		const taskRow = sayText(1, "do the thing")
 		const apiReq = {
 			ts: 2,
@@ -150,18 +170,26 @@ describe("projectCommandOutput", () => {
 			text: "long summary".padEnd(5000, "y"),
 			contextCondense: { cost: 0.25, newContextTokens: 1200, summary: "long summary".padEnd(5000, "y") },
 		} as unknown as ClineMessage
-		const tail = Array.from({ length: 10 }, (_, i) => sayText(4 + i, `tail-${i}`))
-		const out = projectTranscriptBoundForDisplay([taskRow, apiReq, condense, ...tail], 4, 5)
+		const filler = Array.from({ length: 6 }, (_, i) => sayText(4 + i, `mid-${i}`))
+		const tail = Array.from({ length: 4 }, (_, i) => sayText(10 + i, `tail-${i}`))
+		const out = projectTranscriptBoundForDisplay(
+			[taskRow, apiReq, condense, ...filler, ...tail],
+			4,
+			5,
+			undefined,
+			true,
+		)
 
-		expect(out).toHaveLength(13)
-		expect(out[1]!.webviewTombstone).toBeUndefined()
+		expect(out).toHaveLength(7)
+		expect(out[0]).toBe(taskRow)
+		expect(out[1]!.webviewTombstone).toBe(true)
 		expect(out[1]!.say).toBe("api_req_started")
 		expect(JSON.parse(out[1]!.text!)).toEqual({
 			tokensIn: 100,
 			tokensOut: 50,
 			cost: 0.5,
 		})
-		expect(out[2]!.webviewTombstone).toBeUndefined()
+		expect(out[2]!.webviewTombstone).toBe(true)
 		expect(out[2]!.say).toBe("condense_context")
 		expect(out[2]!.contextCondense).toEqual({
 			cost: 0.25,
@@ -169,6 +197,7 @@ describe("projectCommandOutput", () => {
 			summary: "",
 		})
 		expect(out[2]!.text!.length).toBeLessThanOrEqual(WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
+		expect(out.slice(3).map((message) => message.ts)).toEqual([10, 11, 12, 13])
 		expect(condense.text).toContain("long summary")
 	})
 
@@ -179,10 +208,12 @@ describe("projectCommandOutput", () => {
 				sayText(2 + i, `img-${2 + i}`, { images: ["data:image/png;base64," + "A".repeat(64)] }),
 			),
 		]
-		const out = projectTranscriptBoundForDisplay(messages, 10, 5)
+		const out = projectTranscriptBoundForDisplay(messages, 10, 5, undefined, true)
 		const withImages = out.filter((m) => m.images !== undefined)
 		const stripped = out.filter((m) => m.webviewImagesStripped === true)
 
+		expect(out).toHaveLength(11)
+		expect(out[0]!.ts).toBe(1)
 		expect(withImages.length).toBeLessThanOrEqual(5)
 		expect(stripped.length).toBeGreaterThan(0)
 		for (const row of stripped) {
@@ -218,16 +249,20 @@ describe("projectCommandOutput", () => {
 		const originalJsonBytes = JSON.stringify(messages).length
 		expect(originalJsonBytes).toBeGreaterThan(20_000_000)
 
-		const { messages: projected, tombstonedCount } = projectClineMessagesForDisplayWithMeta(messages)
+		const { messages: projected, tombstonedCount } = projectClineMessagesForDisplayWithMeta(
+			messages,
+			undefined,
+			true,
+		)
 		const projectedJsonBytes = JSON.stringify(projected).length
 
-		expect(projected).toHaveLength(FIELD_ROW_COUNT)
+		expect(projected).toHaveLength(WEBVIEW_TRANSCRIPT_DISPLAY_TAIL + 1)
 		expect(projected[0]).toBe(messages[0])
 		expect(projected[0]!.text).toBe("Scientist wait-command task")
-		expect(projected[1]!.text!.length).toBeLessThanOrEqual(WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
+		expect(projected[1]!.ts).toBe(FIELD_ROW_COUNT - WEBVIEW_TRANSCRIPT_DISPLAY_TAIL + 1)
 		expect(projectedJsonBytes).toBeLessThan(originalJsonBytes / 8)
 		expect(projectedJsonBytes).toBeLessThan(3_000_000)
-		expect(tombstonedCount).toBe(0)
+		expect(tombstonedCount).toBe(FIELD_ROW_COUNT - WEBVIEW_TRANSCRIPT_DISPLAY_TAIL - 1)
 		expect(projected.filter((m) => m.webviewTombstone === true)).toHaveLength(0)
 		expect(messages[1]!.text).toHaveLength(FIELD_PAYLOAD_CHARS)
 
@@ -241,23 +276,29 @@ describe("projectCommandOutput", () => {
 
 	it("keeps the default host bound aligned with the webview tail/image budget", () => {
 		expect(WEBVIEW_TRANSCRIPT_DISPLAY_TAIL).toBe(64)
+		expect(WEBVIEW_TRANSCRIPT_FOCUS_RADIUS).toBe(32)
 		expect(WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT).toBe(120)
 		expect(WEBVIEW_TRANSCRIPT_IMAGE_ROWS).toBe(4)
 	})
 
-	it("keeps historical task and user_feedback prompts verbatim", () => {
+	it("keeps the leading task prompt verbatim and omits historical user_feedback until a jump", () => {
 		const prompt = "user-prompt-".padEnd(WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 80, "x")
 		const messages: ClineMessage[] = [
 			{ ts: 1, type: "say", say: "task", text: prompt } as unknown as ClineMessage,
 			{ ts: 2, type: "say", say: "user_feedback", text: prompt } as ClineMessage,
 			...Array.from({ length: 80 }, (_, i) => sayText(i + 3, "a".repeat(500))),
 		]
-		const projected = projectTranscriptBoundForDisplay(messages)
+		const projected = projectTranscriptBoundForDisplay(
+			messages,
+			WEBVIEW_TRANSCRIPT_DISPLAY_TAIL,
+			WEBVIEW_TRANSCRIPT_IMAGE_ROWS,
+			undefined,
+			true,
+		)
 		expect(projected[0]).toBe(messages[0])
 		expect(projected[0]!.text).toBe(prompt)
-		expect(projected[1]).toBe(messages[1])
-		expect(projected[1]!.text).toBe(prompt)
-		expect(projected[2]!.text!.length).toBeLessThanOrEqual(WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
+		expect(projected.some((message) => message.ts === 2)).toBe(false)
+		expect(projected).toHaveLength(WEBVIEW_TRANSCRIPT_DISPLAY_TAIL + 1)
 	})
 
 	it("keeps a leading say:text prompt verbatim after it leaves the tail", () => {
@@ -266,12 +307,18 @@ describe("projectCommandOutput", () => {
 			sayText(1, prompt),
 			...Array.from({ length: 80 }, (_, i) => sayText(i + 2, "a".repeat(500))),
 		]
-		const projected = projectTranscriptBoundForDisplay(messages)
+		const projected = projectTranscriptBoundForDisplay(
+			messages,
+			WEBVIEW_TRANSCRIPT_DISPLAY_TAIL,
+			WEBVIEW_TRANSCRIPT_IMAGE_ROWS,
+			undefined,
+			true,
+		)
 		expect(projected[0]).toBe(messages[0])
 		expect(projected[0]!.text).toBe(prompt)
 		expect(projected[0]!.text!.endsWith("…")).toBe(false)
-		expect(projected[1]!.text!.length).toBeLessThanOrEqual(WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
-		expect(projected[1]!.text!.endsWith("…")).toBe(true)
+		expect(projected).toHaveLength(WEBVIEW_TRANSCRIPT_DISPLAY_TAIL + 1)
+		expect(projected[1]!.ts).toBe(messages.length - WEBVIEW_TRANSCRIPT_DISPLAY_TAIL + 1)
 	})
 
 	it("does not 8k-truncate a long user_feedback row in the verbatim tail", () => {
@@ -331,14 +378,38 @@ describe("projectCommandOutput", () => {
 		expect(ticks[1]!.preview.endsWith("…")).toBe(true)
 	})
 
-	it("ships a continuous 200-row list instead of a sliding 64-row page", () => {
+	it("recycle compact ships head+tail instead of a 200-row continuous list", () => {
 		const messages = Array.from({ length: 200 }, (_, i) => sayText(i + 1, `row ${i + 1}`))
-		const projected = projectTranscriptBoundForDisplay(messages)
-		expect(projected).toHaveLength(200)
+		const projected = projectTranscriptBoundForDisplay(
+			messages,
+			WEBVIEW_TRANSCRIPT_DISPLAY_TAIL,
+			WEBVIEW_TRANSCRIPT_IMAGE_ROWS,
+			undefined,
+			true,
+		)
+		expect(projected).toHaveLength(WEBVIEW_TRANSCRIPT_DISPLAY_TAIL + 1)
 		expect(projected[0]!.ts).toBe(1)
-		expect(projected[79]!.ts).toBe(80)
-		expect(projected[199]!.ts).toBe(200)
+		expect(projected[1]!.ts).toBe(200 - WEBVIEW_TRANSCRIPT_DISPLAY_TAIL + 1)
+		expect(projected[projected.length - 1]!.ts).toBe(200)
 		expect(projected.filter((message) => message.webviewTombstone === true)).toHaveLength(0)
+	})
+
+	it("keeps a cheap-previewed focus window around a jumped timestamp", () => {
+		const messages = Array.from({ length: 200 }, (_, i) => sayText(i + 1, `row ${i + 1}-`.padEnd(500, "x")))
+		const projected = projectTranscriptBoundForDisplay(
+			messages,
+			WEBVIEW_TRANSCRIPT_DISPLAY_TAIL,
+			WEBVIEW_TRANSCRIPT_IMAGE_ROWS,
+			80,
+			true,
+		)
+		expect(projected[0]!.ts).toBe(1)
+		expect(projected.some((message) => message.ts === 80)).toBe(true)
+		const focused = projected.find((message) => message.ts === 80)!
+		expect(focused.text!.length).toBeLessThanOrEqual(WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT + 1)
+		expect(projected[projected.length - 1]!.ts).toBe(200)
+		expect(projected.length).toBeLessThan(200)
+		expect(projected.length).toBeGreaterThan(WEBVIEW_TRANSCRIPT_DISPLAY_TAIL + 1)
 	})
 
 	it("shrinks oversized tool JSON without slicing a string literal at char 3000", () => {

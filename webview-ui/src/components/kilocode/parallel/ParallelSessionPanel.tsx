@@ -33,9 +33,9 @@ export const ParallelSessionPanel = ({ selectedId, onClose }: ParallelSessionPan
 	const session = selectedId.startsWith("ws:") ? undefined : parallelSessions?.[selectedId]
 	const workspaceName = selectedId.startsWith("ws:") ? selectedId.slice(3) : session?.workspaceName
 	const workspace = parallelWorkspaces?.find((w) => w.name === workspaceName)
-	// Compact projection keeps only row 0 + two accounting stubs + tail.
-	// Stubs are hidden; the collapse banner uses the projector's omitted-row
-	// count, not the stub count (which would always be 2).
+	// Live projection keeps the continuous cheap-previewed list. Recycle /
+	// in-place compact omit the middle. Stubs are hidden; the collapse banner
+	// uses the projector's omitted-row count (0 when history is not folded).
 	const { messages, tombstonedCount } = useMemo(() => {
 		const all = session ? (parallelSessionMessages?.[session.sessionId] ?? []) : []
 		const visible: typeof all = []
