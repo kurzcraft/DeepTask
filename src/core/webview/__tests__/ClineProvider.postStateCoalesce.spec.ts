@@ -22,6 +22,18 @@ vi.mock("../../../utils/storage", () => ({
 	getGlobalStoragePath: vi.fn().mockResolvedValue("/test/storage/path"),
 }))
 
+const { readUiMessagesPage } = vi.hoisted(() => ({
+	readUiMessagesPage: vi.fn(),
+}))
+
+vi.mock("../../task-persistence", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../../task-persistence")>()
+	return {
+		...actual,
+		readUiMessagesPage,
+	}
+})
+
 vi.mock("p-wait-for", () => ({
 	__esModule: true,
 	default: vi.fn().mockResolvedValue(undefined),
@@ -388,6 +400,46 @@ describe("ClineProvider postStateToWebview coalesce", () => {
 		expect(state.transcriptLength).toBe(400)
 		expect(state.transcriptPageTaskId).toBe("task-a")
 		expect(state.transcriptPageInstanceId).toBe("inst-1")
+	})
+
+	it("rehydrates an aborted in-memory Task from the persisted ui_messages tail", async () => {
+		const persisted = Array.from({ length: 4 }, (_, index) => ({
+			ts: index + 1,
+			type: "say",
+			say: index === 0 ? "task" : "text",
+			text: index === 0 ? "original prompt" : `row-${index + 1}`,
+		}))
+		readUiMessagesPage.mockResolvedValue({
+			records: persisted,
+			startIndex: 0,
+			endIndexExclusive: 4,
+			totalRecords: 4,
+			bytesRead: 40,
+			previousAnchorIndex: null,
+			nextAnchorIndex: null,
+		})
+		mockFocusedTask({ clineMessages: [], epoch: 9 })
+		vi.spyOn(provider as any, "hasFileBasedSystemPromptOverride").mockResolvedValue(false)
+
+		const state = await provider.getStateToPostToWebview({ includeClineMessages: true })
+		expect(readUiMessagesPage).toHaveBeenCalled()
+		expect(state.clineMessages).toEqual(persisted)
+		expect(state.transcriptLength).toBe(4)
+		expect(state.taskMessage).toEqual(persisted[0])
+		expect(state.transcriptPageTaskId).toBe("task-a")
+	})
+
+	it("still posts an empty transcript for an intentional pending new chat", async () => {
+		readUiMessagesPage.mockClear()
+		;(provider as any).pendingNewConversation = { id: "cv-new", folderPath: "/repo" }
+		vi.spyOn(provider as any, "hasFileBasedSystemPromptOverride").mockResolvedValue(false)
+
+		const state = await provider.getStateToPostToWebview({ includeClineMessages: true })
+		expect(readUiMessagesPage).not.toHaveBeenCalled()
+		expect(state.clineMessages).toEqual([])
+		expect(state.transcriptLength).toBe(0)
+		expect(state.taskMessage).toBeUndefined()
+		;(provider as any).pendingNewConversation = undefined
 	})
 
 	it("omits clineMessages on an incremental post when the transcript cursor is unchanged", async () => {

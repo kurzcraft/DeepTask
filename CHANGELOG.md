@@ -1,5 +1,11 @@
 # Deeptask
 
+## 9.4.7
+
+### Patch Changes
+
+- Recycle and abort no longer paint the start page on a bound long-running chat. When the focused Task has an empty in-memory transcript, the host loads the persisted `ui_messages.json` tail instead of posting `clineMessages: []`. Intentional pending new chats still post an empty transcript. Falsification: abort/recycle of a saved chat still opens the start page; a new sibling inherits the previous chat.
+
 ## 9.4.6
 
 ### Patch Changes

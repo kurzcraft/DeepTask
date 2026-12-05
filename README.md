@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.4.6</strong></a>
+  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.4.7</strong></a>
   ·
   <a href="#三分钟开始">快速开始</a>
   ·
@@ -35,7 +35,9 @@
   <a href="#架构与可信度">架构</a>
 </p>
 
-> **Deeptask 9.4.6** 聊天主体是 head+tail，不是 4.8 万行连续列表。第 0 行保住任务身份，ChatView 不会落到空开始页。最新 64 行 8k 截断；省略的 api_req/condense 变成隐藏 metric stub。左轨点到投影外的刻度会请求 focus 窗口；流式 `messageUpdated` 不再把 resident 数组撑回去。存储与模型 I/O 仍是全文。证伪：长 wait-command 仍水合 4.8 万行；空 `messages` 不是开始页；点缺失刻度不请求窗口。
+> **Deeptask 9.4.7** 久跑 abort/recycle 不再把已绑定对话刷成空开始页。内存转录为空时宿主从 `ui_messages.json` 尾页回填；故意空开的 sibling 仍发空转录。聊天主体仍是 head+tail，不是 4.8 万行连续列表。证伪：已保存对话 abort/recycle 后仍落到开始页；新 sibling 继承上一份聊天。
+>
+> **9.4.6** 聊天主体是 head+tail，不是 4.8 万行连续列表。第 0 行保住任务身份，ChatView 不会落到空开始页。最新 64 行 8k 截断；省略的 api_req/condense 变成隐藏 metric stub。左轨点到投影外的刻度会请求 focus 窗口；流式 `messageUpdated` 不再把 resident 数组撑回去。存储与模型 I/O 仍是全文。证伪：长 wait-command 仍水合 4.8 万行；空 `messages` 不是开始页；点缺失刻度不请求窗口。
 >
 > **9.4.5** 可见面板到 90% MemoryWarningBanner 立刻硬回收文档。9.4.3 把 ≥80% 都停到隐藏才 rewrite，就地压缩让活聊天爬过横幅再灰屏。80–89% 仍停到隐藏，活聊天不闪。回收只作废宿主 cursor 并立刻丢掉 `webview.html`，不往濒死/灰文档 force-post；下次 `webviewDidLaunch` 从 compact 尾重水合。死文档仍立刻 rewrite。used-heap ≥512MB 且百分比低于 80 仍就地压缩。存储与模型 I/O 仍是全文。证伪：可见 90% 仍只停隐藏；80% 仍在可见时 rewrite；回收往濒死文档发快照；launch 重水合全量 transcript。
 >
@@ -206,17 +208,17 @@ Deeptask 选择寄生在 VSCodium 里而不是做成独立软件，是刻意为�
 
 ## 三分钟开始
 
-1. 从 [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest) 下载 `deeptask-9.4.6.vsix`。
+1. 从 [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest) 下载 `deeptask-9.4.7.vsix`。
 2. 安装到 VSCodium：
 
     ```bash
-    codium --install-extension ./deeptask-9.4.6.vsix --force
+    codium --install-extension ./deeptask-9.4.7.vsix --force
     ```
 
     或安装到 VS Code：
 
     ```bash
-    code --install-extension ./deeptask-9.4.6.vsix --force
+    code --install-extension ./deeptask-9.4.7.vsix --force
     ```
 
 3. 打开 Deeptask 设置，选择 **OpenAI Compatible**，填写 API Base URL、API Key 和模型 ID。

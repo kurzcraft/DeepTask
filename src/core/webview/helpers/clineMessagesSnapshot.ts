@@ -50,3 +50,16 @@ export function shouldPreserveTranscriptForMissingFocusedTask(input: {
 }): boolean {
 	return !input.pendingNewConversation && Boolean(input.focusedConversationId) && !input.hasFocusedTask
 }
+
+/**
+ * A bound conversation whose in-memory Task was aborted, evicted, or recycled
+ * still has ui_messages.json. Posting `clineMessages: []` paints the start page
+ * on every long-running chat. Load the persisted tail instead.
+ */
+export function shouldLoadPersistedTranscript(input: {
+	pendingNewConversation?: boolean
+	focusedSessionId?: string
+	memoryCount: number
+}): boolean {
+	return !input.pendingNewConversation && Boolean(input.focusedSessionId) && input.memoryCount <= 0
+}

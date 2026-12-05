@@ -2,6 +2,7 @@
 import {
 	clineMessagesSnapshotCursor,
 	extractTaskMessage,
+	shouldLoadPersistedTranscript,
 	shouldPostClineMessages,
 	shouldPreserveTranscriptForMissingFocusedTask,
 } from "../clineMessagesSnapshot"
@@ -72,6 +73,36 @@ describe("shouldPreserveTranscriptForMissingFocusedTask", () => {
 				pendingNewConversation: true,
 				focusedConversationId: "conversation-a",
 				hasFocusedTask: false,
+			}),
+		).toBe(false)
+	})
+})
+
+describe("shouldLoadPersistedTranscript", () => {
+	it("loads disk when a bound conversation has an empty in-memory Task", () => {
+		expect(
+			shouldLoadPersistedTranscript({
+				focusedSessionId: "task-a",
+				memoryCount: 0,
+			}),
+		).toBe(true)
+	})
+
+	it("does not load disk for an intentional empty sibling", () => {
+		expect(
+			shouldLoadPersistedTranscript({
+				pendingNewConversation: true,
+				focusedSessionId: "task-a",
+				memoryCount: 0,
+			}),
+		).toBe(false)
+	})
+
+	it("does not load disk while memory still has rows", () => {
+		expect(
+			shouldLoadPersistedTranscript({
+				focusedSessionId: "task-a",
+				memoryCount: 12,
 			}),
 		).toBe(false)
 	})

@@ -6,6 +6,7 @@ import { CoalesceLatestWork } from "./helpers/coalesceLatestWork" // kilocode_ch
 import {
 	clineMessagesSnapshotCursor,
 	extractTaskMessage,
+	shouldLoadPersistedTranscript,
 	shouldPostClineMessages,
 	shouldPreserveTranscriptForMissingFocusedTask,
 } from "./helpers/clineMessagesSnapshot" // kilocode_change
@@ -152,7 +153,12 @@ import { getSystemPromptFilePath } from "../prompts/sections/custom-system-promp
 
 import { webviewMessageHandler } from "./webviewMessageHandler"
 import type { ClineMessage, TodoItem } from "@roo-code/types"
-import { readApiMessages, saveApiMessages, saveTaskMessages } from "../task-persistence"
+import {
+	readApiMessages,
+	saveApiMessages,
+	saveTaskMessages,
+	readUiMessagesPage,
+} from "../task-persistence"
 import { readTaskMessages } from "../task-persistence/taskMessages"
 import { getNonce } from "./getNonce"
 import { getUri } from "./getUri"
@@ -3740,6 +3746,140 @@ export class ClineProvider
 		}
 	}
 
+	private static readonly TRANSCRIPT_PAGE_SIZE = 256
+
+	private focusedSessionId(): string | undefined {
+		if (this.pendingNewConversation) {
+			return undefined
+		}
+		const focusedId = this.parallelManager?.focusedConversationId
+		if (!focusedId) {
+			return this.getCurrentTask()?.taskId
+		}
+		return this.parallelManager.getConversationById(focusedId)?.sessionId
+	}
+
+	private pageTranscriptSnapshot(
+		stored: readonly ClineMessage[],
+		taskId?: string,
+		instanceId?: string,
+	): {
+		clineMessages: ClineMessage[]
+		clineMessagesTombstoned: number
+		transcriptPageStartIndex: number
+		transcriptPageHasPrevious: boolean
+		transcriptPageHasNext: boolean
+		transcriptPageTaskId?: string
+		transcriptPageInstanceId?: string
+		userMessageRail: ReturnType<typeof projectUserMessageRailIndex>
+		transcriptLength: number
+		taskMessage: ClineMessage | undefined
+	} {
+		const pageSize = ClineProvider.TRANSCRIPT_PAGE_SIZE
+		const startIndex = Math.max(0, stored.length - pageSize)
+		return {
+			clineMessages: stored.slice(startIndex) as ClineMessage[],
+			clineMessagesTombstoned: 0,
+			transcriptPageStartIndex: startIndex,
+			transcriptPageHasPrevious: startIndex > 0,
+			transcriptPageHasNext: false,
+			transcriptPageTaskId: taskId,
+			transcriptPageInstanceId: instanceId,
+			userMessageRail: projectUserMessageRailIndex(stored),
+			transcriptLength: stored.length,
+			taskMessage: extractTaskMessage(stored),
+		}
+	}
+
+	private async loadPersistedTranscriptPage(sessionId: string): Promise<{
+		records: ClineMessage[]
+		startIndex: number
+		totalRecords: number
+		hasPrevious: boolean
+	} | undefined> {
+		try {
+			const { getTaskDirectoryPath } = await import("../../utils/storage")
+			const taskDir = await getTaskDirectoryPath(this.contextProxy.globalStorageUri.fsPath, sessionId)
+			const filePath = path.join(taskDir, GlobalFileNames.uiMessages)
+			const page = await readUiMessagesPage<ClineMessage>(filePath, {
+				direction: "backward",
+				maxRows: ClineProvider.TRANSCRIPT_PAGE_SIZE,
+			})
+			if (page.totalRecords <= 0 || page.records.length === 0) {
+				return undefined
+			}
+			return {
+				records: page.records,
+				startIndex: page.startIndex,
+				totalRecords: page.totalRecords,
+				hasPrevious: page.previousAnchorIndex !== null,
+			}
+		} catch (error) {
+			this.log(
+				`[buildClineMessagesSnapshot] persisted load failed for ${sessionId}: ${
+					error instanceof Error ? error.message : String(error)
+				}`,
+			)
+			return undefined
+		}
+	}
+
+	private async buildClineMessagesSnapshot(): Promise<Record<string, unknown>> {
+		if (this.pendingNewConversation) {
+			return {
+				clineMessages: [],
+				clineMessagesTombstoned: 0,
+				userMessageRail: [],
+				transcriptLength: 0,
+				taskMessage: undefined,
+			}
+		}
+		const focusedTask = this.getFocusedChatTask()
+		const memory = focusedTask?.clineMessages ?? []
+		if (memory.length > 0) {
+			return this.pageTranscriptSnapshot(memory, focusedTask?.taskId, focusedTask?.instanceId)
+		}
+		const sessionId = this.focusedSessionId() ?? focusedTask?.taskId
+		if (
+			shouldLoadPersistedTranscript({
+				pendingNewConversation: Boolean(this.pendingNewConversation),
+				focusedSessionId: sessionId,
+				memoryCount: memory.length,
+			})
+		) {
+			const persisted = await this.loadPersistedTranscriptPage(sessionId!)
+			if (persisted) {
+				return {
+					clineMessages: persisted.records,
+					clineMessagesTombstoned: 0,
+					transcriptPageStartIndex: persisted.startIndex,
+					transcriptPageHasPrevious: persisted.hasPrevious,
+					transcriptPageHasNext: false,
+					transcriptPageTaskId: focusedTask?.taskId ?? sessionId,
+					transcriptPageInstanceId: focusedTask?.instanceId,
+					userMessageRail: projectUserMessageRailIndex(persisted.records),
+					transcriptLength: persisted.totalRecords,
+					taskMessage: extractTaskMessage(persisted.records),
+				}
+			}
+		}
+		if (
+			shouldPreserveTranscriptForMissingFocusedTask({
+				pendingNewConversation: Boolean(this.pendingNewConversation),
+				focusedConversationId: this.parallelManager?.focusedConversationId,
+				hasFocusedTask: Boolean(focusedTask),
+			})
+		) {
+			// Recycle rewrites webview.html; omitting here would leave the new
+			// document on the empty start page. Disk load already failed, so
+			// keep resident rows only when the document is still alive.
+			if (this.isViewLaunched) {
+				return {}
+			}
+		}
+		return this.pageTranscriptSnapshot(memory, focusedTask?.taskId, focusedTask?.instanceId)
+	}
+
 	async getStateToPostToWebview(options?: { includeClineMessages?: boolean }): Promise<ExtensionState> {
 		const {
 			apiConfiguration,
@@ -3975,47 +4115,7 @@ export class ClineProvider
 				: this.getFocusedChatTask()?.taskId
 					? (taskHistory || []).find((item: HistoryItem) => item.id === this.getFocusedChatTask()?.taskId)
 					: undefined,
-			...(options?.includeClineMessages === false
-				? {}
-				: (() => {
-						if (this.pendingNewConversation) {
-							return {
-								clineMessages: [],
-								clineMessagesTombstoned: 0,
-								userMessageRail: [],
-								transcriptLength: 0,
-								taskMessage: undefined,
-							}
-						}
-						const focusedTask = this.getFocusedChatTask()
-						if (
-							shouldPreserveTranscriptForMissingFocusedTask({
-								pendingNewConversation: Boolean(this.pendingNewConversation),
-								focusedConversationId: this.parallelManager?.focusedConversationId,
-								hasFocusedTask: Boolean(focusedTask),
-							})
-						) {
-							// A focused conversation can briefly outlive its Task instance
-							// during restore/stack replacement. Omitting the transcript keeps
-							// the resident messages instead of publishing a false empty chat.
-							return {}
-						}
-						const stored = focusedTask?.clineMessages || []
-						const pageSize = 256
-						const startIndex = Math.max(0, stored.length - pageSize)
-						return {
-							clineMessages: stored.slice(startIndex),
-							clineMessagesTombstoned: 0,
-							transcriptPageStartIndex: startIndex,
-							transcriptPageHasPrevious: startIndex > 0,
-							transcriptPageHasNext: false,
-							transcriptPageTaskId: focusedTask?.taskId,
-							transcriptPageInstanceId: focusedTask?.instanceId,
-							userMessageRail: projectUserMessageRailIndex(stored),
-							transcriptLength: stored.length,
-							taskMessage: extractTaskMessage(stored),
-						}
-					})()),
+			...(options?.includeClineMessages === false ? {} : await this.buildClineMessagesSnapshot()),
 			currentTaskTodos: this.pendingNewConversation ? [] : this.getFocusedChatTask()?.todoList || [],
 			// kilocode_change start: ChatView force-continue/cancel must follow the
 			// focused conversation's live loop, not an answered-ask transcript shape.

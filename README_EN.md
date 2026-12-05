@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>Download Deeptask 9.4.6</strong></a>
+  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>Download Deeptask 9.4.7</strong></a>
   ·
   <a href="#start-in-three-minutes">Quick Start</a>
   ·
@@ -35,7 +35,9 @@
   <a href="#architecture-and-trust">Architecture</a>
 </p>
 
-> **Deeptask 9.4.6** posts a true head+tail chat, not a 48k continuous list. Row 0 keeps task identity so ChatView does not fall through to the empty start page. Newest 64 rows stay 8k-truncated; omitted api_req/condense rows become hidden metric stubs. A rail tick outside the projected list requests a focus window; streaming `messageUpdated` no longer grows the resident array back. Storage and model I/O stay full. Falsification: a long wait-command chat still hydrates 48k rows; empty `messages` is not the start page; jumping a missing rail tick does not request a window.
+> **Deeptask 9.4.7** abort/recycle of a bound long-running chat no longer paints the empty start page. An empty in-memory transcript rehydrates from the persisted `ui_messages.json` tail; an intentional pending new sibling still posts an empty transcript. Chat remains head+tail, not a 48k continuous list. Falsification: abort/recycle of a saved chat still opens the start page; a new sibling inherits the previous chat.
+>
+> **9.4.6** posts a true head+tail chat, not a 48k continuous list. Row 0 keeps task identity so ChatView does not fall through to the empty start page. Newest 64 rows stay 8k-truncated; omitted api_req/condense rows become hidden metric stubs. A rail tick outside the projected list requests a focus window; streaming `messageUpdated` no longer grows the resident array back. Storage and model I/O stay full. Falsification: a long wait-command chat still hydrates 48k rows; empty `messages` is not the start page; jumping a missing rail tick does not request a window.
 >
 > **9.4.5** recycles a visible panel at the 90% MemoryWarningBanner immediately. 9.4.3 parked every ≥80% rewrite until hidden, so compact-in-place let a live chat climb past the banner and gray. 80–89% still parks until hidden so a live chat does not flash. Recycle invalidates the host cursor and drops `webview.html` without force-posting into the dying/gray document; the next `webviewDidLaunch` rehydrates a compact tail. Dead documents still rewrite immediately. Used-heap ≥512MB with percent below 80 still compact in place. Storage and model I/O stay full. Falsification: a visible 90% panel still only parks; 80% still rewrites while visible; recycle posts into the dying document; launch rehydrates the full resident transcript.
 >
@@ -211,17 +213,17 @@ Apart from "the model's own conversation handling that commands cannot do" (work
 
 ## Start in three minutes
 
-1. Download `deeptask-9.4.6.vsix` from [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest).
+1. Download `deeptask-9.4.7.vsix` from [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest).
 2. Install in VSCodium:
 
     ```bash
-    codium --install-extension ./deeptask-9.4.6.vsix --force
+    codium --install-extension ./deeptask-9.4.7.vsix --force
     ```
 
     Or install in VS Code:
 
     ```bash
-    code --install-extension ./deeptask-9.4.6.vsix --force
+    code --install-extension ./deeptask-9.4.7.vsix --force
     ```
 
 3. Open Deeptask settings, select **OpenAI Compatible**, and enter the API base URL, API key, and model ID.
