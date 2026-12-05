@@ -233,16 +233,17 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		if (first?.type === "say" && first.say === "text" && windowStart === 0) {
 			return first
 		}
-		if (first) {
+		const historyTitle = currentTaskItem?.task?.trim()
+		if (first || historyTitle) {
 			return {
-				ts: -1,
+				ts: first?.ts ?? currentTaskItem?.ts ?? -1,
 				type: "say" as const,
 				say: "task" as const,
-				text: currentTaskItem?.task ?? "",
+				text: historyTitle || first?.text || "",
 			}
 		}
 		return optimisticHomeTask
-	}, [taskMessage, messages, optimisticHomeTask, transcriptWindowStartIndex, currentTaskItem?.task])
+	}, [taskMessage, messages, optimisticHomeTask, transcriptWindowStartIndex, currentTaskItem?.task, currentTaskItem?.ts])
 
 	// kilocode_change start
 	// Initialize expanded state based on the persisted setting (default to expanded if undefined)
@@ -1337,7 +1338,13 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				// Home / history list has no conversation. Always create a new task first.
 				// Never let leftover activeCommand IDs or sticky busy state route the first
 				// message into terminal continue / askResponse (input would only clear).
-				if (messagesRef.current.length === 0) {
+				// A recycled long chat can post a tail page without a leading say:"task"
+				// row; currentTaskItem / host taskMessage still identify the conversation.
+				const hasBoundConversation = Boolean(
+					currentTaskItemIdRef.current ||
+						(taskMessage?.type === "say" && (taskMessage.say === "task" || taskMessage.say === "text")),
+				)
+				if (messagesRef.current.length === 0 && !hasBoundConversation) {
 					userRespondedRef.current = true
 					activeCommandExecutionIdsRef.current.clear()
 					settledCommandExecutionIdsRef.current.clear()
@@ -1530,7 +1537,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				handleChatReset()
 			}
 		},
-		[handleChatReset, markFollowUpAsAnswered, sendingDisabled, isStreaming, primaryButtonText], // messagesRef and clineAskRef are stable
+		[handleChatReset, markFollowUpAsAnswered, sendingDisabled, isStreaming, primaryButtonText, taskMessage],
 	)
 
 	const handleSetChatBoxMessage = useCallback(

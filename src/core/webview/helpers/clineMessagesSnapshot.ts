@@ -7,7 +7,10 @@ import type { ClineMessage } from "@roo-code/types"
  * the 7k-row JSON blob on every settings post is the renderer heap amplifier.
  * Do not fingerprint message contents.
  */
-export function extractTaskMessage(messages: readonly ClineMessage[] | undefined): ClineMessage | undefined {
+export function extractTaskMessage(
+	messages: readonly ClineMessage[] | undefined,
+	options?: { startIndex?: number },
+): ClineMessage | undefined {
 	const first = messages?.[0]
 	if (!first || first.type !== "say") {
 		return undefined
@@ -15,8 +18,9 @@ export function extractTaskMessage(messages: readonly ClineMessage[] | undefined
 	if (first.say === "task") {
 		return first
 	}
-	// Legacy cold-start seeds used say:"text" for the user prompt.
-	if (first.say === "text") {
+	// Legacy cold-start seeds used say:"text" for the user prompt. A recycled
+	// tail page also starts with say:"text"; that row is never the title.
+	if (first.say === "text" && (options?.startIndex ?? 0) === 0) {
 		return { ...first, say: "task" }
 	}
 	return undefined

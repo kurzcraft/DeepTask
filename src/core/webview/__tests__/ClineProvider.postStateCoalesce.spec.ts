@@ -383,8 +383,8 @@ describe("ClineProvider postStateToWebview coalesce", () => {
 		const stored = Array.from({ length: 400 }, (_, index) => ({
 			ts: index + 1,
 			type: "say",
-			say: "text",
-			text: `row-${index + 1}`,
+			say: index === 0 ? "task" : "text",
+			text: index === 0 ? "original prompt" : `row-${index + 1}`,
 		}))
 		mockFocusedTask({ clineMessages: stored })
 		vi.spyOn(provider as any, "hasFileBasedSystemPromptOverride").mockResolvedValue(false)
@@ -398,6 +398,12 @@ describe("ClineProvider postStateToWebview coalesce", () => {
 		expect(state.transcriptPageHasPrevious).toBe(true)
 		expect(state.transcriptPageHasNext).toBe(false)
 		expect(state.transcriptLength).toBe(400)
+		expect(state.taskMessage).toEqual({
+			ts: 1,
+			type: "say",
+			say: "task",
+			text: "original prompt",
+		})
 		expect(state.transcriptPageTaskId).toBe("task-a")
 		expect(state.transcriptPageInstanceId).toBe("inst-1")
 	})
@@ -427,6 +433,60 @@ describe("ClineProvider postStateToWebview coalesce", () => {
 		expect(state.transcriptLength).toBe(4)
 		expect(state.taskMessage).toEqual(persisted[0])
 		expect(state.transcriptPageTaskId).toBe("task-a")
+	})
+
+	it("keeps the leading taskMessage when the persisted page is only the tail", async () => {
+		const head = { ts: 1, type: "say", say: "task", text: "original prompt" }
+		const tail = Array.from({ length: 4 }, (_, index) => ({
+			ts: 145 + index,
+			type: "say",
+			say: "text",
+			text: `row-${145 + index}`,
+		}))
+		readUiMessagesPage.mockImplementation(async (_filePath: string, options?: { direction?: string; anchorIndex?: number }) => {
+			if (options?.direction === "forward" && options?.anchorIndex === 0) {
+				return {
+					records: [head],
+					startIndex: 0,
+					endIndexExclusive: 1,
+					totalRecords: 400,
+					bytesRead: 20,
+					previousAnchorIndex: null,
+					nextAnchorIndex: 1,
+				}
+			}
+			return {
+				records: tail,
+				startIndex: 144,
+				endIndexExclusive: 148,
+				totalRecords: 400,
+				bytesRead: 80,
+				previousAnchorIndex: 143,
+				nextAnchorIndex: null,
+			}
+		})
+		mockFocusedTask({ clineMessages: [], epoch: 9 })
+		vi.spyOn(provider as any, "hasFileBasedSystemPromptOverride").mockResolvedValue(false)
+		vi.spyOn(provider, "getTaskHistory").mockReturnValue([
+			{ id: "task-a", number: 1, ts: 1, task: "original prompt" },
+		] as any)
+
+		const state = await provider.getStateToPostToWebview({ includeClineMessages: true })
+		expect(readUiMessagesPage).toHaveBeenCalledWith(
+			expect.stringContaining("ui_messages"),
+			expect.objectContaining({ direction: "backward" }),
+		)
+		expect(readUiMessagesPage).toHaveBeenCalledWith(
+			expect.stringContaining("ui_messages"),
+			expect.objectContaining({ direction: "forward", anchorIndex: 0, maxRows: 1 }),
+		)
+		expect(state.clineMessages).toEqual(tail)
+		expect(state.transcriptPageStartIndex).toBe(144)
+		expect(state.transcriptLength).toBe(400)
+		expect(state.taskMessage).toEqual(head)
+		expect(state.transcriptPageTaskId).toBe("task-a")
+		expect(state.transcriptPageInstanceId).toBe("inst-1")
+		expect(state.currentTaskItem).toMatchObject({ id: "task-a", task: "original prompt" })
 	})
 
 	it("still posts an empty transcript for an intentional pending new chat", async () => {

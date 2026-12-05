@@ -27,6 +27,14 @@ describe("extractTaskMessage", () => {
 		expect(extractTaskMessage([{ ts: 99, type: "say", say: "api_req_started", text: "{}" }])).toBeUndefined()
 		expect(extractTaskMessage([])).toBeUndefined()
 	})
+
+	it("does not treat a recycled tail say:text row as the conversation title", () => {
+		expect(
+			extractTaskMessage([{ ts: 400, type: "say", say: "text", text: "mid-history assistant row" }], {
+				startIndex: 256,
+			}),
+		).toBeUndefined()
+	})
 })
 
 describe("clineMessagesSnapshotCursor", () => {

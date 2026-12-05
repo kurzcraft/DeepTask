@@ -12,3 +12,27 @@
 - Storage and model I/O stay full.
 
 Falsification: abort/recycle of a saved chat still opens the start page; a new sibling inherits the previous chat.
+
+## Tail pages keep the original prompt
+
+A recycled 256-row tail often starts wi你已被自动程序激活
+th `say:"text"`, not `say:"task"`. Treating that first row as the title (or as “no task”) sent ChatView to the empty start page, so the next send became `newTask`.
+
+9.4.7:
+
+- `extractTaskMessage` only promotes a leading `say:"text"` when `startIndex === 0`.
+- The host loads the persisted head for `taskMessage` when the page is a mid-history/tail window.
+- ChatView treats `currentTaskItem` / host `taskMessage` as a bound conversation even if the visible page has no task row.
+
+Falsification: a 256+ row uni-research tail still opens the start page; the header shows the newest assistant/tool row.
+
+## Unsaved EXTRA/task edits project immediately
+
+Native todos used to wait for a disk save of `EXTRA/task`. Typing a checklist change in an unsaved buffer, or aborting a host that had already disposed the watcher, left the native list stale.
+
+9.4.7:
+
+- `onDidChangeTextDocument` projects the open document text before the next save.
+- Abort/dispose re-attaches the watcher so extra windows and rehydrated hosts still sync.
+
+Falsification: typing a checklist change still waits for disk save; a recycled host no longer projects light-file edits.

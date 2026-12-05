@@ -5,6 +5,8 @@
 ### Patch Changes
 
 - Recycle and abort no longer paint the start page on a bound long-running chat. When the focused Task has an empty in-memory transcript, the host loads the persisted `ui_messages.json` tail instead of posting `clineMessages: []`. Intentional pending new chats still post an empty transcript. Falsification: abort/recycle of a saved chat still opens the start page; a new sibling inherits the previous chat.
+- A recycled tail page without a leading `say:"task"` row keeps the original prompt in `taskMessage` and does not fall through to the empty start page. `extractTaskMessage` only treats a leading `say:"text"` as the title when `startIndex === 0`; otherwise the host loads the persisted head. ChatView treats `currentTaskItem` / host `taskMessage` as a bound conversation, so the next send continues that chat instead of `newTask`. Falsification: a 256+ row uni-research tail still opens the start page; the header shows the newest assistant/tool row.
+- Unsaved `EXTRA/task` buffer edits project to native todos before the next save. The host watches `onDidChangeTextDocument` and reads the open document text; abort/dispose re-attaches the watcher so extra windows and rehydrated hosts still sync. Falsification: typing a checklist change still waits for disk save; a recycled host no longer projects light-file edits.
 
 ## 9.4.6
 

@@ -905,6 +905,38 @@ describe("ChatView - leading task stays in header", () => {
 		expect(rows.some((row) => row.textContent?.includes("mid-history assistant row"))).toBe(true)
 		expect(rows.some((row) => row.textContent?.includes("later user"))).toBe(true)
 	})
+
+	it("continues a recycled long chat instead of starting a new task when only the tail is resident", async () => {
+		const { getByText, getByTestId } = renderChatView()
+		mockPostMessage({
+			taskMessage: { type: "say", say: "task", ts: 1, text: "Original user prompt" },
+			currentTaskItem: { id: "task-a", number: 1, ts: 1, task: "Original user prompt" },
+			transcriptPageTaskId: "task-a",
+			transcriptPageInstanceId: "inst-1",
+			transcriptPageStartIndex: 256,
+			transcriptLength: 400,
+			clineMessages: [{ type: "say", say: "text", ts: 400, text: "live tail" }],
+		})
+		await waitFor(() => expect(getByText("Original user prompt")).toBeInTheDocument())
+
+		vi.mocked(vscode.postMessage).mockClear()
+		const input = getByTestId("chat-textarea").querySelector("input")! as HTMLInputElement
+		await act(async () => {
+			fireEvent.change(input, { target: { value: "continue the recycled chat" } })
+			fireEvent.keyDown(input, { key: "Enter", code: "Enter" })
+		})
+
+		await waitFor(() => {
+			expect(vscode.postMessage).toHaveBeenCalledWith(
+				expect.objectContaining({
+					type: "askResponse",
+					askResponse: "messageResponse",
+					text: "continue the recycled chat",
+				}),
+			)
+		})
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "newTask" }))
+	})
 })
 
 describe("ChatView - Sound Playing Tests", () => {

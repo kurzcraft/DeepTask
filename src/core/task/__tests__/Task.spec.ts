@@ -151,7 +151,9 @@ vi.mock("vscode", () => {
 				stat: vi.fn().mockResolvedValue({ type: 1 }), // FileType.File = 1
 			},
 			onDidSaveTextDocument: vi.fn(() => mockDisposable),
+			onDidChangeTextDocument: vi.fn(() => mockDisposable),
 			onDidOpenTextDocument: vi.fn(() => mockDisposable),
+			textDocuments: [],
 			onDidCreateFiles: vi.fn(() => mockDisposable),
 			onDidDeleteFiles: vi.fn(() => mockDisposable),
 			onDidRenameFiles: vi.fn(() => mockDisposable),
@@ -3177,6 +3179,8 @@ describe("Queued message processing after condense", () => {
 				{ role: "user", content: [{ type: "text", text: "must not load for hydrate" }], ts: 1 },
 			])
 
+		const setupWatcher = vi.spyOn(task as any, "setupTaskProgressFileWatcher")
+
 		await task.hydratePersistedMessages()
 
 		expect(savedCline).toHaveBeenCalledTimes(1)
@@ -3184,6 +3188,7 @@ describe("Queued message processing after condense", () => {
 		expect((task as any).clineMessages).toEqual(uiMessages)
 		expect((task as any).apiConversationHistory).toEqual([])
 		expect((task as any).clineMessagesEpoch).toBeGreaterThan(0)
+		expect(setupWatcher).toHaveBeenCalled()
 	})
 
 	it("still loads api_conversation_history when resume starts with empty in-memory history", async () => {
@@ -5899,6 +5904,7 @@ describe("task progress completion barrier", () => {
 		Object.defineProperty(task, "workspacePath", { value: "/workspace" })
 		Object.defineProperty(task, "taskProgressFileWatchers", { value: [], writable: true })
 		Object.defineProperty(task, "taskProgressSaveListener", { value: undefined, writable: true })
+		Object.defineProperty(task, "taskProgressChangeListener", { value: undefined, writable: true })
 		const queue = vi.spyOn(task, "queueTaskProgressFileRefresh").mockImplementation(() => undefined)
 		;(task as any).setupTaskProgressFileWatcher()
 
@@ -5912,6 +5918,95 @@ describe("task progress completion barrier", () => {
 		const saveHandler = vi.mocked(vscode.workspace.onDidSaveTextDocument).mock.calls.at(-1)?.[0]
 		saveHandler?.({ uri: { fsPath: "/workspace/EXTRA/task/LOCAL_VSIX_INSTALL/github-push.md" } } as any)
 		expect(queue).toHaveBeenCalled()
+	})
+
+	it("queues a native projection refresh on unsaved EXTRA/task editor edits", () => {
+		const task = Object.create(Task.prototype) as Task
+		Object.defineProperty(task, "workspacePath", { value: "/workspace" })
+		Object.defineProperty(task, "taskProgressFileWatchers", { value: [], writable: true })
+		Object.defineProperty(task, "taskProgressSaveListener", { value: undefined, writable: true })
+		Object.defineProperty(task, "taskProgressChangeListener", { value: undefined, writable: true })
+		const queue = vi.spyOn(task, "queueTaskProgressFileRefresh").mockImplementation(() => undefined)
+		;(task as any).setupTaskProgressFileWatcher()
+
+		expect(vscode.workspace.onDidChangeTextDocument).toHaveBeenCalled()
+		const changeHandler = vi.mocked(vscode.workspace.onDidChangeTextDocument).mock.calls.at(-1)?.[0]
+		changeHandler?.({
+			document: {
+				uri: { scheme: "file", fsPath: "/workspace/EXTRA/task/UNIRESEARCH_EMPTY_AND_TODO_SYNC.md" },
+			},
+		} as any)
+		changeHandler?.({
+			document: { uri: { scheme: "file", fsPath: "/workspace/src/core/task/Task.ts" } },
+		} as any)
+		expect(queue).toHaveBeenCalledOnce()
+	})
+
+	it("projects native todos from an unsaved open EXTRA/task buffer", async () => {
+		const progressPath = path.resolve("/workspace/EXTRA/task/UNIRESEARCH_EMPTY_AND_TODO_SYNC.md")
+		const postStateToWebview = vi.fn().mockResolvedValue(undefined)
+		const previousDocuments = vscode.workspace.textDocuments
+		vi.mocked(fs.readFile).mockResolvedValue(
+			"<!-- deeptask-task-id:task-1 -->\n- [ ] stale disk item\n",
+		)
+		Object.defineProperty(vscode.workspace, "textDocuments", {
+			configurable: true,
+			value: [
+				{
+					uri: { scheme: "file", fsPath: progressPath },
+					getText: () =>
+						"<!-- deeptask-task-id:task-1 -->\n- [-] unsaved in-progress item\n- [ ] unsaved pending item\n",
+				},
+			],
+		})
+		const task = Object.create(Task.prototype) as Task
+		Object.defineProperty(task, "workspacePath", { value: "/workspace" })
+		Object.defineProperty(task, "taskId", { value: "task-1" })
+		Object.defineProperty(task, "isChildAgent", { value: false })
+		Object.defineProperty(task, "taskProgressFilePath", {
+			value: "EXTRA/task/UNIRESEARCH_EMPTY_AND_TODO_SYNC.md",
+			writable: true,
+		})
+		Object.defineProperty(task, "taskProgressInstanceId", { value: "task-1", writable: true })
+		Object.defineProperty(task, "providerRef", {
+			value: { deref: () => ({ postStateToWebview }) },
+		})
+		vi.spyOn(task as any, "findOwnedTaskProgressFilePath").mockResolvedValue(progressPath)
+		task.todoList = [{ id: "stale", content: "stale disk item", status: "pending" }]
+
+		try {
+			await task.refreshNativeTodoListFromTaskProgressFile()
+
+			expect(task.todoList.map((todo) => todo.content)).toEqual([
+				"unsaved in-progress item",
+				"unsaved pending item",
+			])
+			expect(fs.readFile).not.toHaveBeenCalled()
+			expect(postStateToWebview).toHaveBeenCalledOnce()
+		} finally {
+			Object.defineProperty(vscode.workspace, "textDocuments", {
+				configurable: true,
+				value: previousDocuments ?? [],
+			})
+		}
+	})
+
+	it("rebuilds EXTRA/task document watchers after hydrate", async () => {
+		const task = Object.create(Task.prototype) as Task
+		Object.defineProperty(task, "workspacePath", { value: "/workspace" })
+		Object.defineProperty(task, "taskProgressFileWatchers", { value: [], writable: true })
+		Object.defineProperty(task, "taskProgressSaveListener", { value: undefined, writable: true })
+		Object.defineProperty(task, "taskProgressChangeListener", { value: undefined, writable: true })
+		Object.defineProperty(task, "clineMessages", { value: [], writable: true })
+		Object.defineProperty(task, "clineMessagesEpoch", { value: 0, writable: true })
+		vi.spyOn(task as any, "getSavedClineMessages").mockResolvedValue([])
+		const setupSpy = vi.spyOn(task as any, "setupTaskProgressFileWatcher")
+		;(task as any).disposeTaskProgressFileWatchers()
+		setupSpy.mockClear()
+
+		await task.hydratePersistedMessages()
+
+		expect(setupSpy).toHaveBeenCalledOnce()
 	})
 
 	it("rebinds progress watchers and session cwd when the conversation switches workspace", async () => {

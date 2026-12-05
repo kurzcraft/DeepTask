@@ -93,7 +93,7 @@ import { TerminalRegistry } from "../../integrations/terminal/TerminalRegistry"
 
 // utils
 import { calculateApiCostAnthropic, calculateApiCostOpenAI } from "../../shared/cost"
-import { getWorkspacePath } from "../../utils/path"
+import { arePathsEqual, getWorkspacePath } from "../../utils/path"
 import { getGlobalRooDirectory } from "../../services/roo-config" // kilocode_change: unified config dir
 
 // prompts
@@ -495,6 +495,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	// kilocode_change start
 	private taskProgressFileWatchers: vscode.FileSystemWatcher[] = []
 	private taskProgressSaveListener?: vscode.Disposable
+	private taskProgressChangeListener?: vscode.Disposable
 	private taskProgressRefreshInFlight?: Promise<void>
 	private taskProgressRefreshQueued = false
 	private taskProgressFilePath?: string
@@ -2037,6 +2038,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// after postState omit. Resume still loads the API transcript for model I/O.
 		this.clineMessages = await this.getSavedClineMessages()
 		this.clineMessagesEpoch += 1
+		// abort/dispose tears down EXTRA/task watchers. Extra windows and
+		// rehydrated hosts must listen again so unsaved editor edits still project.
+		this.setupTaskProgressFileWatcher()
 	}
 
 	private async addToClineMessages(message: ClineMessage) {
@@ -7522,6 +7526,12 @@ ${protocolHint}
 			console.error("Error disposing task progress save listener:", error)
 		}
 		this.taskProgressSaveListener = undefined
+		try {
+			this.taskProgressChangeListener?.dispose()
+		} catch (error) {
+			console.error("Error disposing task progress change listener:", error)
+		}
+		this.taskProgressChangeListener = undefined
 	}
 
 	private setupTaskProgressFileWatcher(): void {
@@ -7530,7 +7540,8 @@ ${protocolHint}
 		// nested light files must project into native todos without waiting
 		// for bind_task_progress. Also listen to onDidSaveTextDocument because
 		// some editors do not fire FileSystemWatcher onDidChange for in-place
-		// saves of already-open documents.
+		// saves of already-open documents, and onDidChangeTextDocument so
+		// unsaved buffer edits project before the next save.
 		this.disposeTaskProgressFileWatchers()
 		const refresh = () => this.queueTaskProgressFileRefresh()
 		const taskDir = path.join(this.cwd, "EXTRA", "task")
@@ -7558,6 +7569,13 @@ ${protocolHint}
 			const relPath = path.relative(this.cwd, document.uri.fsPath)
 			this.notifyTaskProgressFileChanged(relPath)
 		})
+		if (typeof vscode.workspace.onDidChangeTextDocument === "function") {
+			this.taskProgressChangeListener = vscode.workspace.onDidChangeTextDocument((event) => {
+				if (event.document.uri.scheme !== "file") return
+				const relPath = path.relative(this.cwd, event.document.uri.fsPath)
+				this.notifyTaskProgressFileChanged(relPath)
+			})
+		}
 		// kilocode_change end
 	}
 
@@ -7600,7 +7618,7 @@ ${protocolHint}
 			progressPath = this.resolveBoundTaskProgressPathForRefresh()
 		}
 		if (progressPath) {
-			const content = await fsp.readFile(progressPath, "utf8")
+			const content = await this.readTaskProgressFileContent(progressPath)
 			const fileTodos = parseMarkdownChecklist(content)
 			if (fileTodos.length === 0) return
 			this.todoList = fileTodos
@@ -7620,6 +7638,16 @@ ${protocolHint}
 		if (this.isChildAgent) return
 		if (relPath && !isTaskProgressMarkdownPath(this.cwd, relPath)) return
 		this.queueTaskProgressFileRefresh()
+	}
+
+	private async readTaskProgressFileContent(progressPath: string): Promise<string> {
+		const openDocument = vscode.workspace.textDocuments?.find(
+			(document) => document.uri.scheme === "file" && arePathsEqual(document.uri.fsPath, progressPath),
+		)
+		if (openDocument) {
+			return openDocument.getText()
+		}
+		return fsp.readFile(progressPath, "utf8")
 	}
 
 	private resolveBoundTaskProgressPathForRefresh(): string | undefined {

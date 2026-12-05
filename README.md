@@ -35,7 +35,7 @@
   <a href="#架构与可信度">架构</a>
 </p>
 
-> **Deeptask 9.4.7** 久跑 abort/recycle 不再把已绑定对话刷成空开始页。内存转录为空时宿主从 `ui_messages.json` 尾页回填；故意空开的 sibling 仍发空转录。聊天主体仍是 head+tail，不是 4.8 万行连续列表。证伪：已保存对话 abort/recycle 后仍落到开始页；新 sibling 继承上一份聊天。
+> **Deeptask 9.4.7** 久跑 abort/recycle 不再把已绑定对话刷成空开始页。内存转录为空时宿主从 `ui_messages.json` 尾页回填；故意空开的 sibling 仍发空转录。尾页没有 `say:"task"` 时仍用独立 `taskMessage` 保住原提示词，下一句继续该对话而不是 `newTask`。未保存的 `EXTRA/task` 缓冲改动会立刻投影到 native 待办。证伪：已保存对话 abort/recycle 后仍落到开始页；256+ 行 uni-research 尾页仍当空开；手改清单要等落盘才同步。
 >
 > **9.4.6** 聊天主体是 head+tail，不是 4.8 万行连续列表。第 0 行保住任务身份，ChatView 不会落到空开始页。最新 64 行 8k 截断；省略的 api_req/condense 变成隐藏 metric stub。左轨点到投影外的刻度会请求 focus 窗口；流式 `messageUpdated` 不再把 resident 数组撑回去。存储与模型 I/O 仍是全文。证伪：长 wait-command 仍水合 4.8 万行；空 `messages` 不是开始页；点缺失刻度不请求窗口。
 >

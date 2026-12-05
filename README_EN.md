@@ -35,7 +35,7 @@
   <a href="#architecture-and-trust">Architecture</a>
 </p>
 
-> **Deeptask 9.4.7** abort/recycle of a bound long-running chat no longer paints the empty start page. An empty in-memory transcript rehydrates from the persisted `ui_messages.json` tail; an intentional pending new sibling still posts an empty transcript. Chat remains head+tail, not a 48k continuous list. Falsification: abort/recycle of a saved chat still opens the start page; a new sibling inherits the previous chat.
+> **Deeptask 9.4.7** abort/recycle of a bound long-running chat no longer paints the empty start page. An empty in-memory transcript rehydrates from the persisted `ui_messages.json` tail; an intentional pending new sibling still posts an empty transcript. A tail page without `say:"task"` still keeps the original prompt in `taskMessage`, so the next send continues that chat instead of `newTask`. Unsaved `EXTRA/task` buffer edits project to native todos immediately. Falsification: abort/recycle of a saved chat still opens the start page; a 256+ row uni-research tail still looks empty; a checklist edit waits for disk save.
 >
 > **9.4.6** posts a true head+tail chat, not a 48k continuous list. Row 0 keeps task identity so ChatView does not fall through to the empty start page. Newest 64 rows stay 8k-truncated; omitted api_req/condense rows become hidden metric stubs. A rail tick outside the projected list requests a focus window; streaming `messageUpdated` no longer grows the resident array back. Storage and model I/O stay full. Falsification: a long wait-command chat still hydrates 48k rows; empty `messages` is not the start page; jumping a missing rail tick does not request a window.
 >

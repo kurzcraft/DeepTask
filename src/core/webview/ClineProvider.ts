@@ -3587,10 +3587,11 @@ export class ClineProvider
 	private async flushStateToWebview(force = false): Promise<void> {
 		if (this.stateSnapshotDisposed) return
 		const focused = this.getFocusedChatTask()
+		const sessionId = this.focusedSessionId() ?? focused?.taskId
 		const cursor = clineMessagesSnapshotCursor({
 			pendingNewConversation: Boolean(this.pendingNewConversation),
-			taskId: focused?.taskId,
-			instanceId: focused?.instanceId,
+			taskId: focused?.taskId ?? sessionId,
+			instanceId: focused?.instanceId ?? (sessionId ? "persisted" : undefined),
 			epoch: focused?.clineMessagesEpoch,
 		})
 		const includeClineMessages = shouldPostClineMessages(force, cursor, this.lastPostedClineMessagesCursor)
@@ -3787,7 +3788,34 @@ export class ClineProvider
 			transcriptPageInstanceId: instanceId,
 			userMessageRail: projectUserMessageRailIndex(stored),
 			transcriptLength: stored.length,
-			taskMessage: extractTaskMessage(stored),
+			// `stored` is the full in-memory history; the page startIndex must
+			// not hide a leading say:text seed that is still at stored[0].
+			taskMessage: extractTaskMessage(stored, { startIndex: 0 }),
+		}
+	}
+
+	private async loadPersistedTaskMessage(
+		filePath: string,
+		page: { records: ClineMessage[]; startIndex: number },
+	): Promise<ClineMessage | undefined> {
+		const fromPage = extractTaskMessage(page.records, { startIndex: page.startIndex })
+		if (fromPage || page.startIndex === 0) {
+			return fromPage
+		}
+		try {
+			const head = await readUiMessagesPage<ClineMessage>(filePath, {
+				direction: "forward",
+				anchorIndex: 0,
+				maxRows: 1,
+			})
+			return extractTaskMessage(head.records, { startIndex: 0 })
+		} catch (error) {
+			this.log(
+				`[buildClineMessagesSnapshot] persisted task row failed: ${
+					error instanceof Error ? error.message : String(error)
+				}`,
+			)
+			return undefined
 		}
 	}
 
@@ -3796,6 +3824,7 @@ export class ClineProvider
 		startIndex: number
 		totalRecords: number
 		hasPrevious: boolean
+		taskMessage: ClineMessage | undefined
 	} | undefined> {
 		try {
 			const { getTaskDirectoryPath } = await import("../../utils/storage")
@@ -3813,6 +3842,7 @@ export class ClineProvider
 				startIndex: page.startIndex,
 				totalRecords: page.totalRecords,
 				hasPrevious: page.previousAnchorIndex !== null,
+				taskMessage: await this.loadPersistedTaskMessage(filePath, page),
 			}
 		} catch (error) {
 			this.log(
@@ -3856,10 +3886,10 @@ export class ClineProvider
 					transcriptPageHasPrevious: persisted.hasPrevious,
 					transcriptPageHasNext: false,
 					transcriptPageTaskId: focusedTask?.taskId ?? sessionId,
-					transcriptPageInstanceId: focusedTask?.instanceId,
+					transcriptPageInstanceId: focusedTask?.instanceId ?? "persisted",
 					userMessageRail: projectUserMessageRailIndex(persisted.records),
 					transcriptLength: persisted.totalRecords,
-					taskMessage: extractTaskMessage(persisted.records),
+					taskMessage: persisted.taskMessage,
 				}
 			}
 		}
@@ -4112,9 +4142,10 @@ export class ClineProvider
 			).defaultModel,
 			currentTaskItem: this.pendingNewConversation
 				? undefined
-				: this.getFocusedChatTask()?.taskId
-					? (taskHistory || []).find((item: HistoryItem) => item.id === this.getFocusedChatTask()?.taskId)
-					: undefined,
+				: (taskHistory || []).find(
+						(item: HistoryItem) =>
+							item.id === (this.getFocusedChatTask()?.taskId ?? this.focusedSessionId()),
+					),
 			...(options?.includeClineMessages === false ? {} : await this.buildClineMessagesSnapshot()),
 			currentTaskTodos: this.pendingNewConversation ? [] : this.getFocusedChatTask()?.todoList || [],
 			// kilocode_change start: ChatView force-continue/cancel must follow the
