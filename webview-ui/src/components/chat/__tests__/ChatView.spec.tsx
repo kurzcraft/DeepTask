@@ -937,6 +937,20 @@ describe("ChatView - leading task stays in header", () => {
 		})
 		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "newTask" }))
 	})
+
+	it("does not paint another conversation's leftover taskMessage as the header of an empty body", async () => {
+		const { queryByText, getByText } = renderChatView()
+		mockPostMessage({
+			taskMessage: { type: "say", say: "task", ts: 1, text: "previous conversation prompt" },
+			currentTaskItem: { id: "task-b", number: 2, ts: 2, task: "uni-research prompt" },
+			transcriptPageTaskId: "task-b",
+			transcriptPageInstanceId: "inst-recycled",
+			clineMessages: [],
+		})
+
+		await waitFor(() => expect(queryByText("previous conversation prompt")).not.toBeInTheDocument())
+		await waitFor(() => expect(getByText("uni-research prompt")).toBeInTheDocument())
+	})
 })
 
 describe("ChatView - Sound Playing Tests", () => {

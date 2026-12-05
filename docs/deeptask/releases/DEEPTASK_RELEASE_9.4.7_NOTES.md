@@ -15,8 +15,7 @@ Falsification: abort/recycle of a saved chat still opens the start page; a new s
 
 ## Tail pages keep the original prompt
 
-A recycled 256-row tail often starts wi你已被自动程序激活
-th `say:"text"`, not `say:"task"`. Treating that first row as the title (or as “no task”) sent ChatView to the empty start page, so the next send became `newTask`.
+A recycled 256-row tail often starts with `say:"text"`, not `say:"task"`. Treating that first row as the title (or as “no task”) sent ChatView to the empty start page, so the next send became `newTask`.
 
 9.4.7:
 
@@ -25,6 +24,18 @@ th `say:"text"`, not `say:"task"`. Treating that first row as the title (or as �
 - ChatView treats `currentTaskItem` / host `taskMessage` as a bound conversation even if the visible page has no task row.
 
 Falsification: a 256+ row uni-research tail still opens the start page; the header shows the newest assistant/tool row.
+
+## Recycle keeps the current title, not another chat's leftover
+
+Same-chat recycle mints a new `instanceId`. Clearing the resident rows on that change painted a blank body while a leftover `taskMessage` from another conversation stayed in merge.
+
+9.4.7:
+
+- Same-chat recycle keeps the resident tail; only a conversation identity change clears it.
+- Incremental posts that omit `taskMessage` drop a leftover prompt when `currentTaskItem.id` changes.
+- ChatView keeps the focused `currentTaskItem.task` as the header and refuses another conversation's leftover `taskMessage`.
+
+Falsification: a recycled long chat still shows a blank body with another chat's title; switching chats still paints the previous prompt over an empty body.
 
 ## Unsaved EXTRA/task edits project immediately
 

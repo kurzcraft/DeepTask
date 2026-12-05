@@ -350,12 +350,19 @@ export const mergeExtensionState = (
 	const customModePrompts = { ...prevCustomModePrompts, ...newCustomModePrompts }
 	const experiments = { ...prevExperiments, ...newExperiments }
 	const rest = { ...prevRest, ...newRest }
+	const prevTaskId = (prevRest as { currentTaskItem?: { id?: string } }).currentTaskItem?.id
+	const newTaskId = newRest.currentTaskItem?.id
 	// JSON drops `taskMessage: undefined` / `currentTaskItem: undefined`. An
 	// explicit empty transcript with no current task is the empty start page —
 	// do not keep the previous prompt or history item.
 	if (Array.isArray(_newClineMessages) && _newClineMessages.length === 0 && newRest.currentTaskItem == null) {
 		delete rest.taskMessage
 		delete rest.currentTaskItem
+	}
+	// Incremental posts omit taskMessage. A leftover prompt from the previous
+	// conversation must not become the next chat's header.
+	if (newTaskId !== prevTaskId && newRest.taskMessage === undefined) {
+		delete rest.taskMessage
 	}
 
 	// Note that we completely replace the previous apiConfiguration and customSupportPrompts objects
@@ -584,22 +591,24 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 							instanceId: newState.transcriptPageInstanceId,
 						}
 						const previousTask = transcriptTaskInstanceRef.current
-						const identityChanged =
-							!!previousTask &&
-							(previousTask.taskId !== taskInstance.taskId ||
-								previousTask.instanceId !== taskInstance.instanceId)
-						if (identityChanged) {
+						const conversationChanged =
+							!!previousTask && previousTask.taskId !== taskInstance.taskId
+						const instanceChanged =
+							!!previousTask && previousTask.instanceId !== taskInstance.instanceId
+						if (conversationChanged || instanceChanged) {
 							activeTranscriptRequestRef.current = undefined
 							skippedLiveTailTsRef.current = undefined
+						}
+						// Recycle of the same chat mints a new instanceId. Clearing the
+						// resident rows on that change paints a blank body while the
+						// leftover taskMessage from another chat stays in merge.
+						if (conversationChanged) {
 							transcriptWindowRef.current = {
 								startIndex: 0,
 								messages: [],
 								hasPrevious: false,
 								hasNext: false,
 							}
-							// Drop the previous conversation's rows immediately. An
-							// incremental post that omits clineMessages used to keep
-							// the old live-command chrome until the next full snapshot.
 							if (newState.clineMessages === undefined) {
 								clineMessagesRef.current = []
 								setClineMessages([])

@@ -220,8 +220,15 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// the bounded page window. messages.at(0) is only a fallback for the first
 	// screen that still contains that row, never a mid-history page header.
 	const task = useMemo(() => {
-		if (taskMessage?.type === "say" && (taskMessage.say === "task" || taskMessage.say === "text")) {
-			return taskMessage
+		const historyTitle = currentTaskItem?.task?.trim()
+		const hostTitle =
+			taskMessage?.type === "say" && (taskMessage.say === "task" || taskMessage.say === "text")
+				? taskMessage
+				: undefined
+		// Recycle/switch can leave another conversation's taskMessage. Only
+		// keep the host title when it matches the focused history item.
+		if (hostTitle && (!historyTitle || hostTitle.text?.trim() === historyTitle)) {
+			return hostTitle
 		}
 		const first = messages.at(0)
 		// Compact head+tail still keeps say:"task" at the window head even when
@@ -233,16 +240,21 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		if (first?.type === "say" && first.say === "text" && windowStart === 0) {
 			return first
 		}
-		const historyTitle = currentTaskItem?.task?.trim()
-		if (first || historyTitle) {
+		if (!first) {
+			if (!historyTitle) return optimisticHomeTask
 			return {
-				ts: first?.ts ?? currentTaskItem?.ts ?? -1,
+				ts: currentTaskItem?.ts ?? -1,
 				type: "say" as const,
 				say: "task" as const,
-				text: historyTitle || first?.text || "",
+				text: historyTitle,
 			}
 		}
-		return optimisticHomeTask
+		return {
+			ts: first.ts ?? currentTaskItem?.ts ?? -1,
+			type: "say" as const,
+			say: "task" as const,
+			text: historyTitle || first.text || "",
+		}
 	}, [taskMessage, messages, optimisticHomeTask, transcriptWindowStartIndex, currentTaskItem?.task, currentTaskItem?.ts])
 
 	// kilocode_change start
@@ -1339,11 +1351,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				// Never let leftover activeCommand IDs or sticky busy state route the first
 				// message into terminal continue / askResponse (input would only clear).
 				// A recycled long chat can post a tail page without a leading say:"task"
-				// row; currentTaskItem / host taskMessage still identify the conversation.
-				const hasBoundConversation = Boolean(
-					currentTaskItemIdRef.current ||
-						(taskMessage?.type === "say" && (taskMessage.say === "task" || taskMessage.say === "text")),
-				)
+				// row. Only the focused history item binds the conversation — leftover
+				// taskMessage from another chat must not look like a live task.
+				const hasBoundConversation = Boolean(currentTaskItemIdRef.current)
 				if (messagesRef.current.length === 0 && !hasBoundConversation) {
 					userRespondedRef.current = true
 					activeCommandExecutionIdsRef.current.clear()

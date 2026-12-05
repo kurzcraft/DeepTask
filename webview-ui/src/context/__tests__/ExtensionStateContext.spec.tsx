@@ -319,6 +319,75 @@ describe("ExtensionStateContext", () => {
 		expect(JSON.parse(screen.getByTestId("cline-messages").textContent!)).toEqual([])
 	})
 
+	it("keeps the transcript when the same chat recycles with a new instanceId", () => {
+		render(
+			<ExtensionStateContextProvider>
+				<TestComponent />
+			</ExtensionStateContextProvider>,
+		)
+
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "state",
+						state: {
+							apiConfiguration: { apiProvider: "anthropic" },
+							transcriptPageTaskId: "task-a",
+							transcriptPageInstanceId: "inst-a",
+							clineMessages: [{ ts: 1, type: "say", say: "text", text: "live-command" }],
+						},
+					},
+				}),
+			)
+		})
+
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "state",
+						state: {
+							apiConfiguration: { apiProvider: "anthropic" },
+							transcriptPageTaskId: "task-a",
+							transcriptPageInstanceId: "inst-recycled",
+							isActivelyRunning: false,
+						},
+					},
+				}),
+			)
+		})
+
+		expect(JSON.parse(screen.getByTestId("cline-messages").textContent!)).toEqual([
+			{ ts: 1, type: "say", say: "text", text: "live-command" },
+		])
+	})
+
+	it("drops leftover taskMessage when currentTaskItem identity changes", () => {
+		const prevState = {
+			version: "",
+			clineMessages: [{ ts: 1, type: "say", say: "task", text: "previous prompt" }],
+			taskMessage: { ts: 1, type: "say", say: "task", text: "previous prompt" },
+			currentTaskItem: { id: "task-old", number: 1, ts: 1, task: "previous prompt" },
+			apiConfiguration: { providerId: "openrouter" },
+			experiments: {},
+			customModePrompts: {},
+			customSupportPrompts: {},
+		} as unknown as ExtensionState
+		const newState = {
+			version: "",
+			currentTaskItem: { id: "task-new", number: 2, ts: 2, task: "uni-research prompt" },
+			apiConfiguration: { providerId: "openrouter" },
+			experiments: {},
+			customModePrompts: {},
+			customSupportPrompts: {},
+		} as unknown as ExtensionState
+
+		const result = mergeExtensionState(prevState, newState)
+		expect(result.taskMessage).toBeUndefined()
+		expect(result.currentTaskItem).toMatchObject({ id: "task-new" })
+	})
+
 	it("replaces the transcript when the host posts an empty clineMessages array", () => {
 		render(
 			<ExtensionStateContextProvider>
