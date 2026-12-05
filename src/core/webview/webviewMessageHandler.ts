@@ -49,7 +49,9 @@ import { CloudService } from "@roo-code/cloud"
 import { TelemetryService } from "@roo-code/telemetry"
 
 import { type ApiMessage } from "../task-persistence/apiMessages"
-import { saveTaskMessages } from "../task-persistence"
+import { readTaskMessages, readUiMessagesPage, saveTaskMessages, UI_MESSAGE_PAGE_LIMITS } from "../task-persistence"
+import { GlobalFileNames } from "../../shared/globalFileNames"
+import { getTaskDirectoryPath } from "../../utils/storage"
 
 import { ClineProvider } from "./ClineProvider"
 import { BrowserSessionPanelManager } from "./BrowserSessionPanelManager"
@@ -908,22 +910,10 @@ export const webviewMessageHandler = async (
 				const pendingConversation = provider.pendingNewConversation
 				if (pendingConversation) {
 					const requestedWorkspace = pendingConversation.workspacePath ?? pendingConversation.folderPath
-					const relocated = await provider.ensureUnoccupiedWorkspace({
-						workspacePath: requestedWorkspace,
-						folderPath: pendingConversation.folderPath,
-						conversationId: pendingConversation.id,
-						name: resolved.text.slice(0, 40),
-						description: resolved.text.slice(0, 80),
-					})
 					const task = await provider.createTask(resolved.text, resolved.images, undefined, {
 						keepRunningTask: true,
-						workspacePath: relocated.path,
+						workspacePath: requestedWorkspace,
 					})
-					if (relocated.created) {
-						await provider
-							.getWorkspaceService(pendingConversation.folderPath)
-							.claim(relocated.created.name, `task:${task.taskId}`)
-					}
 					await provider.parallelManager.bindConversation(
 						pendingConversation.id,
 						task.taskId,
@@ -980,9 +970,9 @@ export const webviewMessageHandler = async (
 					workspacePath: folder,
 				}
 				await provider.postStateToWebview()
+				await provider.parallelManager.broadcast()
 				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
 				await provider.postMessageToWebview({ type: "parallelWorkspaceChanged", text: folder })
-				await provider.parallelManager.broadcast()
 			}
 			break
 		}
@@ -1078,9 +1068,9 @@ export const webviewMessageHandler = async (
 				workspacePath,
 			}
 			await provider.postStateToWebview()
+			await manager.broadcast()
 			await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
 			await provider.postMessageToWebview({ type: "parallelWorkspaceChanged", text: workspacePath })
-			await manager.broadcast()
 			break
 		}
 		case "parallel.selectConversation": {
@@ -1112,10 +1102,12 @@ export const webviewMessageHandler = async (
 					workspacePath,
 				}
 				await provider.postStateToWebview()
+				await manager.broadcast()
 				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
 				if (workspacePath) {
 					await provider.postMessageToWebview({ type: "parallelWorkspaceChanged", text: workspacePath })
 				}
+				break
 			}
 			await manager.broadcast()
 			break
@@ -1141,9 +1133,9 @@ export const webviewMessageHandler = async (
 					workspacePath: workspace.path,
 				}
 				await provider.postStateToWebview()
+				await manager.broadcast()
 				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
 				await provider.postMessageToWebview({ type: "parallelWorkspaceChanged", text: workspace.path })
-				await manager.broadcast()
 			} catch (error) {
 				const detail = error instanceof Error ? error.message : String(error)
 				vscode.window.showErrorMessage(
@@ -1174,9 +1166,9 @@ export const webviewMessageHandler = async (
 					workspacePath: workspace.path,
 				}
 				await provider.postStateToWebview()
+				await manager.broadcast()
 				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
 				await provider.postMessageToWebview({ type: "parallelWorkspaceChanged", text: workspace.path })
-				await manager.broadcast()
 			} catch (error) {
 				const detail = error instanceof Error ? error.message : String(error)
 				vscode.window.showErrorMessage(`Failed to fork workspace: ${detail}`)
@@ -1797,7 +1789,48 @@ export const webviewMessageHandler = async (
 			break
 		}
 		case "requestTranscriptPage": {
-			await provider.focusTranscriptTimestamp(message.messageTs)
+			const task = provider.getFocusedChatTask?.() ?? provider.getCurrentTask()
+			const requestId = message.pageRequestId
+			if (!task || !requestId) break
+			const taskId = task.taskId
+			const instanceId = task.instanceId
+			const direction = message.pageDirection ?? "backward"
+			try {
+				const taskDir = await getTaskDirectoryPath(provider.contextProxy.globalStorageUri.fsPath, taskId)
+				const filePath = path.join(taskDir, GlobalFileNames.uiMessages)
+				let anchorIndex = message.pageStartIndex
+				if (anchorIndex === undefined && typeof message.messageTs === "number") {
+					const focusIndex = task.clineMessages.findIndex((row) => row.ts === message.messageTs)
+					anchorIndex = focusIndex < 0 ? undefined : focusIndex
+				}
+				const page = await readUiMessagesPage<ClineMessage>(filePath, {
+					anchorIndex,
+					direction,
+					maxRows: UI_MESSAGE_PAGE_LIMITS.maxRows,
+					maxPageBytes: UI_MESSAGE_PAGE_LIMITS.maxPageBytes,
+				})
+				const focused = provider.getFocusedChatTask?.() ?? provider.getCurrentTask()
+				if (focused?.taskId !== taskId || focused.instanceId !== instanceId) break
+				await provider.postMessageToWebview({
+					type: "transcriptPageResponse",
+					transcriptPageRequestId: requestId,
+					transcriptPageTaskId: taskId,
+					transcriptPageInstanceId: instanceId,
+					transcriptPageMessages: page.records,
+					transcriptPageStartIndex: page.startIndex,
+					transcriptPageHasPrevious: page.previousAnchorIndex !== null,
+					transcriptPageHasNext: page.nextAnchorIndex !== null,
+				})
+			} catch (error) {
+				provider.log(`[requestTranscriptPage] ${error instanceof Error ? error.message : String(error)}`)
+				await provider.postMessageToWebview({
+					type: "transcriptPageResponse",
+					transcriptPageRequestId: requestId,
+					transcriptPageTaskId: taskId,
+					transcriptPageInstanceId: instanceId,
+					text: error instanceof Error ? error.message : String(error),
+				})
+			}
 			break
 		}
 		case "clearTask":

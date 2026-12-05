@@ -5,9 +5,9 @@ import type { ClineMessage } from "@roo-code/types"
  * Bounded transcript projection for the webview (kilocode_change).
  *
  * Live display keeps a continuous list: cheap-preview historical rows, 8k
- * tail, image budget. Recycle / in-place compact (host omittedHint > 0 or
- * compactRenderer) omit the middle: row 0, metric stubs, optional focus
- * window, newest `tail` rows. A 48k-row snapshot must not re-inflate after
+ * tail, image budget. Recycle rehydrates the newest 256-row page; in-place
+ * compact (compactRenderer) only re-projects image/command tails and must
+ * not omit the live middle. A 48k-row snapshot must not re-inflate after
  * recycle. This projector:
  *   - keeps row 0 (task identity; ChatView empty-list is the start page)
  *   - live: keeps every middle row (cheap-previewed)
@@ -15,9 +15,10 @@ import type { ClineMessage } from "@roo-code/types"
  *   - compact: keeps a host focus window (middle non-stubs, capped)
  *   - caps images so streaming cannot re-inflate stripped blobs
  *   - caches ONLY the final clone (never the full source)
+ *   - host omittedHint is a count only; it must not fold the middle
  *
- * Storage and model I/O stay full. Jumping a rail tick outside a compact
- * list requests a host focus window; do not auto-page on scroll.
+ * Storage and model I/O stay full. Jumping a rail tick outside the resident
+ * window requests a host focus page; scrolling to the top loads older rows.
  *
  * Identity stability contract (critical for the incremental caches in
  * consolidateCommandsIncremental / consolidateTokenUsageIncremental /
@@ -30,9 +31,95 @@ import type { ClineMessage } from "@roo-code/types"
  *     flags change. Task switch / rewind resets the cache.
  */
 
-/** Newest rows stay 8k-truncated (host). Compact omits/stubs older rows. */
+export interface TranscriptWindow {
+	startIndex: number
+	messages: ClineMessage[]
+	hasPrevious: boolean
+	hasNext: boolean
+}
+
+export function appendLiveTranscriptMessage(
+	window: TranscriptWindow,
+	message: ClineMessage,
+	maxRows: number,
+): TranscriptWindow | undefined {
+	if (!Number.isSafeInteger(maxRows) || maxRows < 1) throw new RangeError("maxRows must be positive")
+	if (window.hasNext) return undefined
+
+	const messages = [...window.messages, message]
+	const excess = Math.max(0, messages.length - maxRows)
+	return {
+		startIndex: window.startIndex + excess,
+		messages: excess ? messages.slice(excess) : messages,
+		hasPrevious: window.hasPrevious || excess > 0,
+		hasNext: false,
+	}
+}
+
+function capTranscriptWindow(window: TranscriptWindow, maxRows: number): TranscriptWindow {
+	if (window.messages.length <= maxRows) return window
+	const startIndex = window.startIndex + window.messages.length - maxRows
+	return {
+		startIndex,
+		messages: window.messages.slice(-maxRows),
+		hasPrevious: startIndex > 0 || window.hasPrevious,
+		hasNext: window.hasNext,
+	}
+}
+
+export function mergeTranscriptPage(
+	current: TranscriptWindow,
+	incoming: TranscriptWindow,
+	maxRows: number,
+): TranscriptWindow {
+	if (!Number.isSafeInteger(maxRows) || maxRows < 1) throw new RangeError("maxRows must be positive")
+	if (current.messages.length === 0) return capTranscriptWindow(incoming, maxRows)
+	const currentEnd = current.startIndex + current.messages.length
+	const incomingEnd = incoming.startIndex + incoming.messages.length
+	const isContinuous = incoming.startIndex <= currentEnd && incomingEnd >= current.startIndex
+	if (!isContinuous) return capTranscriptWindow(incoming, maxRows)
+	const unionStart = Math.min(current.startIndex, incoming.startIndex)
+	const unionEnd = Math.max(currentEnd, incomingEnd)
+	const rows = new Map<number, ClineMessage>()
+	incoming.messages.forEach((message, offset) => rows.set(incoming.startIndex + offset, message))
+	// Preserve resident rows that may have received live updates after the page request.
+	current.messages.forEach((message, offset) => rows.set(current.startIndex + offset, message))
+	let mergedStart = unionStart
+	let mergedEnd = unionEnd
+	if (mergedEnd - mergedStart > maxRows) {
+		const addedBefore = incoming.startIndex < current.startIndex
+		if (addedBefore) mergedEnd = mergedStart + maxRows
+		else mergedStart = mergedEnd - maxRows
+	}
+	const messages: ClineMessage[] = []
+	for (let index = mergedStart; index < mergedEnd; index++) {
+		const message = rows.get(index)
+		if (!message) {
+			if (messages.length === 0) {
+				mergedStart = index + 1
+				continue
+			}
+			mergedEnd = index
+			break
+		}
+		messages.push(message)
+	}
+	return {
+		startIndex: mergedStart,
+		messages,
+		hasPrevious:
+			mergedStart > unionStart ||
+			(mergedStart > 0 &&
+				(incoming.startIndex <= current.startIndex ? incoming.hasPrevious : current.hasPrevious)),
+		hasNext: mergedEnd < unionEnd || (incomingEnd >= currentEnd ? incoming.hasNext : current.hasNext),
+	}
+}
+
+/** Resident page window kept in the webview; older/newer rows load by paging. */
+export const BOUND_TRANSCRIPT_WINDOW_ROWS = 256
+/** Newest rows stay 8k-truncated (host). Live keeps the paged window continuous. */
 export const BOUND_TRANSCRIPT_TAIL = 64
-/** Extra verbatim rows tolerated before compacting (unused; paging is gone). */
+/** Extra verbatim rows tolerated before compacting (paging still owns history). */
 export const BOUND_TRANSCRIPT_HYSTERESIS = 16
 /** Align with host WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT. */
 export const BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT = 120
@@ -444,9 +531,11 @@ export function createBoundTranscriptProjector(
 			const seedFromHost = typeof omittedHint === "number"
 			if (typeof omitMiddle === "boolean") {
 				omitMiddleSticky = omitMiddle
-			} else if (seedFromHost) {
-				omitMiddleSticky = (omittedHint ?? 0) > 0
 			}
+			// Host omittedHint is a count of rows already outside this page.
+			// Do not sticky-omit the middle from a positive hint: live/fallback
+			// snapshots stay continuous; only an explicit omitMiddle=true
+			// (recycle compact) folds head+tail.
 			if (seedFromHost) {
 				extrasSeeded = false
 				extraKeepSet = new Set()

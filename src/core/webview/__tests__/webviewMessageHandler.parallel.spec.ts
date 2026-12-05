@@ -166,16 +166,13 @@ describe("webviewMessageHandler - pending new conversation", () => {
 		const setActiveConversation = vi.fn().mockResolvedValue(undefined)
 		const broadcast = vi.fn().mockResolvedValue(undefined)
 		const focusTask = vi.fn().mockResolvedValue(undefined)
-		const ensureUnoccupiedWorkspace = vi.fn().mockResolvedValue({ path: "/repo/.kilocode/worktrees/isolated" })
 		const provider = {
 			pendingNewConversation: pending,
 			getCurrentTask: vi.fn().mockReturnValue(undefined),
 			getState: vi.fn().mockResolvedValue({}),
 			cwd: "/repo",
-			ensureUnoccupiedWorkspace,
 			createTask,
 			focusTask,
-			getWorkspaceService: vi.fn().mockReturnValue({ claim: vi.fn() }),
 			parallelManager: { bindConversation, setActiveConversation, broadcast },
 			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
 		} as unknown as ClineProvider
@@ -185,7 +182,7 @@ describe("webviewMessageHandler - pending new conversation", () => {
 		expect(pendingDuringCreate).toEqual(pending)
 		expect(createTask).toHaveBeenCalledWith("second conversation", undefined, undefined, {
 			keepRunningTask: true,
-			workspacePath: "/repo/.kilocode/worktrees/isolated",
+			workspacePath: "/repo",
 		})
 		expect(provider.pendingNewConversation).toBeUndefined()
 		expect(bindConversation).toHaveBeenCalledWith("cv-new", "task-new", "second conversation")
@@ -224,6 +221,43 @@ describe("webviewMessageHandler - select live subagent conversation", () => {
 
 		expect(setActiveConversation).toHaveBeenCalledWith("cv-sa")
 		expect(focusTask).toHaveBeenCalledWith("sa-1")
+		expect(broadcast).toHaveBeenCalled()
+	})
+
+	test("selecting an empty sibling shows the start page instead of the previous chat", async () => {
+		const focusTask = vi.fn().mockResolvedValue(undefined)
+		const setActiveConversation = vi.fn().mockResolvedValue(undefined)
+		const broadcast = vi.fn().mockResolvedValue(undefined)
+		const getConversation = vi.fn().mockResolvedValue({
+			id: "cv-empty",
+			folderPath: "/media/kurz/aleber/RSI",
+			workspacePath: "/media/kurz/aleber/RSI",
+		})
+		const provider = {
+			pendingNewConversation: undefined as
+				| { id: string; folderPath: string; workspacePath?: string }
+				| undefined,
+			focusTask,
+			getCurrentTask: vi.fn().mockReturnValue({ cwd: "/media/kurz/aleber/RSI", taskId: "old" }),
+			postStateToWebview: vi.fn().mockResolvedValue(undefined),
+			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
+			parallelManager: {
+				getConversation,
+				setActiveConversation,
+				broadcast,
+			},
+		} as unknown as ClineProvider
+
+		await webviewMessageHandler(provider, { type: "parallel.selectConversation", text: "cv-empty" })
+
+		expect(setActiveConversation).toHaveBeenCalledWith("cv-empty")
+		expect(focusTask).not.toHaveBeenCalled()
+		expect(provider.pendingNewConversation).toEqual({
+			id: "cv-empty",
+			folderPath: "/media/kurz/aleber/RSI",
+			workspacePath: "/media/kurz/aleber/RSI",
+		})
+		expect(provider.postMessageToWebview).toHaveBeenCalledWith({ type: "invoke", invoke: "newChat" })
 		expect(broadcast).toHaveBeenCalled()
 	})
 })

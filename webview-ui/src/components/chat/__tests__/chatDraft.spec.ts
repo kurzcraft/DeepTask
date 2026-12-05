@@ -36,6 +36,21 @@ describe("chatDraft", () => {
 		expect(vscode.setState).toHaveBeenCalledWith({ chatDraft: "未发送的输入" })
 	})
 
+	it("restores the last focused composer on recycle remount without an id", () => {
+		writeChatDraft("keep-after-recycle", "cv-live")
+		expect(readChatDraft()).toBe("keep-after-recycle")
+		expect(readChatDraft("cv-live")).toBe("keep-after-recycle")
+	})
+
+	it("does not let an empty sibling inherit the previous conversation draft", () => {
+		writeChatDraft("previous unsent prompt", "cv-old")
+		expect(readChatDraft("cv-new")).toBe("")
+		writeChatDraft("", "cv-new")
+		expect(readChatDraft()).toBe("")
+		expect(readChatDraft("cv-new")).toBe("")
+		expect(readChatDraft("cv-old")).toBe("previous unsent prompt")
+	})
+
 	it("clears the draft after send without wiping unrelated webview state", () => {
 		vscode.setState({ other: 1, chatDraft: "keep me" })
 		writeChatDraft("")

@@ -17,6 +17,15 @@ export const handleUri = async (uri: vscode.Uri) => {
 		return
 	}
 
+	// kilocode_change start: select the rail row then send. Empty siblings use
+	// newTask; never clipboard-paste into the focused webview.
+	if (path === "/sendConversationMessage" || path === "/sendMessage") {
+		const id = query.get("id") ?? query.get("taskId") ?? query.get("conversationId") ?? ""
+		const text = query.get("text") ?? query.get("message") ?? query.get("file") ?? query.get("path") ?? ""
+		await vscode.commands.executeCommand(`${Package.name}.sendConversationMessage`, id, text)
+		return
+	}
+
 	// kilocode_change start: same as clicking data-testid="parallel-rail-folder-name".
 	if (path === "/newConversation" || path === "/newChat") {
 		const folder =

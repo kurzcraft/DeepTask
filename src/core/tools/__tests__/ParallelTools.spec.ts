@@ -328,33 +328,20 @@ describe("DispatchSubagentsTool", () => {
 		expect(callbacks.pushToolResult).not.toHaveBeenCalled()
 	})
 
-	test("a busy named workspace is forked into a sibling worktree", async () => {
+	test("a busy named workspace is not forked into a sibling worktree", async () => {
 		const callbacks = makeCallbacks()
-		const created = {
-			name: "ws-fork",
-			path: "/repo/.kilocode/worktrees/ws-fork",
-			branch: "deeptask/ws-fork",
-		}
 		const provider = makeProvider({
 			agentSubagentDispatchEnabled: true,
 			agentWorkspaceManagementEnabled: true,
 		})
 		provider.workspaceService = {
-			claim: vi.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce(created),
-			create: vi.fn(async () => created),
+			claim: vi.fn().mockResolvedValue(undefined),
+			create: vi.fn(),
 		}
 		provider.parallelManager = {
 			folderPathForPath: (cwd: string) => cwd,
-			spawn: vi.fn(() => ({ sessionId: "sa-1", done: Promise.resolve() })),
-			getSession: () => ({
-				info: {
-					label: "impl",
-					status: "completed",
-					workspaceName: created.name,
-					branch: created.branch,
-					result: "ok",
-				},
-			}),
+			spawn: vi.fn(),
+			getSession: () => undefined,
 			cancelChildrenOf: vi.fn(),
 			broadcast: vi.fn(async () => undefined),
 		}
@@ -363,15 +350,11 @@ describe("DispatchSubagentsTool", () => {
 			makeTask(provider),
 			callbacks,
 		)
-		expect(provider.workspaceService.create).toHaveBeenCalledWith({
-			name: "ws-fork",
-			description: "write files",
-			folderPath: "/repo",
-		})
-		expect(provider.parallelManager.spawn).toHaveBeenCalledWith(
-			expect.anything(),
-			expect.objectContaining({ workspaceName: created.name, workspacePath: created.path }),
-		)
+		expect(provider.workspaceService.create).not.toHaveBeenCalled()
+		expect(provider.parallelManager.spawn).not.toHaveBeenCalled()
+		const result = JSON.stringify(callbacks.pushToolResult.mock.calls[0][0])
+		expect(result).toContain("is busy")
+		expect(result).toContain("does not fork")
 	})
 
 	test("subagents get a workspace by default (needs_workspace defaults to true)", async () => {

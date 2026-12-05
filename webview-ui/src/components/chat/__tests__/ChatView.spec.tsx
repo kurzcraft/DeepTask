@@ -8,6 +8,7 @@ import { ExtensionStateContextProvider } from "@src/context/ExtensionStateContex
 import { vscode } from "@src/utils/vscode"
 
 import ChatView, { ChatViewProps } from "../ChatView"
+import { writeChatDraft } from "../chatDraft"
 
 // Define minimal types needed for testing
 interface ClineMessage {
@@ -31,11 +32,19 @@ interface ExtensionState {
 }
 
 // Mock vscode API
-vi.mock("@src/utils/vscode", () => ({
-	vscode: {
-		postMessage: vi.fn(),
-	},
-}))
+vi.mock("@src/utils/vscode", () => {
+	let state: unknown
+	return {
+		vscode: {
+			postMessage: vi.fn(),
+			getState: vi.fn(() => state),
+			setState: vi.fn((next: unknown) => {
+				state = next
+				return next
+			}),
+		},
+	}
+})
 
 // Mock use-sound hook
 const mockPlayFunction = vi.fn()
@@ -513,6 +522,9 @@ describe("ChatView - streaming output following", () => {
 	it("jumps a rail tick already in the projected list without requesting a focus window", async () => {
 		const result = renderChatView()
 		mockPostMessage({
+			transcriptPageTaskId: "task-a",
+			transcriptPageInstanceId: "inst-1",
+			transcriptPageStartIndex: 0,
 			clineMessages: [
 				{ type: "say", say: "task", ts: 1, text: "Active task" },
 				{ type: "say", say: "user_feedback", ts: 10, text: "first question" },
@@ -549,10 +561,13 @@ describe("ChatView - streaming output following", () => {
 	it("requests a focus window when a rail tick is outside the projected list", async () => {
 		const result = renderChatView()
 		mockPostMessage({
-			clineMessages: [
-				{ type: "say", say: "task", ts: 1, text: "Active task" },
-				{ type: "say", say: "text", ts: 90, text: "live tail" },
-			],
+			taskMessage: { type: "say", say: "task", ts: 1, text: "Active task" },
+			transcriptPageTaskId: "task-a",
+			transcriptPageInstanceId: "inst-1",
+			transcriptPageStartIndex: 88,
+			transcriptPageHasPrevious: true,
+			transcriptPageHasNext: false,
+			clineMessages: [{ type: "say", say: "text", ts: 90, text: "live tail" }],
 			userMessageRail: [
 				{ ts: 10, index: 1, preview: "first question" },
 				{ ts: 50, index: 40, preview: "later question" },
@@ -561,17 +576,78 @@ describe("ChatView - streaming output following", () => {
 			clineMessagesTombstoned: 88,
 		})
 		await waitFor(() => expect(result.getByTestId("user-message-rail")).toBeInTheDocument())
-		expect(result.getByTestId("transcript-collapsed-banner")).toHaveAttribute("data-collapsed-count", "88")
+		expect(result.queryByTestId("transcript-collapsed-banner")).not.toBeInTheDocument()
 		expect(latestVirtuosoProps.data?.map((message) => message.ts)).toEqual([90])
 
 		vi.mocked(vscode.postMessage).mockClear()
 		mockVirtuosoScrollToIndex.mockClear()
 		fireEvent.click(result.getAllByTestId("user-message-rail-tick")[0])
-		expect(vscode.postMessage).toHaveBeenCalledWith({
-			type: "requestTranscriptPage",
-			messageTs: 10,
-		})
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "requestTranscriptPage",
+				pageDirection: "backward",
+				messageTs: 10,
+			}),
+		)
 		expect(mockVirtuosoScrollToIndex).not.toHaveBeenCalled()
+	})
+
+	it("scrolls to the rail target after the focused page arrives", async () => {
+		const result = renderChatView()
+		mockPostMessage({
+			taskMessage: { type: "say", say: "task", ts: 1, text: "Active task" },
+			transcriptPageTaskId: "task-a",
+			transcriptPageInstanceId: "inst-1",
+			transcriptPageStartIndex: 88,
+			transcriptPageHasPrevious: true,
+			transcriptPageHasNext: false,
+			clineMessages: [{ type: "say", say: "text", ts: 90, text: "live tail" }],
+			userMessageRail: [
+				{ ts: 10, index: 1, preview: "first question" },
+				{ ts: 50, index: 40, preview: "later question" },
+			],
+			transcriptLength: 90,
+			clineMessagesTombstoned: 88,
+		})
+		await waitFor(() => expect(result.getByTestId("user-message-rail")).toBeInTheDocument())
+
+		vi.mocked(vscode.postMessage).mockClear()
+		mockVirtuosoScrollToIndex.mockClear()
+		fireEvent.click(result.getAllByTestId("user-message-rail-tick")[0])
+		const pageRequest = vi
+			.mocked(vscode.postMessage)
+			.mock.calls.map(([payload]) => payload as { type?: string; pageRequestId?: string })
+			.find((payload) => payload.type === "requestTranscriptPage")
+		expect(pageRequest?.pageRequestId).toEqual(expect.stringContaining("inst-1:"))
+
+		act(() => {
+			window.postMessage(
+				{
+					type: "transcriptPageResponse",
+					transcriptPageRequestId: pageRequest?.pageRequestId,
+					transcriptPageTaskId: "task-a",
+					transcriptPageInstanceId: "inst-1",
+					transcriptPageStartIndex: 1,
+					transcriptPageHasPrevious: true,
+					transcriptPageHasNext: true,
+					transcriptPageMessages: [
+						{ type: "say", say: "user_feedback", ts: 10, text: "first question" },
+						{ type: "say", say: "text", ts: 11, text: "old assistant" },
+					],
+				},
+				"*",
+			)
+		})
+
+		await waitFor(() =>
+			expect(latestVirtuosoProps.data?.map((message) => message.ts)).toEqual([10, 11]),
+		)
+		expect(mockVirtuosoScrollToIndex).toHaveBeenCalledWith({
+			index: 0,
+			align: "center",
+			behavior: "auto",
+		})
+		expect(result.getByText("Active task")).toBeInTheDocument()
 	})
 
 	it("replaces the projected list when the active task changes", async () => {
@@ -603,17 +679,91 @@ describe("ChatView - streaming output following", () => {
 		expect(result.queryByTestId("transcript-collapsed-banner")).not.toBeInTheDocument()
 	})
 
-	it("does not request a sliding page from the top, bottom, or wheel", async () => {
+	it("requests the previous page when the list reaches the top of a paged window", async () => {
 		const result = renderChatView()
 		mockPostMessage({
+			taskMessage: { type: "say", say: "task", ts: 1, text: "Active task" },
+			transcriptPageTaskId: "task-a",
+			transcriptPageInstanceId: "inst-1",
+			transcriptPageStartIndex: 88,
+			transcriptPageHasPrevious: true,
+			transcriptPageHasNext: false,
+			clineMessages: [{ type: "say", say: "text", ts: 90, text: "live tail" }],
+			userMessageRail: [{ ts: 10, index: 1, preview: "first question" }],
+			transcriptLength: 90,
+			clineMessagesTombstoned: 88,
+		})
+		await waitFor(() => expect(result.getByTestId("user-message-rail")).toBeInTheDocument())
+		expect(result.queryByTestId("transcript-collapsed-banner")).not.toBeInTheDocument()
+		vi.mocked(vscode.postMessage).mockClear()
+
+		act(() => {
+			latestVirtuosoProps.atTopStateChange?.(false)
+			latestVirtuosoProps.atTopStateChange?.(true)
+		})
+
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "requestTranscriptPage",
+				pageDirection: "backward",
+				pageStartIndex: 87,
+			}),
+		)
+		expect(latestVirtuosoProps.data?.map((message) => message.ts)).toEqual([90])
+	})
+
+	it("requests the next page from the resident window end", async () => {
+		const result = renderChatView()
+		mockPostMessage({
+			taskMessage: { type: "say", say: "task", ts: 1, text: "Active task" },
+			transcriptPageTaskId: "task-a",
+			transcriptPageInstanceId: "inst-1",
+			transcriptPageStartIndex: 16,
+			transcriptPageHasPrevious: true,
+			transcriptPageHasNext: true,
 			clineMessages: [
-				{ type: "say", say: "task", ts: 1, text: "Active task" },
-				{ type: "say", say: "user_feedback", ts: 10, text: "first question" },
-				{ type: "say", say: "text", ts: 90, text: "live tail" },
+				{ type: "say", say: "text", ts: 16, text: "row-16" },
+				{ type: "say", say: "text", ts: 17, text: "row-17" },
+				{ type: "say", say: "text", ts: 18, text: "row-18" },
+				{ type: "say", say: "text", ts: 19, text: "row-19" },
 			],
 			userMessageRail: [{ ts: 10, index: 1, preview: "first question" }],
-			transcriptLength: 3,
-			clineMessagesTombstoned: 0,
+			transcriptLength: 24,
+		})
+		await waitFor(() => expect(result.getByTestId("user-message-rail")).toBeInTheDocument())
+		vi.mocked(vscode.postMessage).mockClear()
+
+		act(() => {
+			latestVirtuosoProps.atBottomStateChange?.(false)
+			latestVirtuosoProps.atBottomStateChange?.(true)
+		})
+
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "requestTranscriptPage",
+				pageDirection: "forward",
+				pageStartIndex: 20,
+			}),
+		)
+	})
+
+	it("merges consecutive older pages without gaps or duplicates and keeps paging", async () => {
+		const result = renderChatView()
+		mockPostMessage({
+			taskMessage: { type: "say", say: "task", ts: 1, text: "Active task" },
+			transcriptPageTaskId: "task-a",
+			transcriptPageInstanceId: "inst-1",
+			transcriptPageStartIndex: 20,
+			transcriptPageHasPrevious: true,
+			transcriptPageHasNext: false,
+			clineMessages: [
+				{ type: "say", say: "text", ts: 20, text: "row-20" },
+				{ type: "say", say: "text", ts: 21, text: "row-21" },
+				{ type: "say", say: "text", ts: 22, text: "row-22" },
+				{ type: "say", say: "text", ts: 23, text: "row-23" },
+			],
+			userMessageRail: [{ ts: 10, index: 1, preview: "first question" }],
+			transcriptLength: 24,
 		})
 		await waitFor(() => expect(result.getByTestId("user-message-rail")).toBeInTheDocument())
 		vi.mocked(vscode.postMessage).mockClear()
@@ -621,15 +771,57 @@ describe("ChatView - streaming output following", () => {
 		act(() => {
 			latestVirtuosoProps.atTopStateChange?.(false)
 			latestVirtuosoProps.atTopStateChange?.(true)
-			latestVirtuosoProps.atBottomStateChange?.(true)
 		})
-		fireEvent.wheel(result.getByTestId("chat-virtuoso-item-list"), { deltaY: 120 })
-		fireEvent.wheel(result.getByTestId("chat-virtuoso-item-list"), { deltaY: -120 })
-
-		expect(vscode.postMessage).not.toHaveBeenCalledWith(
-			expect.objectContaining({ type: "requestTranscriptPage" }),
+		const firstRequest = vi
+			.mocked(vscode.postMessage)
+			.mock.calls.map(([payload]) => payload as { type?: string; pageRequestId?: string; pageStartIndex?: number })
+			.find((payload) => payload.type === "requestTranscriptPage")
+		expect(firstRequest).toEqual(
+			expect.objectContaining({
+				type: "requestTranscriptPage",
+				pageDirection: "backward",
+				pageStartIndex: 19,
+			}),
 		)
-		expect(latestVirtuosoProps.data?.map((message) => message.ts)).toEqual([10, 90])
+
+		act(() => {
+			window.postMessage(
+				{
+					type: "transcriptPageResponse",
+					transcriptPageRequestId: firstRequest?.pageRequestId,
+					transcriptPageTaskId: "task-a",
+					transcriptPageInstanceId: "inst-1",
+					transcriptPageStartIndex: 16,
+					transcriptPageHasPrevious: true,
+					transcriptPageHasNext: true,
+					transcriptPageMessages: [
+						{ type: "say", say: "text", ts: 16, text: "row-16" },
+						{ type: "say", say: "text", ts: 17, text: "row-17" },
+						{ type: "say", say: "text", ts: 18, text: "row-18" },
+						{ type: "say", say: "text", ts: 19, text: "row-19" },
+					],
+				},
+				"*",
+			)
+		})
+
+		await waitFor(() =>
+			expect(latestVirtuosoProps.data?.map((message) => message.ts)).toEqual([16, 17, 18, 19, 20, 21, 22, 23]),
+		)
+		expect(new Set(latestVirtuosoProps.data?.map((message) => message.ts)).size).toBe(8)
+
+		vi.mocked(vscode.postMessage).mockClear()
+		act(() => {
+			latestVirtuosoProps.atTopStateChange?.(false)
+			latestVirtuosoProps.atTopStateChange?.(true)
+		})
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "requestTranscriptPage",
+				pageDirection: "backward",
+				pageStartIndex: 15,
+			}),
+		)
 	})
 })
 
@@ -690,6 +882,28 @@ describe("ChatView - leading task stays in header", () => {
 		).toBe(false)
 		expect(rows.some((row) => row.textContent?.includes("first user"))).toBe(true)
 		expect(rows.some((row) => row.textContent?.includes("assistant reply"))).toBe(true)
+	})
+
+	it("keeps the host taskMessage as the header when the page window starts mid-history", async () => {
+		const { getByText, getAllByTestId } = renderChatView()
+		mockPostMessage({
+			taskMessage: { type: "say", say: "task", ts: 1, text: "Original user prompt" },
+			transcriptPageTaskId: "task-a",
+			transcriptPageInstanceId: "inst-1",
+			transcriptPageStartIndex: 256,
+			transcriptLength: 400,
+			clineMessages: [
+				{ type: "say", say: "text", ts: 300, text: "mid-history assistant row" },
+				{ type: "say", say: "user_feedback", ts: 301, text: "later user" },
+			],
+		})
+
+		await waitFor(() => expect(getByText("Original user prompt")).toBeInTheDocument())
+		await waitFor(() => expect(getAllByTestId("chat-row").length).toBeGreaterThan(0))
+		const rows = getAllByTestId("chat-row")
+		expect(rows.some((row) => row.textContent?.includes("Original user prompt"))).toBe(false)
+		expect(rows.some((row) => row.textContent?.includes("mid-history assistant row"))).toBe(true)
+		expect(rows.some((row) => row.textContent?.includes("later user"))).toBe(true)
 	})
 })
 
@@ -1516,13 +1730,15 @@ describe("ChatView - Command Execution Status", () => {
 
 	it("routes sends during command_output waits directly to terminalOperation", async () => {
 		const { getByTestId, getByText } = renderChatView()
+		const taskTs = Date.now() - 2000
 
 		mockPostMessage({
+			currentTaskItem: { id: "focused-task", number: 1, ts: taskTs },
 			clineMessages: [
 				{
 					type: "say",
 					say: "task",
-					ts: Date.now() - 2000,
+					ts: taskTs,
 					text: "Initial task",
 				},
 				{
@@ -1535,6 +1751,12 @@ describe("ChatView - Command Execution Status", () => {
 			],
 		})
 
+		// Hydrate first. A started event before task.ts is committed is wiped by
+		// the task-switch reset, which is the same race as a frozen first switch.
+		await waitFor(() => {
+			expect(getByText("Initial task")).toBeInTheDocument()
+		})
+
 		await act(async () => {
 			window.dispatchEvent(
 				new MessageEvent("message", {
@@ -1544,13 +1766,13 @@ describe("ChatView - Command Execution Status", () => {
 							executionId: "command-output-live",
 							status: "started",
 							command: "python test.py",
+							taskId: "focused-task",
 						}),
 					},
 				}),
 			)
 		})
 
-		// Wait until the command_output ask UI is hydrated; chat-textarea alone is always present.
 		await waitFor(() => {
 			expect(getByText("chat:proceedWhileRunning.title")).toBeInTheDocument()
 		})
@@ -2670,6 +2892,223 @@ describe("ChatView - Command Execution Status", () => {
 		expect(queryByText("chat:proceedWhileRunning.title")).not.toBeInTheDocument()
 		expect(queryByText("chat:killCommand.title")).not.toBeInTheDocument()
 	})
+
+	it("does not keep Continue/Terminate on the first switch away from a live command", async () => {
+		const { getByText, queryByText } = renderChatView()
+		const commandTs = Date.now() - 4000
+
+		mockPostMessage({
+			currentTaskItem: { id: "command-task", number: 1, ts: commandTs },
+			isActivelyRunning: true,
+			clineMessages: [
+				{ type: "say", say: "task", ts: commandTs, text: "Long command" },
+				{
+					type: "ask",
+					ask: "command",
+					ts: commandTs + 1000,
+					text: "sleep 999",
+					partial: false,
+					isAnswered: true,
+				},
+			],
+		})
+
+		act(() => {
+			window.postMessage(
+				{
+					type: "commandExecutionStatus",
+					text: JSON.stringify({
+						executionId: "live-shell",
+						status: "started",
+						command: "sleep 999",
+						taskId: "command-task",
+					}),
+				},
+				"*",
+			)
+		})
+
+		await waitFor(() => {
+			expect(getByText("chat:proceedWhileRunning.title")).toBeInTheDocument()
+			expect(getByText("chat:killCommand.title")).toBeInTheDocument()
+		})
+
+		mockPostMessage({
+			currentTaskItem: { id: "idle-task", number: 2, ts: commandTs + 10_000 },
+			isActivelyRunning: false,
+			clineMessages: [
+				{ type: "say", say: "task", ts: commandTs + 10_000, text: "Idle sibling" },
+				{
+					type: "say",
+					say: "text",
+					ts: commandTs + 11_000,
+					text: "Ready",
+					partial: false,
+				},
+			],
+		})
+
+		await waitFor(() => {
+			expect(queryByText("chat:proceedWhileRunning.title")).not.toBeInTheDocument()
+			expect(queryByText("chat:killCommand.title")).not.toBeInTheDocument()
+			expect(queryByText("chat:cancel.title")).not.toBeInTheDocument()
+		})
+
+		act(() => {
+			window.postMessage(
+				{
+					type: "commandExecutionStatus",
+					text: JSON.stringify({
+						executionId: "live-shell",
+						status: "started",
+						command: "sleep 999",
+						taskId: "command-task",
+					}),
+				},
+				"*",
+			)
+		})
+
+		await waitFor(() => {
+			expect(queryByText("chat:proceedWhileRunning.title")).not.toBeInTheDocument()
+			expect(queryByText("chat:killCommand.title")).not.toBeInTheDocument()
+			expect(queryByText("chat:cancel.title")).not.toBeInTheDocument()
+		})
+	})
+
+	it("restores Continue/Terminate on the first switch into a live command even if replay arrives before currentTaskItem commits", async () => {
+		const { getByText, queryByText } = renderChatView()
+		const idleTs = Date.now() - 8000
+		const commandTs = Date.now() - 4000
+
+		mockPostMessage({
+			currentTaskItem: { id: "idle-task", number: 1, ts: idleTs },
+			isActivelyRunning: false,
+			clineMessages: [
+				{ type: "say", say: "task", ts: idleTs, text: "Idle sibling" },
+				{ type: "say", say: "text", ts: idleTs + 1000, text: "Ready", partial: false },
+			],
+		})
+
+		await waitFor(() => {
+			expect(getByText("Idle sibling")).toBeInTheDocument()
+		})
+		expect(queryByText("chat:proceedWhileRunning.title")).not.toBeInTheDocument()
+
+		act(() => {
+			mockPostMessage({
+				currentTaskItem: { id: "command-task", number: 2, ts: commandTs },
+				isActivelyRunning: true,
+				clineMessages: [
+					{ type: "say", say: "task", ts: commandTs, text: "Long command" },
+					{
+						type: "ask",
+						ask: "command",
+						ts: commandTs + 1000,
+						text: "sleep 999",
+						partial: false,
+						isAnswered: true,
+					},
+				],
+			})
+			window.postMessage(
+				{
+					type: "commandExecutionStatus",
+					text: JSON.stringify({
+						executionId: "live-shell",
+						status: "started",
+						command: "sleep 999",
+						taskId: "command-task",
+					}),
+				},
+				"*",
+			)
+		})
+
+		await waitFor(() => {
+			expect(getByText("chat:proceedWhileRunning.title")).toBeInTheDocument()
+			expect(getByText("chat:killCommand.title")).toBeInTheDocument()
+		})
+	})
+
+	it("restores Continue/Terminate after an identity-changing empty snapshot then the focused transcript", async () => {
+		const { getByText, queryByText } = renderChatView()
+		const idleTs = Date.now() - 8000
+		const commandTs = Date.now() - 4000
+
+		mockPostMessage({
+			currentTaskItem: { id: "idle-task", number: 1, ts: idleTs },
+			isActivelyRunning: false,
+			clineMessages: [
+				{ type: "say", say: "task", ts: idleTs, text: "Idle sibling" },
+				{ type: "say", say: "text", ts: idleTs + 1000, text: "Ready", partial: false },
+			],
+		})
+
+		await waitFor(() => {
+			expect(getByText("Idle sibling")).toBeInTheDocument()
+		})
+
+		act(() => {
+			window.postMessage(
+				{
+					type: "state",
+					state: {
+						version: "1.0.0",
+						taskHistory: [],
+						shouldShowAnnouncement: false,
+						allowedCommands: [],
+						alwaysAllowExecute: false,
+						cloudIsAuthenticated: false,
+						telemetrySetting: "enabled",
+						currentTaskItem: { id: "command-task", number: 2, ts: commandTs },
+						isActivelyRunning: true,
+						transcriptPageTaskId: "command-task",
+						transcriptPageInstanceId: "inst-command",
+					},
+				},
+				"*",
+			)
+			window.postMessage(
+				{
+					type: "commandExecutionStatus",
+					text: JSON.stringify({
+						executionId: "live-shell",
+						status: "started",
+						command: "sleep 999",
+						taskId: "command-task",
+					}),
+				},
+				"*",
+			)
+		})
+
+		act(() => {
+			mockPostMessage({
+				currentTaskItem: { id: "command-task", number: 2, ts: commandTs },
+				isActivelyRunning: true,
+				transcriptPageTaskId: "command-task",
+				transcriptPageInstanceId: "inst-command",
+				clineMessages: [
+					{ type: "say", say: "task", ts: commandTs, text: "Long command" },
+					{
+						type: "ask",
+						ask: "command",
+						ts: commandTs + 1000,
+						text: "sleep 999",
+						partial: false,
+						isAnswered: true,
+					},
+				],
+			})
+		})
+
+		await waitFor(() => {
+			expect(getByText("chat:proceedWhileRunning.title")).toBeInTheDocument()
+			expect(getByText("chat:killCommand.title")).toBeInTheDocument()
+			expect(queryByText("chat:cancel.title")).not.toBeInTheDocument()
+		})
+	})
 })
 
 describe("ChatView - Context Condensing Indicator Tests", () => {
@@ -2842,4 +3281,56 @@ describe("ChatView - Context Condensing Indicator Tests", () => {
 		expect(condensingRow).toBeUndefined()
 	})
 	// kilocode_change end
+
+	it("does not carry the previous prompt onto an empty sibling start page", async () => {
+		const { getByTestId, queryByText } = renderChatView()
+		mockPostMessage({
+			parallelActiveConversationId: "cv-old",
+			currentTaskItem: { id: "task-old", number: 1, ts: 1, task: "previous unsent prompt" },
+			taskMessage: { type: "say", say: "task", ts: 1, text: "previous unsent prompt" },
+			clineMessages: [{ type: "say", say: "task", ts: 1, text: "previous unsent prompt" }],
+		})
+		await waitFor(() => expect(getByTestId("chat-textarea")).toBeInTheDocument())
+
+		const input = getByTestId("chat-textarea").querySelector("input")! as HTMLInputElement
+		await act(async () => {
+			fireEvent.change(input, { target: { value: "typed in previous chat" } })
+		})
+		expect(input.value).toBe("typed in previous chat")
+
+		await act(async () => {
+			mockPostMessage({
+				parallelActiveConversationId: "cv-new",
+				currentTaskItem: undefined,
+				taskMessage: undefined,
+				clineMessages: [],
+			})
+			window.dispatchEvent(
+				new MessageEvent("message", { data: { type: "invoke", invoke: "newChat" } }),
+			)
+		})
+
+		await waitFor(() => {
+			expect((getByTestId("chat-textarea").querySelector("input") as HTMLInputElement).value).toBe("")
+		})
+		expect(queryByText("previous unsent prompt")).not.toBeInTheDocument()
+		expect(queryByText("typed in previous chat")).not.toBeInTheDocument()
+	})
+
+	it("restores the current conversation composer after a recycle remount", async () => {
+		vscode.setState(undefined)
+		writeChatDraft("keep after recycle", "cv-live")
+		const { getByTestId, unmount } = renderChatView()
+		mockPostMessage({ parallelActiveConversationId: "cv-live" })
+		await waitFor(() => expect(getByTestId("chat-textarea")).toBeInTheDocument())
+		unmount()
+
+		const remounted = renderChatView()
+		mockPostMessage({ parallelActiveConversationId: "cv-live" })
+		await waitFor(() => {
+			expect(
+				(remounted.getByTestId("chat-textarea").querySelector("input") as HTMLInputElement).value,
+			).toBe("keep after recycle")
+		})
+	})
 })

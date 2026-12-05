@@ -353,14 +353,42 @@ describe("ClineProvider postStateToWebview coalesce", () => {
 		expect(broadcast).toHaveBeenCalledTimes(1)
 	})
 
-	function mockFocusedTask(overrides?: { taskId?: string; instanceId?: string; epoch?: number }) {
+	function mockFocusedTask(overrides?: {
+		taskId?: string
+		instanceId?: string
+		epoch?: number
+		clineMessages?: Array<{ ts: number; type: string; say: string; text: string }>
+	}) {
 		vi.spyOn(provider, "getFocusedChatTask").mockReturnValue({
 			taskId: overrides?.taskId ?? "task-a",
 			instanceId: overrides?.instanceId ?? "inst-1",
 			clineMessagesEpoch: overrides?.epoch ?? 3,
-			clineMessages: [{ ts: 1, type: "say", say: "text", text: "hello" }],
+			clineMessages: overrides?.clineMessages ?? [{ ts: 1, type: "say", say: "text", text: "hello" }],
 		} as any)
 	}
+
+	it("posts the newest 256-row page on recycle rehydrate, not a compact head+tail", async () => {
+		const stored = Array.from({ length: 400 }, (_, index) => ({
+			ts: index + 1,
+			type: "say",
+			say: "text",
+			text: `row-${index + 1}`,
+		}))
+		mockFocusedTask({ clineMessages: stored })
+		vi.spyOn(provider as any, "hasFileBasedSystemPromptOverride").mockResolvedValue(false)
+
+		const state = await provider.getStateToPostToWebview({ includeClineMessages: true })
+		expect(state.clineMessages).toHaveLength(256)
+		expect(state.clineMessages?.[0]?.ts).toBe(145)
+		expect(state.clineMessages?.at(-1)?.ts).toBe(400)
+		expect(state.clineMessagesTombstoned).toBe(0)
+		expect(state.transcriptPageStartIndex).toBe(144)
+		expect(state.transcriptPageHasPrevious).toBe(true)
+		expect(state.transcriptPageHasNext).toBe(false)
+		expect(state.transcriptLength).toBe(400)
+		expect(state.transcriptPageTaskId).toBe("task-a")
+		expect(state.transcriptPageInstanceId).toBe("inst-1")
+	})
 
 	it("omits clineMessages on an incremental post when the transcript cursor is unchanged", async () => {
 		mockFocusedTask()
@@ -544,10 +572,9 @@ describe("ClineProvider postStateToWebview coalesce", () => {
 		expect(postState).not.toHaveBeenCalled()
 	})
 
-	it("rewrites a visible live panel at 90% without posting into the dying document", async () => {
+	it("rewrites a visible 90% heap immediately so the V8 arena cannot OOM-die", async () => {
 		const compact = vi.spyOn(provider, "compactRendererInPlace").mockResolvedValue(true)
 		const recycle = vi.spyOn(provider, "recycleWebviewDocument")
-		const postState = vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
 		vi.spyOn(provider as any, "getHtmlContent").mockResolvedValue("<html>recycled</html>")
 		const view = { webview: { html: "<html>live</html>" }, visible: true }
 		;(provider as any).view = view
@@ -559,12 +586,11 @@ describe("ClineProvider postStateToWebview coalesce", () => {
 		})
 
 		expect(recycle).toHaveBeenCalledWith({ allowVisible: true })
+		expect(compact).not.toHaveBeenCalled()
 		await recycle.mock.results[0]!.value
 		expect(view.webview.html).toBe("<html>recycled</html>")
 		expect((provider as any).isViewLaunched).toBe(false)
-		expect(compact).not.toHaveBeenCalled()
 		expect((provider as any).pendingHiddenHeapRecycle).toBe(false)
-		expect(postState).not.toHaveBeenCalled()
 	})
 
 	it("rewrites webview.html when a hidden renderer heap percent crosses 80", async () => {
@@ -600,15 +626,10 @@ describe("ClineProvider postStateToWebview coalesce", () => {
 		expect(recycle).toHaveBeenCalledWith({ allowVisible: true })
 	})
 
-	it("compacts in place without rewriting html and cools down", async () => {
+	it("compacts in place without rewriting html, posting a tail page, or omitting the middle", async () => {
 		mockFocusedTask()
-		const includes: Array<boolean | undefined> = []
-		vi.spyOn(provider, "getStateToPostToWebview").mockImplementation(async (options) => {
-			includes.push(options?.includeClineMessages)
-			return options?.includeClineMessages === false
-				? ({ soundEnabled: false } as any)
-				: ({ clineMessages: [{ ts: 1, type: "say", say: "text", text: "hello" }] } as any)
-		})
+		const getState = vi.spyOn(provider, "getStateToPostToWebview")
+		const postState = vi.spyOn(provider, "postStateToWebview")
 		const postMessage = vi.spyOn(provider, "postMessageToWebview").mockResolvedValue(undefined)
 		const view = { webview: { html: "<html>live</html>" } }
 		;(provider as any).view = view
@@ -617,7 +638,9 @@ describe("ClineProvider postStateToWebview coalesce", () => {
 		expect(await provider.compactRendererInPlace()).toBe(true)
 		expect(view.webview.html).toBe("<html>live</html>")
 		expect((provider as any).isViewLaunched).toBe(true)
-		expect(includes).toEqual([true])
+		expect(getState).not.toHaveBeenCalled()
+		expect(postState).not.toHaveBeenCalled()
+		expect(postMessage).toHaveBeenCalledTimes(1)
 		expect(postMessage).toHaveBeenCalledWith({ type: "compactRenderer" })
 
 		expect(await provider.compactRendererInPlace()).toBe(false)

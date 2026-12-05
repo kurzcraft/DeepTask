@@ -61,7 +61,7 @@ export default {
 							workspace: {
 								type: ["string", "null"],
 								description:
-									"Name of an existing workspace to run in; a busy workspace is forked automatically. Pass null unless reusing a named workspace.",
+									"Name of an existing workspace to run in. Occupancy does not fork a busy workspace. Pass null unless the user prompt names that workspace.",
 							},
 						},
 						required: [...SUBAGENT_ITEM_REQUIRED],

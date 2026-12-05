@@ -49,4 +49,14 @@ describe("handleUri", () => {
 			"/media/kurz/aleber/vscode/Scientist",
 		)
 	})
+
+	it("sends a file payload to a rail conversation instead of clipboard-pasting", async () => {
+		const vscodeApi = await import("vscode")
+		await handleUri(uri("/sendConversationMessage", "id=cv-empty&file=/tmp/continue.txt"))
+		expect(vscodeApi.commands.executeCommand).toHaveBeenCalledWith(
+			"deeptask.sendConversationMessage",
+			"cv-empty",
+			"/tmp/continue.txt",
+		)
+	})
 })

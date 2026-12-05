@@ -14,12 +14,13 @@ const COMMAND_OUTPUT_DISPLAY_MARKER = (omitted: number) =>
 /**
  * Host-side IPC bound. Live display keeps a continuous list (cheap-preview
  * historical rows, image budget, 8k command tail) so ChatView does not fold
- * the middle behind a collapse banner. Recycle / in-place compact still pass
- * omitMiddle=true: row 0, newest WEBVIEW_TRANSCRIPT_DISPLAY_TAIL, hidden
- * metric stubs for omitted api_req/condense rows. A 48k-row / 13MB Scientist
- * snapshot must not JSON.parse on recycle. Jumping a rail tick outside a
- * compact tail requests a focus window; do not auto-page on scroll.
- * Images cap at WEBVIEW_TRANSCRIPT_IMAGE_ROWS. Storage and model I/O stay full.
+ * the middle behind a collapse banner. Recycle rehydrates the newest 256-row
+ * page; omitMiddle=true is only for an explicit compact projector (row 0,
+ * newest WEBVIEW_TRANSCRIPT_DISPLAY_TAIL, hidden metric stubs). A 48k-row /
+ * 13MB Scientist snapshot must not JSON.parse on recycle. Jumping a rail
+ * tick outside the resident page requests a focus window; do not auto-page
+ * on scroll. Images cap at WEBVIEW_TRANSCRIPT_IMAGE_ROWS. Storage and model
+ * I/O stay full.
  */
 export const WEBVIEW_TRANSCRIPT_DISPLAY_TAIL = 64
 export const WEBVIEW_TRANSCRIPT_IMAGE_ROWS = 4
@@ -519,9 +520,10 @@ export function projectCommandExecutionStatusTextForDisplay(text: string): strin
  * live tail. Command/tool/api_req rows in the newest projected tail send an
  * 8k preview, including the in-flight partial command. Callers must not
  * persist the returned array. Expand still loads storage via
- * requestCommandOutput. Live posts keep the continuous list; recycle /
- * in-place compact pass omitMiddle=true. Jumping a rail tick outside a
- * compact tail passes focusTs.
+ * requestCommandOutput. Live posts keep the continuous list; recycle
+ * rehydrates the newest 256-row page. omitMiddle=true is only for an
+ * explicit compact projector. Jumping a rail tick outside the resident
+ * page passes focusTs.
  */
 export function projectClineMessagesForDisplay(
  messages: ClineMessage[],

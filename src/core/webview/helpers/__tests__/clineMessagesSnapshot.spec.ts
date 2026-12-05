@@ -1,5 +1,32 @@
 // kilocode_change - new file
-import { clineMessagesSnapshotCursor, shouldPostClineMessages } from "../clineMessagesSnapshot"
+import {
+	clineMessagesSnapshotCursor,
+	extractTaskMessage,
+	shouldPostClineMessages,
+	shouldPreserveTranscriptForMissingFocusedTask,
+} from "../clineMessagesSnapshot"
+
+describe("extractTaskMessage", () => {
+	it("returns the leading say:task row", () => {
+		expect(
+			extractTaskMessage([
+				{ ts: 1, type: "say", say: "task", text: "user prompt" },
+				{ ts: 2, type: "say", say: "text", text: "later window row" },
+			]),
+		).toEqual({ ts: 1, type: "say", say: "task", text: "user prompt" })
+	})
+
+	it("normalizes a legacy say:text seed without treating a later page row as the title", () => {
+		expect(extractTaskMessage([{ ts: 1, type: "say", say: "text", text: "legacy prompt" }])).toEqual({
+			ts: 1,
+			type: "say",
+			say: "task",
+			text: "legacy prompt",
+		})
+		expect(extractTaskMessage([{ ts: 99, type: "say", say: "api_req_started", text: "{}" }])).toBeUndefined()
+		expect(extractTaskMessage([])).toBeUndefined()
+	})
+})
 
 describe("clineMessagesSnapshotCursor", () => {
 	it("uses taskId, instanceId, and epoch without hashing contents", () => {
@@ -26,6 +53,27 @@ describe("clineMessagesSnapshotCursor", () => {
 	it("treats a missing task identity as empty", () => {
 		expect(clineMessagesSnapshotCursor({ epoch: 1 })).toBe("empty")
 		expect(clineMessagesSnapshotCursor({ taskId: "task-a", epoch: 1 })).toBe("empty")
+	})
+})
+
+describe("shouldPreserveTranscriptForMissingFocusedTask", () => {
+	it("preserves the current transcript while a focused conversation has no Task", () => {
+		expect(
+			shouldPreserveTranscriptForMissingFocusedTask({
+				focusedConversationId: "conversation-a",
+				hasFocusedTask: false,
+			}),
+		).toBe(true)
+	})
+
+	it("does not preserve an intentional new-chat empty transcript", () => {
+		expect(
+			shouldPreserveTranscriptForMissingFocusedTask({
+				pendingNewConversation: true,
+				focusedConversationId: "conversation-a",
+				hasFocusedTask: false,
+			}),
+		).toBe(false)
 	})
 })
 

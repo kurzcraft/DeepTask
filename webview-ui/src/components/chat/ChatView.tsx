@@ -11,7 +11,14 @@ import { Trans } from "react-i18next"
 import { useDebounceEffect } from "@src/utils/useDebounceEffect"
 import { appendImages } from "@src/utils/imageUtils"
 
-import type { ClineAsk, ClineSayTool, ClineMessage, ExtensionMessage, AudioType } from "@roo-code/types"
+import type {
+	ClineAsk,
+	ClineSayTool,
+	ClineMessage,
+	CommandExecutionStatus,
+	ExtensionMessage,
+	AudioType,
+} from "@roo-code/types"
 import { commandExecutionStatusSchema } from "@roo-code/types"
 
 import { findLast } from "@roo/array"
@@ -130,9 +137,13 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	const {
 		clineMessages: messages,
-		clineMessagesTombstoned, // kilocode_change: bounded transcript diagnostics
+		requestTranscriptPage,
+		transcriptWindowStartIndex,
+		transcriptHasPreviousPage,
+		transcriptHasNextPage,
 		userMessageRail, // kilocode_change: full-history light index
 		transcriptLength, // kilocode_change: stored length for rail placement
+		taskMessage, // kilocode_change: leading prompt, independent of the page window
 		currentTaskItem,
 		currentTaskTodos,
 		taskHistoryFullLength, // kilocode_change
@@ -156,6 +167,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		// answered-ask transcripts share the dispatch-wait shape and must not
 		// keep force-continue/cancel after a conversation switch.
 		isActivelyRunning,
+		parallelActiveConversationId,
 	} = useExtensionState()
 
 	const messagesRef = useRef(messages)
@@ -204,10 +216,33 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		}
 	}, [messages])
 
-	// Leaving this less safe version here since if the first message is not a
-	// task, then the extension is in a bad state and needs to be debugged (see
-	// Cline.abort).
-	const task = useMemo(() => messages.at(0) ?? optimisticHomeTask, [messages, optimisticHomeTask])
+	// kilocode_change: the host publishes the leading say:"task" independently of
+	// the bounded page window. messages.at(0) is only a fallback for the first
+	// screen that still contains that row, never a mid-history page header.
+	const task = useMemo(() => {
+		if (taskMessage?.type === "say" && (taskMessage.say === "task" || taskMessage.say === "text")) {
+			return taskMessage
+		}
+		const first = messages.at(0)
+		// Compact head+tail still keeps say:"task" at the window head even when
+		// the computed startIndex is not 0. Only refuse a non-task first row.
+		if (first?.type === "say" && first.say === "task") {
+			return first
+		}
+		const windowStart = transcriptWindowStartIndex ?? 0
+		if (first?.type === "say" && first.say === "text" && windowStart === 0) {
+			return first
+		}
+		if (first) {
+			return {
+				ts: -1,
+				type: "say" as const,
+				say: "task" as const,
+				text: currentTaskItem?.task ?? "",
+			}
+		}
+		return optimisticHomeTask
+	}, [taskMessage, messages, optimisticHomeTask, transcriptWindowStartIndex, currentTaskItem?.task])
 
 	// kilocode_change start
 	// Initialize expanded state based on the persisted setting (default to expanded if undefined)
@@ -257,8 +292,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		return next.usage
 	}, [modifiedMessages])
 
-	const [inputValue, setInputValue] = useState(readChatDraft)
+	const [inputValue, setInputValue] = useState(() => readChatDraft(parallelActiveConversationId))
 	const inputValueRef = useRef(inputValue)
+	const conversationIdRef = useRef<string | undefined>(parallelActiveConversationId)
+	const skipDraftWriteRef = useRef(false)
 	const textAreaRef = useRef<HTMLTextAreaElement>(null)
 	const [sendingDisabled, setSendingDisabled] = useState(false)
 	const [selectedImages, setSelectedImages] = useState<string[]>([])
@@ -316,6 +353,84 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// providers that deliver an exit event with a different/missing execution ID, then
 	// replay a stale started/output event after the shell has already exited.
 	const commandExitBarrierRef = useRef(false)
+	// Same-frame focusTask replay can arrive before React commits the new
+	// currentTaskItem. Stash those events and drain them after the task-switch
+	// reset; otherwise the first switch looks frozen and only the second works.
+	const pendingLiveCommandEventsRef = useRef<CommandExecutionStatus[]>([])
+	const currentTaskItemIdRef = useRef(currentTaskItem?.id)
+	currentTaskItemIdRef.current = currentTaskItem?.id
+	const applyCommandExecutionStatus = (event: CommandExecutionStatus) => {
+		const { executionId, status } = event
+		if (status === "started") {
+			if (settledCommandExecutionIdsRef.current.has(executionId)) {
+				return
+			}
+			commandExitBarrierRef.current = false
+			activeCommandExecutionIdsRef.current.add(executionId)
+			setActiveCommandCount(activeCommandExecutionIdsRef.current.size)
+			setSendingDisabled(false)
+			setClineAsk("command_output")
+			setEnableButtons(true)
+			setPrimaryButtonText(t("chat:proceedWhileRunning.title"))
+			setSecondaryButtonText(t("chat:killCommand.title"))
+			return
+		}
+		if (status === "output") {
+			if (commandExitBarrierRef.current || settledCommandExecutionIdsRef.current.has(executionId)) {
+				return
+			}
+			activeCommandExecutionIdsRef.current.add(executionId)
+			setActiveCommandCount(activeCommandExecutionIdsRef.current.size)
+			setSendingDisabled(false)
+			setClineAsk("command_output")
+			setEnableButtons(true)
+			setPrimaryButtonText(t("chat:proceedWhileRunning.title"))
+			setSecondaryButtonText(t("chat:killCommand.title"))
+			return
+		}
+		commandExitBarrierRef.current = true
+		settledCommandExecutionIdsRef.current.add(executionId)
+		activeCommandExecutionIdsRef.current.clear()
+		setActiveCommandCount(0)
+		setClineAsk(undefined)
+		setEnableButtons(false)
+		setPrimaryButtonText(undefined)
+		setSecondaryButtonText(undefined)
+	}
+	const stashCommandExecutionStatus = (event: CommandExecutionStatus) => {
+		const pending = pendingLiveCommandEventsRef.current
+		const existing = pending.findIndex(
+			(entry) => entry.executionId === event.executionId && entry.taskId === event.taskId,
+		)
+		if (existing >= 0) {
+			pending.splice(existing, 1)
+		}
+		if (event.status === "exited" || event.status === "fallback" || event.status === "timeout") {
+			return
+		}
+		pending.push(event)
+		if (pending.length > 32) {
+			pending.splice(0, pending.length - 32)
+		}
+	}
+	const drainPendingLiveCommandsForFocusedTask = () => {
+		const focusedId = currentTaskItemIdRef.current
+		if (!focusedId) {
+			return
+		}
+		const pending = pendingLiveCommandEventsRef.current
+		for (const event of pending) {
+			if (event.taskId === focusedId) {
+				applyCommandExecutionStatus(event)
+			}
+		}
+		// Consume only after a real transcript is resident. An identity-changing
+		// empty snapshot can still clear live IDs; the next full snapshot must
+		// be able to drain the same started/output event.
+		if (messagesRef.current.length > 0) {
+			pendingLiveCommandEventsRef.current = pending.filter((event) => event.taskId !== focusedId)
+		}
+	}
 	// kilocode_change end
 	const currentAskTsRef = useRef<number | undefined>(undefined) // kilocode_change
 	const [currentFollowUpTs, setCurrentFollowUpTs] = useState<number | null>(null)
@@ -352,11 +467,37 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// })
 	// kilocode_change end
 
-	// Keep inputValueRef in sync with inputValue state
+	// Recycle remount restores via readChatDraft() (global fallback).
+	// Conversation switches load that id's own draft so an empty sibling
+	// cannot inherit the previous chat's unsent text.
 	useEffect(() => {
 		inputValueRef.current = inputValue
-		writeChatDraft(inputValue)
+		if (skipDraftWriteRef.current) {
+			skipDraftWriteRef.current = false
+			return
+		}
+		writeChatDraft(inputValue, conversationIdRef.current)
 	}, [inputValue])
+
+	useEffect(() => {
+		const nextId = parallelActiveConversationId
+		const leavingId = conversationIdRef.current
+		if (leavingId === nextId) {
+			return
+		}
+		const leavingText = inputValueRef.current
+		if (leavingText) {
+			writeChatDraft(leavingText, leavingId)
+		}
+		const restored = readChatDraft(nextId)
+		conversationIdRef.current = nextId
+		inputValueRef.current = restored
+		skipDraftWriteRef.current = true
+		setInputValue(restored)
+		writeChatDraft(restored, nextId)
+		setSelectedImages([])
+		setOptimisticHomeTask(undefined)
+	}, [parallelActiveConversationId])
 
 	// kilocode_change: keep the images draft ref in sync for conversation switches
 	useEffect(() => {
@@ -464,10 +605,28 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		deadLetterForceControlsRef.current = false
 		setDeadLetterForceControls(false)
 		setDidClickCancel(false)
-	}, [task?.ts])
+		// kilocode_change: live-command IDs belong to the previous conversation.
+		// This effect MUST run before lastMessage restore in the same commit.
+		// Leaving the previous shell in the ref made restore paint Continue/
+		// Terminate on the newly focused chat (first switch frozen; switching
+		// away and back looked fine because the ref was already empty).
+		activeCommandExecutionIdsRef.current.clear()
+		settledCommandExecutionIdsRef.current.clear()
+		commandExitBarrierRef.current = false
+		setActiveCommandCount(0)
+		// Same-frame focusTask replay was dropped by the stale currentTaskItem
+		// guard, then this reset wiped any IDs that did land. Drain after the
+		// clear so the first switch restores Continue/Terminate like the second.
+		// currentTaskItem.id is part of the switch key: an identity-changing
+		// empty snapshot can keep task.ts undefined, so ts alone would skip drain.
+		drainPendingLiveCommandsForFocusedTask()
+	}, [task?.ts, currentTaskItem?.id])
 	// kilocode_change end
 
 	useDeepCompareEffect(() => {
+		// Drain before interpreting lastMessage so a same-frame focusTask replay
+		// is already in the live set when restore decides Continue/Terminate.
+		drainPendingLiveCommandsForFocusedTask()
 		// if last message is an ask, show user ask UI
 		// if user finished a task, then start a new task with a new conversation history since in this moment that the extension is waiting for user response, the user could close the extension and the conversation history would be lost.
 		// basically as long as a task is active, the conversation history will be persisted
@@ -560,25 +719,25 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							break
 						case "command":
 							// kilocode_change start
-							// An answered command ask is not evidence that a shell is still live.
-							// The commandExecutionStatus exit event clears the live set, so only
-							// that set may keep Continue/Terminate visible. Otherwise a stale
-							// answered command row re-lights the run/terminate controls after the
-							// tool finished.
-							if (lastMessage.isAnswered) {
-								setSendingDisabled(false)
-								setClineAsk(undefined)
-								setEnableButtons(false)
-								setPrimaryButtonText(undefined)
-								setSecondaryButtonText(undefined)
-								break
-							}
+							// Live IDs win over an answered command row. Same-frame focusTask
+							// replay is drained after this restore; a later answered restore
+							// must not wipe Continue/Terminate once those IDs are present.
+							// An answered command ask alone is not evidence that a shell is
+							// still live — only the live set may keep the controls.
 							if (activeCommandExecutionIdsRef.current.size > 0) {
 								setSendingDisabled(false)
 								setClineAsk("command_output")
 								setEnableButtons(true)
 								setPrimaryButtonText(t("chat:proceedWhileRunning.title"))
 								setSecondaryButtonText(t("chat:killCommand.title"))
+								break
+							}
+							if (lastMessage.isAnswered) {
+								setSendingDisabled(false)
+								setClineAsk(undefined)
+								setEnableButtons(false)
+								setPrimaryButtonText(undefined)
+								setSecondaryButtonText(undefined)
 								break
 							}
 							// kilocode_change end
@@ -806,6 +965,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			settledCommandExecutionIdsRef.current.clear()
 			commandExitBarrierRef.current = false
 			setActiveCommandCount(0)
+			if (currentTaskItemIdRef.current) {
+				drainPendingLiveCommandsForFocusedTask()
+				if (activeCommandExecutionIdsRef.current.size > 0) {
+					return
+				}
+			}
 			// kilocode_change end
 			setSendingDisabled(false)
 			setClineAsk(undefined)
@@ -829,20 +994,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		setIsCondensing(false) // Reset condensing state when switching tasks
 		// kilocode_change start: ask/button state for a task switch is reset by
 		// the effect defined BEFORE the lastMessage restore effect (reset must
-		// run first, restore second). Do NOT clear button state here — this
-		// effect is defined AFTER the restore effect, so clearing here wiped
-		// freshly restored buttons and left Continue/Cancel permanently missing
-		// after entering a conversation (9.2.5 regression).
+		// run first, restore second). Do NOT clear button or live-command state
+		// here — this effect is defined AFTER the restore effect, so clearing
+		// here wiped freshly restored Continue/Terminate and left the first
+		// switch frozen (9.2.5 / 9.4.6 regressions).
 		// kilocode_change end
 		// Note: sendingDisabled is not reset here as it's managed by message effects
-		// kilocode_change start
-		// Active command IDs belong to the previous task's shell lifecycle. Keep them
-		// across message rows, but never across task switches or home-screen returns.
-		activeCommandExecutionIdsRef.current.clear()
-		settledCommandExecutionIdsRef.current.clear()
-		commandExitBarrierRef.current = false
-		setActiveCommandCount(0)
-		// kilocode_change end
 
 		// Clear any pending auto-approval timeout from previous task
 		if (autoApproveTimeoutRef.current) {
@@ -1717,15 +1874,27 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				case "invoke":
 					switch (message.invoke!) {
 						case "newChat": {
-							// kilocode_change: switching conversations / opening a new chat
-							// must not swallow an unsent draft. Preserve the composer's
-							// current text across the reset; it is cleared only after a
-							// real send.
-							const draftText = inputValueRef.current
-							const draftImages = selectedImagesRef.current
+							// Recycle remount never sends newChat; it restores via
+							// readChatDraft(currentId). Persist the leaving composer so
+							// that remount still recovers it. Same-id chrome reset
+							// restores this conversation; an empty sibling restores the
+							// already-broadcast focused id (usually empty).
+							const leavingId = conversationIdRef.current
+							const focusedId = parallelActiveConversationId
+							if (inputValueRef.current && leavingId && leavingId !== focusedId) {
+								writeChatDraft(inputValueRef.current, leavingId)
+							} else if (inputValueRef.current) {
+								writeChatDraft(inputValueRef.current, leavingId ?? focusedId)
+							}
+							const restoreId = leavingId === focusedId ? leavingId : focusedId
+							const restored = readChatDraft(restoreId)
+							skipDraftWriteRef.current = true
 							handleChatReset()
-							setInputValue(draftText)
-							setSelectedImages(draftImages)
+							setOptimisticHomeTask(undefined)
+							inputValueRef.current = restored
+							skipDraftWriteRef.current = true
+							setInputValue(restored)
+							setSelectedImages([])
 							break
 						}
 						case "sendMessage":
@@ -1745,58 +1914,25 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				case "commandExecutionStatus": {
 					const result = commandExecutionStatusSchema.safeParse(safeJsonParse(message.text, {}))
 					if (result.success) {
-						const { executionId, status, taskId } = result.data
+						const event = result.data
+						const focusedId = currentTaskItemIdRef.current
 						// kilocode_change start: cross-conversation guard.
 						// Host already drops background commandExecutionStatus, but
 						// the webview must still fail-closed when the focused task
-						// id is known: unscoped or foreign events must not replace
-						// Cancel with Continue/Terminate. When currentTaskItem is
-						// missing (new task not yet in history), trust the host.
-						if (currentTaskItem?.id && (!taskId || taskId !== currentTaskItem.id)) {
+						// id is known: unscoped events must not replace Cancel with
+						// Continue/Terminate. A same-frame focusTask replay can
+						// arrive before React commits the new currentTaskItem; stash
+						// it and drain after the task-switch reset instead of dropping.
+						if (!event.taskId) {
+							if (focusedId) {
+								break
+							}
+							applyCommandExecutionStatus(event)
 							break
 						}
-						// kilocode_change end
-						// kilocode_change start
-						// A shell exit can precede the final drained output. Once an execution
-						// reaches any terminal status, ignore all later live-looking events for
-						// that ID so the UI cannot get stuck on Continue/Terminate again.
-						if (status === "started") {
-							if (settledCommandExecutionIdsRef.current.has(executionId)) {
-								break
-							}
-							// A new execution in the same task starts a fresh lifecycle after
-							// the previous command's exit barrier has closed.
-							commandExitBarrierRef.current = false
-							activeCommandExecutionIdsRef.current.add(executionId)
-							setActiveCommandCount(activeCommandExecutionIdsRef.current.size)
-							setSendingDisabled(false)
-							setClineAsk("command_output")
-							setEnableButtons(true)
-							setPrimaryButtonText(t("chat:proceedWhileRunning.title"))
-							setSecondaryButtonText(t("chat:killCommand.title"))
-						} else if (status === "output") {
-							if (
-								commandExitBarrierRef.current ||
-								settledCommandExecutionIdsRef.current.has(executionId)
-							) {
-								break
-							}
-							activeCommandExecutionIdsRef.current.add(executionId)
-							setActiveCommandCount(activeCommandExecutionIdsRef.current.size)
-							setSendingDisabled(false)
-							setClineAsk("command_output")
-							setEnableButtons(true)
-							setPrimaryButtonText(t("chat:proceedWhileRunning.title"))
-							setSecondaryButtonText(t("chat:killCommand.title"))
-						} else {
-							commandExitBarrierRef.current = true
-							settledCommandExecutionIdsRef.current.add(executionId)
-							activeCommandExecutionIdsRef.current.clear()
-							setActiveCommandCount(0)
-							setClineAsk(undefined)
-							setEnableButtons(false)
-							setPrimaryButtonText(undefined)
-							setSecondaryButtonText(undefined)
+						stashCommandExecutionStatus(event)
+						if (event.taskId === focusedId) {
+							applyCommandExecutionStatus(event)
 						}
 						// kilocode_change end
 					}
@@ -1869,6 +2005,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		},
 		[
 			currentTaskItem?.id, // kilocode_change: keep cross-conversation event guards current.
+			parallelActiveConversationId,
 			task?.ts,
 			isCondensing,
 			isHidden,
@@ -2018,7 +2155,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	const chatRowListMeta = useMemo(() => buildChatRowListMeta(bodyModifiedMessages), [bodyModifiedMessages])
 	const previousTodosByTs = useMemo(() => buildPreviousTodosByTs(bodyModifiedMessages), [bodyModifiedMessages])
-	const collapsedBannerCount = clineMessagesTombstoned
 
 	// scrolling
 
@@ -2102,7 +2238,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		parallelWorkspaces,
 		parallelFolders,
 		parallelConversations,
-		parallelActiveConversationId,
 	} = useExtensionState()
 	const parallelSessionList = useMemo(
 		() => Object.values(parallelSessions ?? {}).sort((a, b) => b.startedAt - a.startedAt),
@@ -2134,9 +2269,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				setHighlightedMessageIndex(localIndex)
 				scrollToPinnedMessage("auto")
 			} else {
-				// Head+tail omits the middle. Request a focus window; the
-				// next snapshot keeps this ts so scrollToPinnedMessage can land.
-				vscode.postMessage({ type: "requestTranscriptPage", messageTs: ts })
+				// Head+tail omits the middle. Request a focused persisted window.
+				requestTranscriptPage("backward", undefined, ts)
 			}
 
 			if (highlightClearTimerRef.current) {
@@ -2147,7 +2281,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				highlightClearTimerRef.current = undefined
 			}, 1000)
 		},
-		[groupedMessages, scrollToPinnedMessage],
+		[groupedMessages, requestTranscriptPage, scrollToPinnedMessage],
 	)
 
 	const handleMessageClick = useCallback(
@@ -2838,18 +2972,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 								onJump={jumpToTimestamp}
 							/>
 							<div className="grow flex flex-col min-h-0" ref={scrollContainerRef}>
-								{/* kilocode_change: bounded transcript — tombstoned rows collapsed to a banner.
-								    Use t() rather than Trans interpolation children: the test Trans mock
-								    (and any missing-key fallback) would otherwise try to render {count}
-								    as a React child and crash the whole chat tree. */}
-								{!!collapsedBannerCount && (
-									<div
-										data-testid="transcript-collapsed-banner"
-										data-collapsed-count={collapsedBannerCount}
-										className="flex-none px-3 py-1 text-xs text-vscode-descriptionForeground border-b border-vscode-panel-border/60">
-										{t("chat:transcript.collapsedBanner", { count: collapsedBannerCount })}
-									</div>
-								)}
 								{/* kilocode_change: Virtuoso only virtualizes when its viewport is height-bounded.
 								    A non-flex flex-auto wrapper lets the list grow with content and mounts every ChatRow.
 								    defaultItemHeight is required: without a seed height Virtuoso measures every
@@ -2876,7 +2998,18 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 										}}
 										// kilocode_change: cover same-message streaming and asynchronous Markdown reflow
 										totalListHeightChanged={keepFollowingOutput}
+										atTopStateChange={(isAtTop: boolean) => {
+											if (isAtTop && transcriptHasPreviousPage) {
+												requestTranscriptPage("backward", Math.max(0, (transcriptWindowStartIndex ?? 0) - 1))
+											}
+										}}
 										atBottomStateChange={(isAtBottom: boolean) => {
+											if (isAtBottom && transcriptHasNextPage) {
+												requestTranscriptPage(
+													"forward",
+													(transcriptWindowStartIndex ?? 0) + messages.length,
+												)
+											}
 											isAtBottomRef.current = isAtBottom
 											setIsAtBottom(isAtBottom)
 											if (!isAtBottom) {

@@ -21,6 +21,12 @@ import { getAppUrl } from "@roo-code/types" // kilocode_change
 import { generateTerminalCommand } from "../utils/terminalCommandGenerator" // kilocode_change
 import { AgentManagerProvider } from "../core/kilocode/agent-manager/AgentManagerProvider" // kilocode_change
 import { resolveRailFolderPath } from "./resolveRailFolder" // kilocode_change: live left-rail folder click
+import {
+	readSendPayload,
+	resolveProviderForConversation,
+	selectParallelConversation,
+	sendParallelConversationMessage,
+} from "./selectParallelConversation" // kilocode_change: empty sibling start page
 
 /**
  * Helper to get the visible ClineProvider instance or log if not found.
@@ -274,6 +280,11 @@ const getCommandsMap = ({ context, outputChannel }: RegisterCommandOptions): Rec
 	},
 	selectConversation: async (conversationId?: string) => {
 		try {
+			const raw = typeof conversationId === "string" ? conversationId.trim() : ""
+			if (!raw) {
+				outputChannel.appendLine("selectConversation requires a conversation or task id")
+				return
+			}
 			await vscode.commands.executeCommand(`${ClineProvider.sideBarId}.focus`)
 			await delay(100)
 			let visibleProvider = getVisibleProviderOrLog(outputChannel)
@@ -282,32 +293,47 @@ const getCommandsMap = ({ context, outputChannel }: RegisterCommandOptions): Rec
 				await delay(100)
 				visibleProvider = tabProvider
 			}
-			if (!visibleProvider) {
+			const provider = (await resolveProviderForConversation(raw, visibleProvider)) ?? visibleProvider
+			if (!provider) {
 				return
 			}
-			const raw = typeof conversationId === "string" ? conversationId.trim() : ""
-			const id = raw.startsWith("cv:") ? raw.slice(3) : raw
-			if (!id) {
-				outputChannel.appendLine("selectConversation requires a conversation or task id")
-				return
-			}
-			const manager = visibleProvider.parallelManager
-			const byConversation = await manager.getConversation(id)
-			const target = byConversation ?? manager.conversationForSession(id)
-			if (target?.sessionId) {
-				await visibleProvider.showTaskWithId(target.sessionId)
-			} else if (target) {
-				await manager.setActiveConversation(target.id)
-				await manager.broadcast()
-			} else {
-				await visibleProvider.showTaskWithId(id)
-			}
-			visibleProvider.postMessageToWebview({
+			// Same payload as clicking data-testid="parallel-rail-conversation".
+			await selectParallelConversation(provider, raw)
+			provider.postMessageToWebview({
 				type: "action",
 				action: "focusChatInput",
 			})
 		} catch (error) {
 			outputChannel.appendLine(`Error in selectConversation: ${error}`)
+		}
+	},
+	sendConversationMessage: async (conversationId?: string, textOrPath?: string) => {
+		try {
+			const raw = typeof conversationId === "string" ? conversationId.trim() : ""
+			if (!raw) {
+				outputChannel.appendLine("sendConversationMessage requires a conversation or task id")
+				return
+			}
+			const payload = await readSendPayload(typeof textOrPath === "string" ? textOrPath : "")
+			if (!payload) {
+				outputChannel.appendLine("sendConversationMessage requires a message or file path")
+				return
+			}
+			await vscode.commands.executeCommand(`${ClineProvider.sideBarId}.focus`)
+			await delay(100)
+			let visibleProvider = getVisibleProviderOrLog(outputChannel)
+			if (!visibleProvider) {
+				const tabProvider = await openClineInNewTab({ context, outputChannel })
+				await delay(100)
+				visibleProvider = tabProvider
+			}
+			const provider = (await resolveProviderForConversation(raw, visibleProvider)) ?? visibleProvider
+			if (!provider) {
+				return
+			}
+			await sendParallelConversationMessage(provider, raw, payload)
+		} catch (error) {
+			outputChannel.appendLine(`Error in sendConversationMessage: ${error}`)
 		}
 	},
 	newConversation: async (folderHint?: string) => {

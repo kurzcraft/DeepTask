@@ -9,6 +9,7 @@
 	"command.openInNewTab.title": "在新标签页中打开",
 	"command.focusInput.title": "聚焦输入框",
 	"command.selectConversation.title": "按 ID 切换对话",
+	"command.sendConversationMessage.title": "向对话发送消息",
 	"command.newConversation.title": "在文件夹中开新对话",
 	"command.setCustomStoragePath.title": "设置自定义存储路径",
 	"command.importSettings.title": "导入设置",

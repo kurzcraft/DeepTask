@@ -55,7 +55,7 @@ describe("ClineProvider workspace routing", () => {
 		expect(result.path).toBe(assigned)
 	})
 
-	it("still isolates a true second writer", async () => {
+	it("does not isolate a second writer; occupancy stays informational", async () => {
 		const assigned = "/repo/.kilocode/worktrees/child-ws"
 		const { provider, create } = makeProvider()
 		provider.parallelManager.occupantsOf.mockResolvedValue([{ kind: "subagent", id: "other-child" }])
@@ -67,12 +67,13 @@ describe("ClineProvider workspace routing", () => {
 			conversationId: "cv-new",
 		})
 
-		expect(create).toHaveBeenCalled()
-		expect(task.switchWorkspace).toHaveBeenCalledWith("/repo/.kilocode/worktrees/isolated")
-		expect(result.path).toBe("/repo/.kilocode/worktrees/isolated")
+		expect(create).not.toHaveBeenCalled()
+		expect(task.switchWorkspace).not.toHaveBeenCalled()
+		expect(result.path).toBe(assigned)
+		expect(result.occupants).toEqual([{ kind: "subagent", id: "other-child" }])
 	})
 
-	it("relocates the later writer and leaves the first occupant in place", async () => {
+	it("keeps a later writer on the requested workspace when the first occupant is live", async () => {
 		const { provider, create } = makeProvider()
 		provider.parallelManager.occupantsOf.mockResolvedValue([{ kind: "conversation", id: "cv-first", label: "first" }])
 		const first = { taskId: "task-first", cwd: "/repo", switchWorkspace: vi.fn() }
@@ -84,16 +85,85 @@ describe("ClineProvider workspace routing", () => {
 			conversationId: "cv-later",
 		})
 
-		expect(create).toHaveBeenCalled()
-		expect(later.switchWorkspace).toHaveBeenCalledWith("/repo/.kilocode/worktrees/isolated")
+		expect(create).not.toHaveBeenCalled()
+		expect(later.switchWorkspace).not.toHaveBeenCalled()
 		expect(first.switchWorkspace).not.toHaveBeenCalled()
-		expect(result.path).toBe("/repo/.kilocode/worktrees/isolated")
+		expect(result.path).toBe("/repo")
+		expect(result.occupants).toEqual([{ kind: "conversation", id: "cv-first", label: "first" }])
 	})
 
 	it("createTask treats keepRunning siblings as independent roots", () => {
 		const src = ClineProvider.prototype.createTask.toString()
 		expect(src).toMatch(/parentTask\.rootTask\s*\?\?\s*parentTask/)
 		expect(src).not.toMatch(/this\.clineStack\.length\s*>\s*0\s*\?\s*this\.clineStack\[0\]/)
+	})
+
+	it("focusTask exits the pending empty-chat state before publishing a restored task", async () => {
+		const task = {
+			taskId: "task-scientist",
+			cwd: "/repo",
+			getTaskApiConfigName: vi.fn().mockResolvedValue(undefined),
+		}
+		const { provider } = makeProvider({
+			pendingNewConversation: { id: "cv-new", folderPath: "/repo" },
+			clineStack: [task],
+			getCurrentTask: vi.fn(() => task),
+			bindTaskToAssignedWorkspace: vi.fn().mockResolvedValue(undefined),
+			restoreFocusedTaskProviderProfile: vi.fn().mockResolvedValue(undefined),
+			restoreFocusedTaskMode: vi.fn().mockResolvedValue(undefined),
+			replayFocusedTaskLiveCommands: vi.fn(),
+			postStateToWebview: vi.fn().mockResolvedValue(undefined),
+		})
+		provider.parallelManager.conversationForSession.mockReturnValue({ id: "cv-scientist", sessionId: task.taskId })
+		provider.parallelManager.focusedConversationId = "cv-scientist"
+		provider.parallelManager.getConversationById = vi.fn(() => ({ sessionId: task.taskId }))
+
+		expect(provider.getFocusedChatTask()).toBeUndefined()
+
+		await provider.focusTask(task.taskId)
+
+		expect(provider.pendingNewConversation).toBeUndefined()
+		expect(provider.getFocusedChatTask()).toBe(task)
+		expect(provider.postStateToWebview).toHaveBeenCalled()
+	})
+
+	it("focusTask paints the focused transcript before restoring sticky chrome", async () => {
+		const task = {
+			taskId: "task-idle",
+			cwd: "/repo",
+			getTaskApiConfigName: vi.fn().mockResolvedValue(undefined),
+		}
+		const order: string[] = []
+		const { provider } = makeProvider({
+			clineStack: [task],
+			getCurrentTask: vi.fn(() => task),
+			bindTaskToAssignedWorkspace: vi.fn().mockResolvedValue(undefined),
+			restoreFocusedTaskProviderProfile: vi.fn(async () => {
+				order.push("restoreProfile")
+			}),
+			restoreFocusedTaskMode: vi.fn(async () => {
+				order.push("restoreMode")
+			}),
+			replayFocusedTaskLiveCommands: vi.fn(() => {
+				order.push("replayCommands")
+			}),
+			postStateToWebview: vi.fn(async () => {
+				order.push("postState")
+			}),
+			postMessageToWebview: vi.fn(async () => {
+				order.push("chatButton")
+			}),
+		})
+		provider.parallelManager.conversationForSession.mockReturnValue({
+			id: "cv-idle",
+			sessionId: task.taskId,
+		})
+
+		await provider.focusTask(task.taskId)
+
+		expect(order.slice(0, 3)).toEqual(["postState", "replayCommands", "chatButton"])
+		expect(order.indexOf("restoreProfile")).toBeGreaterThan(order.indexOf("postState"))
+		expect(order.indexOf("restoreMode")).toBeGreaterThan(order.indexOf("postState"))
 	})
 
 	it("focusTask rebinds a restored subagent to its assigned worktree instead of UI cwd", async () => {

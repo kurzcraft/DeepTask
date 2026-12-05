@@ -277,6 +277,11 @@
 				"category": "%configuration.title%"
 			},
 			{
+				"command": "deeptask.sendConversationMessage",
+				"title": "%command.sendConversationMessage.title%",
+				"category": "%configuration.title%"
+			},
+			{
 				"command": "deeptask.newConversation",
 				"title": "%command.newConversation.title%",
 				"category": "%configuration.title%"

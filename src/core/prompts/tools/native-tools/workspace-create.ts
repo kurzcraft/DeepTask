@@ -5,7 +5,7 @@ export default {
 	function: {
 		name: "workspace_create",
 		description:
-			"Create an isolated git workspace (worktree on its own branch from the current folder) for write-heavy work that must not share this cwd. Calling this MOVES the current conversation. Do not call it merely because another conversation also uses this cwd; occupancy isolation already relocates later conversations.",
+			"Create an isolated git workspace (worktree on its own branch from the current folder) for write-heavy work that must not share this cwd. Calling this MOVES the current conversation. Occupancy does not relocate later conversations. Only call this when the user prompt asks for a private worktree.",
 		parameters: {
 			type: "object",
 			properties: {

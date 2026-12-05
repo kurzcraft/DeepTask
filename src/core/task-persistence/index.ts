@@ -1,3 +1,5 @@
 export { type ApiMessage, readApiMessages, saveApiMessages } from "./apiMessages"
 export { readTaskMessages, saveTaskMessages } from "./taskMessages"
+export { readUiMessagesPage, UI_MESSAGE_PAGE_LIMITS, UiMessagePageError } from "./uiMessagesPage"
+export type { UiMessagePage, UiMessagePageOptions } from "./uiMessagesPage"
 export { taskMetadata } from "./taskMetadata"

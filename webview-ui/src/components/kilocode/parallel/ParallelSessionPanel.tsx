@@ -3,7 +3,6 @@ import { Virtuoso } from "react-virtuoso"
 
 import { useAppTranslation } from "@/i18n/TranslationContext"
 import { useExtensionState } from "@/context/ExtensionStateContext"
-import { getParallelProjector } from "@/context/boundTranscript"
 import { vscode } from "@/utils/vscode"
 import ChatRow from "@/components/chat/ChatRow"
 import { UserMessageRail } from "./UserMessageRail"
@@ -33,10 +32,10 @@ export const ParallelSessionPanel = ({ selectedId, onClose }: ParallelSessionPan
 	const session = selectedId.startsWith("ws:") ? undefined : parallelSessions?.[selectedId]
 	const workspaceName = selectedId.startsWith("ws:") ? selectedId.slice(3) : session?.workspaceName
 	const workspace = parallelWorkspaces?.find((w) => w.name === workspaceName)
-	// Live projection keeps the continuous cheap-previewed list. Recycle /
-	// in-place compact omit the middle. Stubs are hidden; the collapse banner
-	// uses the projector's omitted-row count (0 when history is not folded).
-	const { messages, tombstonedCount } = useMemo(() => {
+	// Live projection keeps the continuous cheap-previewed list. Recycle
+	// rehydrates the newest 256-row page; in-place compact only re-projects
+	// image/command tails. Older history loads by scrolling up, not a banner.
+	const messages = useMemo(() => {
 		const all = session ? (parallelSessionMessages?.[session.sessionId] ?? []) : []
 		const visible: typeof all = []
 		for (const message of all) {
@@ -45,8 +44,7 @@ export const ParallelSessionPanel = ({ selectedId, onClose }: ParallelSessionPan
 			}
 			visible.push(message)
 		}
-		const tombstoned = session ? getParallelProjector(session.sessionId).tombstonedCount : 0
-		return { messages: visible, tombstonedCount: tombstoned }
+		return visible
 	}, [session, parallelSessionMessages])
 	// kilocode_change end
 
@@ -120,14 +118,6 @@ export const ParallelSessionPanel = ({ selectedId, onClose }: ParallelSessionPan
 						className="border-r border-vscode-panel-border"
 					/>
 					<div className="flex-1 min-h-0 min-w-0 overflow-hidden">
-						{/* kilocode_change: bound transcript — collapsed-rows banner, mirrors ChatView.
-						    Use t() rather than Trans interpolation children so a missing-key
-						    fallback cannot render {count} as a React child. */}
-						{!!tombstonedCount && (
-							<div className="px-3 py-1 text-xs text-vscode-descriptionForeground border-b border-vscode-panel-border/60 shrink-0">
-								{t("chat:transcript.collapsedBanner", { count: tombstonedCount })}
-							</div>
-						)}
 						<Virtuoso
 							ref={virtuosoRef}
 							className="h-full overflow-y-auto"

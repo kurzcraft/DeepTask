@@ -45,8 +45,8 @@ function shouldShowMessage(
 	userMessageCheckpointHashes: Set<string>,
 	everVisible: EverVisibleCache,
 ): boolean {
-	// kilocode_change: tombstoned rows (bound transcript) never render; the
-	// ChatView banner communicates that older messages are collapsed.
+	// kilocode_change: tombstoned rows (bound transcript) never render.
+	// Older history loads by scrolling up, not a collapse banner.
 	if ((message as { webviewTombstone?: boolean }).webviewTombstone === true) {
 		return false
 	}

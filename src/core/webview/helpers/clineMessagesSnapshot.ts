@@ -1,10 +1,27 @@
 // kilocode_change - new file
+import type { ClineMessage } from "@roo-code/types"
+
 /**
  * Host-side cursor for whether a coalesced state snapshot must carry the full
  * clineMessages array. Incremental rows travel through messageUpdated; repeating
  * the 7k-row JSON blob on every settings post is the renderer heap amplifier.
  * Do not fingerprint message contents.
  */
+export function extractTaskMessage(messages: readonly ClineMessage[] | undefined): ClineMessage | undefined {
+	const first = messages?.[0]
+	if (!first || first.type !== "say") {
+		return undefined
+	}
+	if (first.say === "task") {
+		return first
+	}
+	// Legacy cold-start seeds used say:"text" for the user prompt.
+	if (first.say === "text") {
+		return { ...first, say: "task" }
+	}
+	return undefined
+}
+
 export function clineMessagesSnapshotCursor(input: {
 	pendingNewConversation?: boolean
 	taskId?: string
@@ -24,4 +41,12 @@ export function shouldPostClineMessages(
 	lastCursor: string | undefined,
 ): boolean {
 	return force || cursor !== lastCursor
+}
+
+export function shouldPreserveTranscriptForMissingFocusedTask(input: {
+	pendingNewConversation?: boolean
+	focusedConversationId?: string
+	hasFocusedTask: boolean
+}): boolean {
+	return !input.pendingNewConversation && Boolean(input.focusedConversationId) && !input.hasFocusedTask
 }

@@ -59,7 +59,7 @@ describe("shouldRecycleWebviewFromSensor", () => {
 		})).toBe(false)
 	})
 
-	it("rewrites a visible live panel at the 90% banner so compact-in-place cannot climb into a gray screen", () => {
+	it("rewrites a visible live panel at the 90% banner so the V8 arena cannot OOM-die", () => {
 		expect(
 			shouldRecycleWebviewFromSensor({
 				kind: "tick",
@@ -83,6 +83,15 @@ describe("shouldRecycleWebviewFromSensor", () => {
 			kind: "tick",
 			webview: { heapUsedMb: 800, heapPercent: WEBVIEW_RECYCLE_BANNER_PERCENT },
 		})).toBe(false)
+		expect(
+			shouldCompactRendererFromSensor(
+				{
+					kind: "tick",
+					webview: { heapUsedMb: 800, heapPercent: WEBVIEW_RECYCLE_BANNER_PERCENT },
+				},
+				true,
+			),
+		).toBe(false)
 	})
 
 	it("recycles high-percent heap only after the panel is hidden", () => {
@@ -180,9 +189,9 @@ describe("shouldCompactRendererFromSensor", () => {
 		expect(
 			shouldCompactRendererFromSensor({
 				kind: "tick",
-				webview: { heapUsedMb: 800, heapPercent: WEBVIEW_RECYCLE_BANNER_PERCENT },
+				webview: { heapUsedMb: 800, heapPercent: WEBVIEW_RECYCLE_BANNER_PERCENT - 1 },
 			}),
-		).toBe(false)
+		).toBe(true)
 	})
 
 	it("does not compact a dead document or a hidden high-percent heap that still needs a hard recycle", () => {

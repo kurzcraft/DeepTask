@@ -392,7 +392,7 @@ export async function getEnvironmentDetails(cline: Task, includeFileDetails: boo
 				details += `\nCurrent cwd \`${cline.cwd.toPosix()}\` is also used by: ${occupants
 					.map((occupant) => `${occupant.kind}:${occupant.label ?? occupant.id}`)
 					.join(", ")}.`
-				details += `\nStay in this assigned cwd. Occupancy isolation relocates later conversations onto sibling git worktrees automatically. Do not call workspace_create or workspace_merge just to leave the original tree.`
+				details += `\nStay in this assigned cwd. Occupancy does not move conversations. If the user wants a private worktree, they say so in the prompt or you call workspace_create; do not invent a move.`
 			} else {
 				const liveTasks =
 					typeof occupancyProvider.getLiveTasks === "function" ? occupancyProvider.getLiveTasks() : []

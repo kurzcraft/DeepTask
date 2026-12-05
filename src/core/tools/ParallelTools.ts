@@ -292,26 +292,12 @@ export class DispatchSubagentsTool extends BaseTool<"dispatch_subagents"> {
 						continue
 					}
 					if (spec.workspace && workspaceService) {
-						let claimed = await workspaceService.claim(spec.workspace, `dispatch:${task.taskId}`)
+						const claimed = await workspaceService.claim(spec.workspace, `dispatch:${task.taskId}`)
 						if (!claimed) {
-							if ((await provider.getState())?.agentWorkspaceManagementEnabled === false) {
-								failures.push(
-									`${label}: workspace "${spec.workspace}" is busy and workspace management is disabled.`,
-								)
-								continue
-							}
-							const created = await workspaceService.create({
-								name: `${spec.workspace}-fork`,
-								description: spec.task,
-								folderPath,
-							})
-							claimed = await workspaceService.claim(created.name, `dispatch:${task.taskId}`)
-							if (!claimed) {
-								failures.push(
-									`${label}: workspace "${spec.workspace}" was busy and a sibling worktree could not be claimed.`,
-								)
-								continue
-							}
+							failures.push(
+								`${label}: workspace "${spec.workspace}" is busy. Occupancy does not fork a sibling worktree; follow the user prompt or call workspace_create.`,
+							)
+							continue
 						}
 						prepared.push({
 							spec: {
@@ -704,7 +690,7 @@ export class WorkspaceStatusTool extends BaseTool<"workspace_status"> {
 							.map((occupant) => `${occupant.kind}:${occupant.label ?? occupant.id}`)
 							.join(
 								", ",
-							)}. Stay here. Later conversations are relocated onto sibling git worktrees automatically; do not leave this assigned cwd.`,
+							)}. Stay here. Occupancy does not move conversations. Isolation is the user's prompt or an explicit workspace_create.`,
 					)
 				}
 			}
@@ -739,7 +725,7 @@ export class WorkspaceStatusTool extends BaseTool<"workspace_status"> {
 				lines.push(...conversationLines)
 			}
 			lines.push(
-				"Occupied workspaces are isolated automatically: a later conversation or a busy named workspace gets a sibling git worktree. Merge completed work with workspace_merge.",
+				"Occupancy is informational only. Conversations stay on the requested workspace unless the user prompt or an explicit workspace_create moves them. Merge completed work with workspace_merge.",
 			)
 			pushToolResult(lines.join("\n"))
 		} catch (error) {

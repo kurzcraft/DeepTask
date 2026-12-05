@@ -3,6 +3,7 @@
 
 Same effect as clicking data-testid="parallel-rail-folder-name".
 Not self-wake: does not switch an existing conversation by id.
+--send injects the first prompt via sendConversationMessage (no OCR/clipboard).
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from urllib.parse import quote
 DISPLAY_DEFAULT = ":1"
 CODIUM_BIN = shutil.which("codium") or "/usr/bin/codium"
 NEW_URI = "vscode://deeptask.deeptask/newConversation"
+SEND_URI = "vscode://deeptask.deeptask/sendConversationMessage"
 
 
 def display_env() -> dict[str, str]:
@@ -57,6 +59,13 @@ def build_uri(folder: str) -> str:
     return f"{NEW_URI}?{key}={quote(folder, safe='')}"
 
 
+def build_send_uri(conversation_id: str, file_path: str) -> str:
+    return (
+        f"{SEND_URI}?id={quote(conversation_id, safe='')}"
+        f"&file={quote(file_path, safe='')}"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Click the live left-rail folder name: open a sibling chat.",
@@ -72,11 +81,43 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional codium --reuse-window path so a window exists first.",
     )
     parser.add_argument(
+        "--send",
+        action="store_true",
+        help="Select the empty sibling and send --file via sendConversationMessage.",
+    )
+    parser.add_argument(
+        "--id",
+        default="",
+        help="Conversation id (cv-...) for --send. Same as data-conversation-id.",
+    )
+    parser.add_argument(
+        "--file",
+        default="",
+        help="Absolute path of the first prompt file for --send. Never clipboard-paste.",
+    )
+    parser.add_argument(
         "--print-uri",
         action="store_true",
         help="Print the vscode:// URI and exit (no GUI).",
     )
     args = parser.parse_args(argv)
+
+    if args.send:
+        conversation_id = (args.id or "").strip()
+        file_path = (args.file or "").strip()
+        if not conversation_id or not file_path:
+            print("ERROR --send requires --id and --file", file=sys.stderr)
+            return 2
+        uri = build_send_uri(conversation_id, file_path)
+        if args.print_uri:
+            print(uri)
+            return 0
+        workspace = (args.workspace or "").strip()
+        if workspace:
+            launch_workspace(workspace)
+        open_url(uri)
+        print(f"sent sibling prompt via {uri}")
+        return 0
 
     folder = (args.folder or "").strip()
     uri = build_uri(folder) if folder else f"{NEW_URI}"

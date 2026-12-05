@@ -45,18 +45,26 @@ import { ClineRulesToggles } from "@roo/cline-rules" // kilocode_change
 import { mergeIncrementalClineMessage } from "@roo/incrementalImageOmit" // kilocode_change
 // kilocode_change start: bounded transcript projection
 import {
+	appendLiveTranscriptMessage,
+	BOUND_TRANSCRIPT_WINDOW_ROWS,
 	createBoundTranscriptProjector,
+	mergeTranscriptPage,
 	type BoundTranscriptProjector,
+	type TranscriptWindow,
 	getParallelProjector,
 	pruneParallelProjectors,
 } from "./boundTranscript"
 // kilocode_change end
 
 export interface ExtensionStateContextType extends ExtensionState {
+	requestTranscriptPage: (direction: "forward" | "backward", anchorIndex?: number, messageTs?: number) => void
+	transcriptWindowStartIndex?: number
+	transcriptHasPreviousPage?: boolean
+	transcriptHasNextPage?: boolean
 	// The host may omit clineMessages on incremental state posts. The webview
 	// slice always keeps an array so ChatView never sees undefined.
 	clineMessages: ClineMessage[]
-	// kilocode_change: omitted-row count from compact projection (0 = live continuous list).
+	// kilocode_change: rows already outside the resident page (0 = live continuous list).
 	clineMessagesTombstoned?: number
 	userMessageRail?: Array<{ ts: number; index: number; preview: string }>
 	transcriptLength?: number
@@ -279,13 +287,25 @@ export type WebviewState = Omit<ExtensionState, "clineMessages"> & {
 
 // kilocode_change start: isolate high-churn message slices so chat rows that only
 // need settings do not re-render on every streaming messageUpdated.
-export type ExtensionSettingsContextType = Omit<ExtensionStateContextType, "clineMessages" | "parallelSessionMessages">
+export type ExtensionSettingsContextType = Omit<
+	ExtensionStateContextType,
+	| "clineMessages"
+	| "parallelSessionMessages"
+	| "requestTranscriptPage"
+	| "transcriptWindowStartIndex"
+	| "transcriptHasPreviousPage"
+	| "transcriptHasNextPage"
+>
 
 export interface ExtensionMessageSlice {
 	clineMessages: ClineMessage[]
+	requestTranscriptPage: (direction: "forward" | "backward", anchorIndex?: number, messageTs?: number) => void
+	transcriptWindowStartIndex?: number
+	transcriptHasPreviousPage?: boolean
+	transcriptHasNextPage?: boolean
 	parallelSessionMessages?: Record<string, ClineMessage[]>
 	// kilocode_change start: bounded transcript diagnostics
-	/** Rows omitted by compact projection (0 = live continuous list). */
+	/** Rows already outside the resident page (0 = live continuous list). */
 	clineMessagesTombstoned?: number
 	userMessageRail?: Array<{ ts: number; index: number; preview: string }>
 	transcriptLength?: number
@@ -330,6 +350,13 @@ export const mergeExtensionState = (
 	const customModePrompts = { ...prevCustomModePrompts, ...newCustomModePrompts }
 	const experiments = { ...prevExperiments, ...newExperiments }
 	const rest = { ...prevRest, ...newRest }
+	// JSON drops `taskMessage: undefined` / `currentTaskItem: undefined`. An
+	// explicit empty transcript with no current task is the empty start page —
+	// do not keep the previous prompt or history item.
+	if (Array.isArray(_newClineMessages) && _newClineMessages.length === 0 && newRest.currentTaskItem == null) {
+		delete rest.taskMessage
+		delete rest.currentTaskItem
+	}
 
 	// Note that we completely replace the previous apiConfiguration and customSupportPrompts objects
 	// with new ones since the state that is broadcast is the entire objects so merging is not necessary.
@@ -477,6 +504,19 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 	const [parallelSessionMessages, setParallelSessionMessages] = useState<Record<string, ClineMessage[]>>({})
 	const [userMessageRail, setUserMessageRail] = useState<Array<{ ts: number; index: number; preview: string }>>([])
 	const [transcriptLength, setTranscriptLength] = useState<number | undefined>(undefined)
+	const [transcriptTaskInstance, setTranscriptTaskInstance] = useState<{ taskId: string; instanceId: string }>()
+	const clineMessagesRef = useRef<ClineMessage[]>([])
+	const transcriptLengthRef = useRef(0)
+	const skippedLiveTailTsRef = useRef<number | undefined>(undefined)
+	const transcriptTaskInstanceRef = useRef<{ taskId: string; instanceId: string }>()
+	const transcriptRequestSequenceRef = useRef(0)
+	const transcriptWindowRef = useRef<TranscriptWindow>({
+		startIndex: 0,
+		messages: [],
+		hasPrevious: false,
+		hasNext: false,
+	})
+	const activeTranscriptRequestRef = useRef<{ requestId: string; taskId: string; instanceId: string }>()
 	// kilocode_change end
 
 	const [didHydrateState, setDidHydrateState] = useState(false)
@@ -538,18 +578,71 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 					// kilocode_change: incremental state posts omit clineMessages when
 					// the host transcript cursor is unchanged. Do not treat a missing
 					// field as an empty conversation.
-					if (newState.clineMessages !== undefined) {
-						// Live posts keep the continuous cheap-previewed list.
-						// Recycle / in-place compact send omittedHint > 0 so the
-						// projector omits the middle until the next live snapshot.
-						setClineMessages(
-							boundTranscriptProjector.project(newState.clineMessages, newState.clineMessagesTombstoned),
+					if (newState.transcriptPageTaskId && newState.transcriptPageInstanceId) {
+						const taskInstance = {
+							taskId: newState.transcriptPageTaskId,
+							instanceId: newState.transcriptPageInstanceId,
+						}
+						const previousTask = transcriptTaskInstanceRef.current
+						const identityChanged =
+							!!previousTask &&
+							(previousTask.taskId !== taskInstance.taskId ||
+								previousTask.instanceId !== taskInstance.instanceId)
+						if (identityChanged) {
+							activeTranscriptRequestRef.current = undefined
+							skippedLiveTailTsRef.current = undefined
+							transcriptWindowRef.current = {
+								startIndex: 0,
+								messages: [],
+								hasPrevious: false,
+								hasNext: false,
+							}
+							// Drop the previous conversation's rows immediately. An
+							// incremental post that omits clineMessages used to keep
+							// the old live-command chrome until the next full snapshot.
+							if (newState.clineMessages === undefined) {
+								clineMessagesRef.current = []
+								setClineMessages([])
+							}
+						}
+						setTranscriptTaskInstance(taskInstance)
+						transcriptTaskInstanceRef.current = taskInstance
+						if (newState.clineMessages !== undefined) {
+							const incoming: TranscriptWindow = {
+								startIndex: newState.transcriptPageStartIndex ?? 0,
+								messages: newState.clineMessages,
+								hasPrevious: newState.transcriptPageHasPrevious === true,
+								hasNext: newState.transcriptPageHasNext === true,
+							}
+							transcriptWindowRef.current = incoming
+							const projected = boundTranscriptProjector.project(incoming.messages, undefined, false)
+							clineMessagesRef.current = projected
+							setClineMessages(projected)
+						}
+					} else if (newState.clineMessages !== undefined) {
+						activeTranscriptRequestRef.current = undefined
+						skippedLiveTailTsRef.current = undefined
+						transcriptTaskInstanceRef.current = undefined
+						setTranscriptTaskInstance(undefined)
+						const messages = boundTranscriptProjector.project(
+							newState.clineMessages,
+							newState.clineMessagesTombstoned,
+							false,
 						)
+						transcriptWindowRef.current = {
+							startIndex: Math.max(0, (newState.transcriptLength ?? messages.length) - messages.length),
+							messages,
+							hasPrevious: false,
+							hasNext: false,
+						}
+						clineMessagesRef.current = messages
+						setClineMessages(messages)
 					}
 					if (newState.userMessageRail !== undefined) {
 						setUserMessageRail(newState.userMessageRail)
 					}
 					if (newState.transcriptLength !== undefined) {
+						transcriptLengthRef.current = newState.transcriptLength
 						setTranscriptLength(newState.transcriptLength)
 					}
 					setShowWelcome(!checkExistKey(newState.apiConfiguration))
@@ -584,17 +677,19 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 					break
 				}
 				case "compactRenderer": {
-					// Heap-pressure compact: omit the middle in the resident
-					// transcript without rewriting webview.html. Identity-stable
-					// tail rows stay mounted so the panel does not flash.
-					setClineMessages((prevMessages) =>
-						boundTranscriptProjector.project(prevMessages, undefined, true),
-					)
+					// Heap-pressure compact: re-project image/command tails
+					// without omitting the live middle. History older than the
+					// resident window loads by scrolling up, not a collapse banner.
+					setClineMessages((prevMessages) => {
+						const projected = boundTranscriptProjector.project(prevMessages, undefined, false)
+						clineMessagesRef.current = projected
+						return projected
+					})
 					setParallelSessionMessages((prevMessages) =>
 						Object.fromEntries(
 							Object.entries(prevMessages).map(([sessionId, list]) => [
 								sessionId,
-								getParallelProjector(sessionId).project(list, undefined, true),
+								getParallelProjector(sessionId).project(list, undefined, false),
 							]),
 						),
 					)
@@ -691,42 +786,129 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 					setCommands(message.commands ?? [])
 					break
 				}
+				case "transcriptPageResponse": {
+					const pending = activeTranscriptRequestRef.current
+					if (
+						pending &&
+						message.transcriptPageRequestId === pending.requestId &&
+						message.transcriptPageTaskId === pending.taskId &&
+						message.transcriptPageInstanceId === pending.instanceId &&
+						typeof message.text === "string"
+					) {
+						activeTranscriptRequestRef.current = undefined
+						break
+					}
+					if (
+						!pending ||
+						message.transcriptPageRequestId !== pending.requestId ||
+						message.transcriptPageTaskId !== pending.taskId ||
+						message.transcriptPageInstanceId !== pending.instanceId ||
+						transcriptTaskInstance?.taskId !== pending.taskId ||
+						transcriptTaskInstance.instanceId !== pending.instanceId ||
+						!Array.isArray(message.transcriptPageMessages) ||
+						typeof message.transcriptPageStartIndex !== "number"
+					) {
+						break
+					}
+					const incoming: TranscriptWindow = {
+						startIndex: message.transcriptPageStartIndex,
+						messages: message.transcriptPageMessages,
+						hasPrevious: message.transcriptPageHasPrevious === true,
+						hasNext: message.transcriptPageHasNext === true,
+					}
+					const current = transcriptWindowRef.current
+					const merged = mergeTranscriptPage(current, incoming, BOUND_TRANSCRIPT_WINDOW_ROWS)
+					transcriptWindowRef.current = merged
+					activeTranscriptRequestRef.current = undefined
+					transcriptLengthRef.current = Math.max(
+						transcriptLengthRef.current,
+						merged.startIndex + merged.messages.length,
+					)
+					setTranscriptLength(transcriptLengthRef.current)
+					const projectedPage = boundTranscriptProjector.project(merged.messages, undefined, false)
+					clineMessagesRef.current = projectedPage
+					setClineMessages(projectedPage)
+					break
+				}
 				case "messageUpdated": {
 					const clineMessage = message.clineMessage!
-					setClineMessages((prevMessages) => {
-						// worth noting it will never be possible for a more up-to-date message to be sent here or in normal messages post since the presentAssistantContent function uses lock
-						const lastIndex = findLastIndex(prevMessages, (msg) => msg.ts === clineMessage.ts)
-						if (lastIndex !== -1) {
-							const newClineMessages = [...prevMessages]
-							newClineMessages[lastIndex] = mergeIncrementalClineMessage(
+					const prevMessages = clineMessagesRef.current
+					// worth noting it will never be possible for a more up-to-date message to be sent here or in normal messages post since the presentAssistantContent function uses lock
+					const lastIndex = findLastIndex(prevMessages, (msg) => msg.ts === clineMessage.ts)
+					if (lastIndex !== -1) {
+						const updatedMessage = mergeIncrementalClineMessage(
+							clineMessage,
+							prevMessages[lastIndex],
+						)
+						const newClineMessages = [...prevMessages]
+						newClineMessages[lastIndex] = updatedMessage
+						const window = transcriptWindowRef.current
+						const windowIndex = window.messages.findIndex((row) => row.ts === clineMessage.ts)
+						if (windowIndex !== -1) {
+							const windowMessages = [...window.messages]
+							windowMessages[windowIndex] = updatedMessage
+							transcriptWindowRef.current = { ...window, messages: windowMessages }
+						}
+						// kilocode_change: in-place replace must re-enter the projector.
+						// Host incremental payloads still carry full images; skipping
+						// project() re-inflated previously stripped rows inside the
+						// 800-row window (Scientist 3.83GB / 1521 collapsed banner).
+						// Same-ts omitted images are merged back onto the resident row
+						// so JSON.parse never has to re-inflate the blob.
+						const projected = boundTranscriptProjector.project(newClineMessages)
+						clineMessagesRef.current = projected
+						setClineMessages(projected)
+						break
+					}
+					// kilocode_change start: incremental append for new messages
+					// The extension host streams newly created messages through this
+					// same message type instead of re-posting the full state (which
+					// cloned the entire clineMessages array on every message for
+					// long conversations). A message strictly newer than the current
+					// tail is an append; anything else (out-of-order/legacy replay)
+					// stays a no-op so the full-state snapshot remains authoritative.
+					const tail = prevMessages.at(-1)
+					if (!tail || clineMessage.ts > tail.ts) {
+						const window = transcriptWindowRef.current
+						if (transcriptTaskInstanceRef.current && window.messages.length) {
+							const nextWindow = appendLiveTranscriptMessage(
+								window,
 								clineMessage,
-								prevMessages[lastIndex],
+								BOUND_TRANSCRIPT_WINDOW_ROWS,
 							)
-							// kilocode_change: in-place replace must re-enter the projector.
-							// Host incremental payloads still carry full images; skipping
-							// project() re-inflated previously stripped rows inside the
-							// 800-row window (Scientist 3.83GB / 1521 collapsed banner).
-							// Same-ts omitted images are merged back onto the resident row
-							// so JSON.parse never has to re-inflate the blob.
-							return boundTranscriptProjector.project(newClineMessages)
+							if (!nextWindow) {
+								// Historical page: keep the resident rows. Count a live
+								// tail row once by ts so partial/same-ts updates and
+								// StrictMode replays cannot inflate the global length.
+								if (skippedLiveTailTsRef.current !== clineMessage.ts) {
+									skippedLiveTailTsRef.current = clineMessage.ts
+									transcriptLengthRef.current = Math.max(
+										transcriptLengthRef.current + 1,
+										window.startIndex + window.messages.length + 1,
+									)
+									setTranscriptLength(transcriptLengthRef.current)
+								}
+								break
+							}
+							skippedLiveTailTsRef.current = undefined
+							transcriptWindowRef.current = nextWindow
+							transcriptLengthRef.current = Math.max(
+								transcriptLengthRef.current,
+								nextWindow.startIndex + nextWindow.messages.length,
+							)
+							setTranscriptLength(transcriptLengthRef.current)
+							const projected = boundTranscriptProjector.project(
+								[...prevMessages, clineMessage].slice(-nextWindow.messages.length),
+							)
+							clineMessagesRef.current = projected
+							setClineMessages(projected)
+							break
 						}
-						// kilocode_change start: incremental append for new messages
-						// The extension host streams newly created messages through this
-						// same message type instead of re-posting the full state (which
-						// cloned the entire clineMessages array on every message for
-						// long conversations). A message strictly newer than the current
-						// tail is an append; anything else (out-of-order/legacy replay)
-						// stays a no-op so the full-state snapshot remains authoritative.
-						const tail = prevMessages.at(-1)
-						if (!tail || clineMessage.ts > tail.ts) {
-							// kilocode_change: bound the resident transcript on the
-							// streaming append path too; tombstoned rows keep stable
-							// object identity so downstream incremental caches hold.
-							return boundTranscriptProjector.project([...prevMessages, clineMessage])
-						}
-						// kilocode_change end
-						return prevMessages
-					})
+						const projected = boundTranscriptProjector.project([...prevMessages, clineMessage])
+						clineMessagesRef.current = projected
+						setClineMessages(projected)
+					}
+					// kilocode_change end
 					break
 				}
 				case "mcpServers": {
@@ -810,7 +992,7 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 				}
 			}
 		},
-		[setListApiConfigMeta],
+		[setListApiConfigMeta, transcriptTaskInstance],
 	)
 
 	useEffect(() => {
@@ -835,16 +1017,38 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 		setPrevCloudIsAuthenticated(currentAuth)
 	}, [state.cloudIsAuthenticated, prevCloudIsAuthenticated, state.apiConfiguration?.apiProvider])
 
+	const requestTranscriptPage = useCallback(
+		(direction: "forward" | "backward", anchorIndex?: number, messageTs?: number) => {
+			const taskInstance = transcriptTaskInstanceRef.current
+			if (!taskInstance || activeTranscriptRequestRef.current) return
+			const requestId = `${taskInstance.instanceId}:${++transcriptRequestSequenceRef.current}`
+			activeTranscriptRequestRef.current = { requestId, ...taskInstance }
+			vscode.postMessage({
+				type: "requestTranscriptPage",
+				pageDirection: direction,
+				pageRequestId: requestId,
+				pageStartIndex: anchorIndex,
+				messageTs,
+			})
+		},
+		[],
+	)
+
 	const messageSlice = useMemo<ExtensionMessageSlice>(
 		() => ({
 			clineMessages,
+			requestTranscriptPage,
+			transcriptWindowStartIndex: transcriptWindowRef.current.startIndex,
+			transcriptHasPreviousPage: transcriptWindowRef.current.hasPrevious,
+			transcriptHasNextPage: transcriptWindowRef.current.hasNext,
 			parallelSessionMessages,
-			// Projector already folds the host omittedHint plus streaming omits.
+			// Projector keeps the host omittedHint as a count; live/fallback
+			// snapshots stay continuous (omitMiddle=false).
 			clineMessagesTombstoned: boundTranscriptProjector.tombstonedCount,
 			userMessageRail,
 			transcriptLength,
 		}),
-		[clineMessages, parallelSessionMessages, userMessageRail, transcriptLength],
+		[clineMessages, parallelSessionMessages, userMessageRail, transcriptLength, requestTranscriptPage],
 	)
 
 	const contextValue = useMemo<ExtensionSettingsContextType>(
@@ -1136,6 +1340,10 @@ export const useExtensionState = (): ExtensionStateContextType => {
 		() => ({
 			...settings,
 			clineMessages: messages.clineMessages,
+			requestTranscriptPage: messages.requestTranscriptPage,
+			transcriptWindowStartIndex: messages.transcriptWindowStartIndex,
+			transcriptHasPreviousPage: messages.transcriptHasPreviousPage,
+			transcriptHasNextPage: messages.transcriptHasNextPage,
 			parallelSessionMessages: messages.parallelSessionMessages,
 			// kilocode_change: bounded transcript diagnostics
 			clineMessagesTombstoned: messages.clineMessagesTombstoned,

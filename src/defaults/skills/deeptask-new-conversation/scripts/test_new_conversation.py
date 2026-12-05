@@ -33,6 +33,22 @@ class NewConversationUriTests(unittest.TestCase):
             0,
         )
 
+    def test_send_uri_uses_id_and_file(self) -> None:
+        uri = MOD.build_send_uri("cv-empty", "/tmp/continue.txt")
+        self.assertTrue(uri.startswith("vscode://deeptask.deeptask/sendConversationMessage?"))
+        self.assertIn("id=cv-empty", uri)
+        self.assertIn("file=", uri)
+        self.assertIn("continue.txt", uri)
+
+    def test_send_print_uri_does_not_launch(self) -> None:
+        self.assertEqual(
+            MOD.main(["--send", "--id", "cv-empty", "--file", "/tmp/continue.txt", "--print-uri"]),
+            0,
+        )
+
+    def test_send_requires_id_and_file(self) -> None:
+        self.assertEqual(MOD.main(["--send", "--id", "cv-empty"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

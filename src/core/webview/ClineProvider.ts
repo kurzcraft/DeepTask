@@ -3,7 +3,12 @@ import * as path from "path"
 import fs from "fs/promises"
 import EventEmitter from "events"
 import { CoalesceLatestWork } from "./helpers/coalesceLatestWork" // kilocode_change
-import { clineMessagesSnapshotCursor, shouldPostClineMessages } from "./helpers/clineMessagesSnapshot" // kilocode_change
+import {
+	clineMessagesSnapshotCursor,
+	extractTaskMessage,
+	shouldPostClineMessages,
+	shouldPreserveTranscriptForMissingFocusedTask,
+} from "./helpers/clineMessagesSnapshot" // kilocode_change
 import {
 	shouldCompactRendererFromSensor,
 	shouldRecycleBannerHeapFromSensor,
@@ -64,7 +69,6 @@ import {
 	modelIdKeysByProvider,
 } from "@roo-code/types"
 import {
-	projectClineMessagesForDisplayWithMeta,
 	projectCommandExecutionStatusTextForDisplay,
 	projectCommandMessageForDisplay,
 	projectUserMessageRailIndex,
@@ -284,28 +288,26 @@ export class ClineProvider
 	}
 
 	/**
-	 * Drop the renderer document and rehydrate from the compact host snapshot.
+	 * Drop the renderer document and rehydrate from the newest 256-row page.
 	 * Live display keeps the continuous cheap-previewed list (no collapse
-	 * banner). Recycle / in-place compact stick omitMiddle until the next
-	 * task switch so a 48k-row snapshot cannot JSON.parse on the new
-	 * document. Restart lasts because it destroys the V8 arena; long-run
-	 * never does (`retainContextWhenHidden`). Rewriting `webview.html` is
-	 * the in-process equivalent. Dead-document gray kinds take this path
-	 * immediately. Heap percent ≥90 (MemoryWarningBanner) recycles even
-	 * while visible — compact in place cannot shrink `totalJSHeapSize`, so
-	 * parking until hidden lets a live chat climb past the banner and gray.
-	 * 80–89% still parks until hidden. Do not force-post into the dying/gray
-	 * document; invalidate the host cursor so webviewDidLaunch rehydrates a
-	 * compact tail. Moderate used-heap (≥512MB, percent still below 80)
-	 * compact-in-place. Storage and model I/O stay full. Composer draft
-	 * survives via webview state.
+	 * banner). Recycle still posts that paged tail so a 48k-row snapshot
+	 * cannot JSON.parse on the new document; in-place compact only re-projects
+	 * image/command tails and never omits the live middle. Restart lasts
+	 * because it destroys the V8 arena; long-run never does
+	 * (`retainContextWhenHidden`). Rewriting `webview.html` is the in-process
+	 * equivalent. Dead-document gray kinds take this path immediately even
+	 * if visible. Heap percent ≥90 recycles even while visible (gray flash
+	 * OK) so the document cannot OOM-die. 80–89% parks until hidden and
+	 * compact-in-place while the user is looking. Do not force-post into the
+	 * dying/gray document; invalidate the host cursor so webviewDidLaunch
+	 * rehydrates the newest 256-row page. Moderate used-heap (≥512MB, percent
+	 * still below 80) compact-in-place. Storage and model I/O stay full.
+	 * Composer draft survives via webview state.
 	 */
 	private webviewRecycleInFlight = false
 	private lastWebviewRecycleAt = 0
 	private lastWebviewCompactAt = 0
 	private pendingHiddenHeapRecycle = false
-	/** Recycle / in-place compact: next snapshots omit the middle until task switch. */
-	private omitMiddleOnPost = false
 	private static readonly WEBVIEW_RECYCLE_COOLDOWN_MS = 30_000
 	private static readonly WEBVIEW_COMPACT_COOLDOWN_MS = 30_000
 
@@ -331,10 +333,9 @@ export class ClineProvider
 			// Invalidate the host cursor, then drop the document immediately.
 			// Force-posting into a 90% / gray renderer delays the rewrite and
 			// can keep the dead document. webviewDidLaunch force-posts the
-			// compact projector into the new document. Drop any jump window so
-			// rehydration stays a true head+tail, not a 48k-row snapshot.
+			// newest 256-row page into the new document. Drop any jump window so
+			// rehydration stays a paged tail, not a 48k-row snapshot.
 			this.transcriptFocusTs = undefined
-			this.omitMiddleOnPost = true
 			this.invalidatePostedClineMessagesCursor()
 			const html =
 				this.contextProxy.extensionMode === vscode.ExtensionMode.Development
@@ -367,9 +368,10 @@ export class ClineProvider
 	}
 
 	/**
-		* Keep the live document. Force the next snapshot through the compact
-		* projector so historical rows/images drop without unmounting React.
-		* Sticks until the next task switch; live posts otherwise keep history.
+		* Keep the live document. Re-project image/command tails without omitting
+		* the middle, so ChatView can still scroll older rows into a paged window.
+		* Do not force-post the host tail page: that would replace a scrolled-up
+		* historical window with the newest 256 rows.
 		*/
 	public async compactRendererInPlace(): Promise<boolean> {
 		const now = Date.now()
@@ -377,9 +379,6 @@ export class ClineProvider
 			return false
 		}
 		this.lastWebviewCompactAt = now
-		this.omitMiddleOnPost = true
-		this.invalidatePostedClineMessagesCursor()
-		await this.postStateToWebview({ force: true })
 		await this.postMessageToWebview({ type: "compactRenderer" })
 		return true
 	}
@@ -1493,9 +1492,9 @@ export class ClineProvider
 	}
 
 	/**
-	 * If another live task already occupies `workspacePath`, create a sibling
-	 * git worktree under the same folder and move this conversation there.
-	 * Completed integrated terminals stay in the process-wide prune pool.
+	 * Occupancy is informational only. Sibling chats stay on the requested
+	 * workspace; isolation is the user's prompt / workspace_create, never an
+	 * automatic worktree move.
 	 */
 	public async ensureUnoccupiedWorkspace(params: {
 		workspacePath: string
@@ -1511,50 +1510,12 @@ export class ClineProvider
 	}> {
 		const manager = this.parallelManager
 		await manager.getFolders()
-		const folderPath = params.folderPath ?? manager.folderPathForPath(params.workspacePath)
 		const exceptTaskId = params.task?.taskId ?? params.task?.subagent?.sessionId
 		const occupants = await manager.occupantsOf(params.workspacePath, {
 			taskId: exceptTaskId,
 			conversationId: params.conversationId,
 		})
-		if (occupants.length === 0) {
-			return { path: params.workspacePath, occupants }
-		}
-		const state = await this.getState()
-		if (state?.agentWorkspaceManagementEnabled === false) {
-			return { path: params.workspacePath, occupants }
-		}
-		try {
-			const created = await this.getWorkspaceService(folderPath).create({
-				name: params.name,
-				description: params.description,
-				folderPath,
-			})
-			if (params.task) {
-				await this.getWorkspaceService(folderPath).claim(created.name, `task:${params.task.taskId}`)
-				await params.task.switchWorkspace(created.path)
-			}
-			if (params.conversationId) {
-				await manager.updateConversationWorkspace(params.conversationId, folderPath, created.path)
-				if (this.pendingNewConversation?.id === params.conversationId) {
-					this.pendingNewConversation = {
-						...this.pendingNewConversation,
-						folderPath,
-						workspacePath: created.path,
-					}
-				}
-			}
-			await this.postMessageToWebview({ type: "parallelWorkspaceChanged", text: created.path })
-			await manager.broadcast()
-			return { path: created.path, created, occupants }
-		} catch (error) {
-			const detail = error instanceof Error ? error.message : String(error)
-			console.error("[ClineProvider] failed to relocate occupied workspace:", error)
-			vscode.window.showWarningMessage(
-				`Workspace is already in use; could not create an isolated git worktree: ${detail}`,
-			)
-			return { path: params.workspacePath, occupants }
-		}
+		return { path: params.workspacePath, occupants }
 	}
 
 	/**
@@ -1730,8 +1691,16 @@ export class ClineProvider
 		McpServerManager.unregisterProvider(this)
 	}
 
+	public static getActiveInstances(): ClineProvider[] {
+		return Array.from(this.activeInstances)
+	}
+
 	public static getVisibleInstance(): ClineProvider | undefined {
 		return findLast(Array.from(this.activeInstances), (instance) => instance.view?.visible === true)
+	}
+
+	public get isViewVisible(): boolean {
+		return this.view?.visible === true
 	}
 
 	public static async getInstance(): Promise<ClineProvider | undefined> {
@@ -4015,19 +3984,36 @@ export class ClineProvider
 								clineMessagesTombstoned: 0,
 								userMessageRail: [],
 								transcriptLength: 0,
+								taskMessage: undefined,
 							}
 						}
-						const stored = this.getFocusedChatTask()?.clineMessages || []
-						const projected = projectClineMessagesForDisplayWithMeta(
-							stored,
-							this.transcriptFocusTs,
-							this.omitMiddleOnPost,
-						)
+						const focusedTask = this.getFocusedChatTask()
+						if (
+							shouldPreserveTranscriptForMissingFocusedTask({
+								pendingNewConversation: Boolean(this.pendingNewConversation),
+								focusedConversationId: this.parallelManager?.focusedConversationId,
+								hasFocusedTask: Boolean(focusedTask),
+							})
+						) {
+							// A focused conversation can briefly outlive its Task instance
+							// during restore/stack replacement. Omitting the transcript keeps
+							// the resident messages instead of publishing a false empty chat.
+							return {}
+						}
+						const stored = focusedTask?.clineMessages || []
+						const pageSize = 256
+						const startIndex = Math.max(0, stored.length - pageSize)
 						return {
-							clineMessages: projected.messages,
-							clineMessagesTombstoned: projected.tombstonedCount,
+							clineMessages: stored.slice(startIndex),
+							clineMessagesTombstoned: 0,
+							transcriptPageStartIndex: startIndex,
+							transcriptPageHasPrevious: startIndex > 0,
+							transcriptPageHasNext: false,
+							transcriptPageTaskId: focusedTask?.taskId,
+							transcriptPageInstanceId: focusedTask?.instanceId,
 							userMessageRail: projectUserMessageRailIndex(stored),
 							transcriptLength: stored.length,
+							taskMessage: extractTaskMessage(stored),
 						}
 					})()),
 			currentTaskTodos: this.pendingNewConversation ? [] : this.getFocusedChatTask()?.todoList || [],
@@ -4879,7 +4865,12 @@ export class ClineProvider
 	// kilocode_change start: parallel conversations
 	public async focusTask(taskId: string): Promise<void> {
 		this.transcriptFocusTs = undefined
-		this.omitMiddleOnPost = false
+		// A deliberate focus on a persisted/live task exits the empty new-chat view.
+		// Without this, getFocusedChatTask() keeps hiding the focused task and every
+		// state post replaces the transcript with an empty array.
+		if (this.pendingNewConversation && taskId) {
+			this.pendingNewConversation = undefined
+		}
 		let index = this.clineStack.findIndex((task) => task.taskId === taskId || task.subagent?.sessionId === taskId)
 		if (index === -1) {
 			const live = this.parallelManager?.getSession?.(taskId)?.task
@@ -4902,22 +4893,16 @@ export class ClineProvider
 				}
 				// kilocode_change start: per-session profile stickiness
 				// A task rebuilt from history adopts its own saved provider profile.
-				await this.restoreFocusedTaskProviderProfile()
-				// kilocode_change: per-session MODE stickiness on the rebuild path too —
-				// without this the mode selector kept the previous conversation's mode
-				// after reopening a stopped subagent conversation from history.
-				await this.restoreFocusedTaskMode()
-				// kilocode_change end
+				// Paint the focused transcript before sticky chrome restore.
+				// Waiting on profile/mode I/O first left the previous conversation's
+				// live-command UI on screen (first switch frozen; switching away
+				// and back looked fine). getStateToPostToWebview already uses the
+				// focused task's own apiConfiguration.
 				await this.postStateToWebview()
-				// kilocode_change: restore the focused conversation's live-command
-				// controls (Continue/Terminate) after the task-switch reset cleared
-				// them; without the replay the user cannot control a still-running
-				// command after switching conversations and back.
 				this.replayFocusedTaskLiveCommands()
 				await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
-				// kilocode_change: postStateToWebview() already schedules exactly one
-				// parallelManager.broadcast(); awaiting a second one here doubled the
-				// worktree-prune + git-scan cost on every conversation switch.
+				await this.restoreFocusedTaskProviderProfile()
+				await this.restoreFocusedTaskMode()
 				return
 			} catch (error) {
 				// Auto-jump after dispatch used to land here: the child was not on
@@ -4935,11 +4920,11 @@ export class ClineProvider
 				// Even when history is missing, a live session Task may now be
 				// focusable. Restore its own/parent sticky profile so the chrome
 				// does not keep the leftover provider from the chat just left.
-				await this.restoreFocusedTaskProviderProfile()
-				await this.restoreFocusedTaskMode()
 				await this.postStateToWebview()
 				this.replayFocusedTaskLiveCommands()
 				await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
+				await this.restoreFocusedTaskProviderProfile()
+				await this.restoreFocusedTaskMode()
 				return
 			}
 		}
@@ -4958,18 +4943,11 @@ export class ClineProvider
 		// kilocode_change start: per-session profile stickiness
 		// Re-activate the focused conversation's saved provider profile so
 		// switching conversations keeps independent provider configurations.
-		await this.restoreFocusedTaskProviderProfile()
-		// kilocode_change: per-session MODE stickiness — the focused task keeps
-		// its own locked mode; without this the webview mode selector showed
-		// the global state.mode (whatever another conversation last picked),
-		// so different conversations could not run in independent modes.
-		await this.restoreFocusedTaskMode()
-		// kilocode_change end
 		await this.postStateToWebview()
-		// kilocode_change: restore live-command controls on the in-stack path
-		// too (see rebuild path above).
 		this.replayFocusedTaskLiveCommands()
 		await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
+		await this.restoreFocusedTaskProviderProfile()
+		await this.restoreFocusedTaskMode()
 		// kilocode_change: drop the duplicate broadcast — postStateToWebview()
 		// already schedules one (conversation switches were visibly slow because
 		// every switch ran the worktree prune + git scan twice).
@@ -5504,7 +5482,6 @@ export class ClineProvider
 	// This is used when the user cancels a task that is not a subtask.
 	public async clearTask(): Promise<void> {
 		this.transcriptFocusTs = undefined
-		this.omitMiddleOnPost = false
 		if (this.clineStack.length > 0) {
 			const task = this.clineStack[this.clineStack.length - 1]
 			console.log(`[clearTask] clearing task ${task.taskId}.${task.instanceId}`)

@@ -3,24 +3,24 @@
  * Decide whether a runtime-sensor payload should drop the renderer document.
  *
  * Rewriting `webview.html` is the only in-process way to drop the V8 arena
- * that `retainContextWhenHidden` otherwise keeps. Compact-in-place cannot
- * shrink `totalJSHeapSize`, so a visible panel that stays at ≥80% climbs
- * to the 90% banner and then grays. 9.4.5 recycles at the banner even
- * while visible; 80–89% still parks until hidden so a live chat does not
- * flash. Recycle invalidates the host cursor and drops the document
- * immediately — do not force-post into a dying/gray renderer. The next
- * webviewDidLaunch rehydrates a compact tail, not the live continuous list.
- * Live display otherwise keeps every cheap-previewed row (no collapse banner).
+ * that `retainContextWhenHidden` otherwise keeps. A visible rewrite blanks
+ * React (gray flash) while it remounts — acceptable at the 90% banner to
+ * prevent an OOM-dead document. Compact-in-place cannot shrink
+ * `totalJSHeapSize` and must not omit the live middle; it only re-projects
+ * image/command tails. History older than the resident window loads by
+ * scrolling up, not a collapse banner.
  *
  * Recycle when:
  *   - the document is dead (hydrated empty `#root`, or missing `#root`)
  *     even if visible — the UI is already gray
- *   - renderer heap percent ≥ 90 (MemoryWarningBanner) even if visible
- *   - renderer heap percent ≥ 80, but only once hidden
+ *   - renderer heap percent ≥ 90, even if visible (flash OK)
+ *   - renderer heap percent ≥ 80, once hidden
  *
- * Do not recycle on boot/teardown kinds (`unhydrated`, `pagehide`, `unload`)
- * or they loop with the rewrite itself. Do not recycle `freeze`: it fires
- * when the panel is backgrounded, not when the UI is gray.
+ * Do not recycle a visible live panel at 80–89% (banner headroom): compact
+ * in place instead and park the hard recycle until hidden. Do not recycle
+ * on boot/teardown kinds (`unhydrated`, `pagehide`, `unload`) or they loop
+ * with the rewrite itself. Do not recycle `freeze`: it fires when the
+ * panel is backgrounded, not when the UI is gray.
  *
  * Moderate used-heap (≥512MB, percent still below 80) still compact in
  * place. Storage and model I/O stay full.
@@ -31,10 +31,10 @@ export const WEBVIEW_RECYCLE_BOOT_KINDS = ["unhydrated", "pagehide", "unload", "
 
 export const WEBVIEW_RECYCLE_HEAP_MB = 512
 
-/** Match MemoryWarningBanner (90%) minus headroom so recycle fires first. */
+/** Match MemoryWarningBanner (90%) minus headroom so 80–89% parks until hidden. */
 export const WEBVIEW_RECYCLE_HEAP_PERCENT = 80
 
-/** Same floor as MemoryWarningBanner. Visible panels recycle here. */
+/** Same floor as MemoryWarningBanner. Visible panels recycle here (gray flash OK). */
 export const WEBVIEW_RECYCLE_BANNER_PERCENT = 90
 
 function sensorKind(values?: Record<string, unknown>): string {
@@ -126,6 +126,9 @@ export function shouldRecycleWebviewFromSensor(
 	if (!shouldRecycleHeapFromSensor(values)) {
 		return false
 	}
+	// 90% banner: drop the V8 arena even while visible. Gray flash is
+	// acceptable; an OOM-dead document is not. 80–89% still parks until
+	// hidden so a live panel is not rewritten at banner headroom.
 	if (shouldRecycleBannerHeapFromSensor(values)) {
 		return true
 	}

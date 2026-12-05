@@ -21,6 +21,8 @@ const TestComponent = () => {
 		alwaysAllowReadOnly,
 		alwaysAllowWrite,
 		clineMessages,
+		transcriptLength,
+		transcriptHasNextPage,
 	} = useExtensionState()
 	return (
 		<div>
@@ -31,6 +33,8 @@ const TestComponent = () => {
 			<div data-testid="always-allow-read-only">{JSON.stringify(alwaysAllowReadOnly)}</div>
 			<div data-testid="always-allow-write">{JSON.stringify(alwaysAllowWrite)}</div>
 			<div data-testid="cline-messages">{JSON.stringify(clineMessages)}</div>
+			<div data-testid="transcript-length">{JSON.stringify(transcriptLength)}</div>
+			<div data-testid="transcript-has-next">{JSON.stringify(transcriptHasNextPage)}</div>
 			<button data-testid="update-button" onClick={() => setAllowedCommands(["npm install", "git status"])}>
 				Update Commands
 			</button>
@@ -269,6 +273,52 @@ describe("ExtensionStateContext", () => {
 		expect(JSON.parse(screen.getByTestId("sound-enabled").textContent!)).toBe(true)
 	})
 
+	it("drops the previous transcript when task identity changes without clineMessages", () => {
+		render(
+			<ExtensionStateContextProvider>
+				<TestComponent />
+			</ExtensionStateContextProvider>,
+		)
+
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "state",
+						state: {
+							apiConfiguration: { apiProvider: "anthropic" },
+							transcriptPageTaskId: "task-a",
+							transcriptPageInstanceId: "inst-a",
+							clineMessages: [{ ts: 1, type: "say", say: "text", text: "live-command" }],
+						},
+					},
+				}),
+			)
+		})
+
+		expect(JSON.parse(screen.getByTestId("cline-messages").textContent!)).toEqual([
+			{ ts: 1, type: "say", say: "text", text: "live-command" },
+		])
+
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "state",
+						state: {
+							apiConfiguration: { apiProvider: "anthropic" },
+							transcriptPageTaskId: "task-b",
+							transcriptPageInstanceId: "inst-b",
+							isActivelyRunning: false,
+						},
+					},
+				}),
+			)
+		})
+
+		expect(JSON.parse(screen.getByTestId("cline-messages").textContent!)).toEqual([])
+	})
+
 	it("replaces the transcript when the host posts an empty clineMessages array", () => {
 		render(
 			<ExtensionStateContextProvider>
@@ -435,7 +485,133 @@ describe("ExtensionStateContext", () => {
 		expect(afterUpdate[0]?.webviewImagesOmitted).toBeUndefined()
 	})
 
-	it("re-projects the resident transcript on compactRenderer without clearing it", () => {
+	it("re-projects the resident transcript on compactRenderer without omitting the middle", () => {
+		render(
+			<ExtensionStateContextProvider>
+				<TestComponent />
+			</ExtensionStateContextProvider>,
+		)
+
+		const rows = Array.from({ length: 80 }, (_, index) => ({
+			ts: index + 1,
+			type: "say",
+			say: "text",
+			text: `row-${index + 1}`,
+		}))
+
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "state",
+						state: {
+							apiConfiguration: { apiProvider: "anthropic" },
+							clineMessages: rows,
+						},
+					},
+				}),
+			)
+		})
+
+		act(() => {
+			window.dispatchEvent(new MessageEvent("message", { data: { type: "compactRenderer" } }))
+		})
+
+		expect(JSON.parse(screen.getByTestId("cline-messages").textContent!)).toEqual(rows)
+	})
+
+	it("fallback state with omittedHint keeps the continuous list instead of folding the middle", () => {
+		render(
+			<ExtensionStateContextProvider>
+				<TestComponent />
+			</ExtensionStateContextProvider>,
+		)
+
+		const rows = Array.from({ length: 80 }, (_, index) => ({
+			ts: index + 1,
+			type: "say",
+			say: "text",
+			text: `row-${index + 1}`,
+		}))
+
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "state",
+						state: {
+							apiConfiguration: { apiProvider: "anthropic" },
+							clineMessages: rows,
+							clineMessagesTombstoned: 19,
+							transcriptLength: 99,
+						},
+					},
+				}),
+			)
+		})
+
+		const after = JSON.parse(screen.getByTestId("cline-messages").textContent!) as Array<{
+			ts: number
+			text?: string
+		}>
+		expect(after).toHaveLength(80)
+		expect(after.map((row) => row.ts)).toEqual(rows.map((row) => row.ts))
+		expect(after.some((row) => row.ts === 2)).toBe(true)
+		expect(JSON.parse(screen.getByTestId("transcript-length").textContent!)).toBe(99)
+	})
+
+	it("compactRenderer keeps a scrolled-up page and only strips older images", () => {
+		render(
+			<ExtensionStateContextProvider>
+				<TestComponent />
+			</ExtensionStateContextProvider>,
+		)
+
+		const historical = Array.from({ length: 8 }, (_, index) => ({
+			ts: 10 + index,
+			type: "say",
+			say: "text",
+			text: `hist-${10 + index}`,
+			images: ["data:image/png;base64," + "A".repeat(64)],
+		}))
+
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "state",
+						state: {
+							apiConfiguration: { apiProvider: "anthropic" },
+							transcriptPageTaskId: "task-a",
+							transcriptPageInstanceId: "inst-1",
+							transcriptPageStartIndex: 10,
+							transcriptPageHasPrevious: true,
+							transcriptPageHasNext: true,
+							clineMessages: historical,
+							transcriptLength: 90,
+						},
+					},
+				}),
+			)
+		})
+
+		act(() => {
+			window.dispatchEvent(new MessageEvent("message", { data: { type: "compactRenderer" } }))
+		})
+
+		const after = JSON.parse(screen.getByTestId("cline-messages").textContent!) as Array<{
+			ts: number
+			text?: string
+			images?: unknown
+			webviewImagesStripped?: boolean
+		}>
+		expect(after.map((row) => row.ts)).toEqual(historical.map((row) => row.ts))
+		expect(after.every((row) => row.text?.startsWith("hist-"))).toBe(true)
+		expect(after.filter((row) => row.images !== undefined).length).toBeLessThanOrEqual(4)
+		expect(after.some((row) => row.webviewImagesStripped === true)).toBe(true)
+	})
+
+	it("does not mix live tail updates into a historical page and still advances the global length", () => {
 		render(
 			<ExtensionStateContextProvider>
 				<TestComponent />
@@ -449,7 +625,94 @@ describe("ExtensionStateContext", () => {
 						type: "state",
 						state: {
 							apiConfiguration: { apiProvider: "anthropic" },
-							clineMessages: [{ ts: 1, type: "say", say: "text", text: "keep-me" }],
+							transcriptPageTaskId: "task-a",
+							transcriptPageInstanceId: "inst-1",
+							transcriptPageStartIndex: 20,
+							transcriptPageHasPrevious: true,
+							transcriptPageHasNext: true,
+							clineMessages: [
+								{ ts: 20, type: "say", say: "text", text: "hist-20" },
+								{ ts: 21, type: "say", say: "text", text: "hist-21" },
+								{ ts: 22, type: "say", say: "text", text: "hist-22" },
+								{ ts: 23, type: "say", say: "text", text: "hist-23" },
+							],
+							transcriptLength: 24,
+						},
+					},
+				}),
+			)
+		})
+
+		expect(JSON.parse(screen.getByTestId("transcript-length").textContent!)).toBe(24)
+		expect(JSON.parse(screen.getByTestId("transcript-has-next").textContent!)).toBe(true)
+
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "messageUpdated",
+						clineMessage: { ts: 24, type: "say", say: "text", text: "live-24" },
+					},
+				}),
+			)
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "messageUpdated",
+						clineMessage: { ts: 25, type: "say", say: "text", text: "live-25" },
+					},
+				}),
+			)
+		})
+
+		const after = JSON.parse(screen.getByTestId("cline-messages").textContent!) as Array<{ ts: number; text?: string }>
+		expect(after.map((row) => row.ts)).toEqual([20, 21, 22, 23])
+		expect(after.some((row) => row.ts === 24 || row.ts === 25)).toBe(false)
+		expect(JSON.parse(screen.getByTestId("transcript-length").textContent!)).toBe(26)
+		expect(JSON.parse(screen.getByTestId("transcript-has-next").textContent!)).toBe(true)
+
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "messageUpdated",
+						clineMessage: { ts: 25, type: "say", say: "text", text: "live-25-partial", partial: true },
+					},
+				}),
+			)
+		})
+		expect(JSON.parse(screen.getByTestId("cline-messages").textContent!)).toEqual(
+			expect.arrayContaining([expect.objectContaining({ ts: 23 })]),
+		)
+		expect(JSON.parse(screen.getByTestId("transcript-length").textContent!)).toBe(26)
+	})
+
+	it("appends live tail updates into the resident window and keeps the global index contiguous", () => {
+		render(
+			<ExtensionStateContextProvider>
+				<TestComponent />
+			</ExtensionStateContextProvider>,
+		)
+
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "state",
+						state: {
+							apiConfiguration: { apiProvider: "anthropic" },
+							transcriptPageTaskId: "task-a",
+							transcriptPageInstanceId: "inst-1",
+							transcriptPageStartIndex: 20,
+							transcriptPageHasPrevious: true,
+							transcriptPageHasNext: false,
+							clineMessages: [
+								{ ts: 20, type: "say", say: "text", text: "live-20" },
+								{ ts: 21, type: "say", say: "text", text: "live-21" },
+								{ ts: 22, type: "say", say: "text", text: "live-22" },
+								{ ts: 23, type: "say", say: "text", text: "live-23" },
+							],
+							transcriptLength: 24,
 						},
 					},
 				}),
@@ -457,12 +720,28 @@ describe("ExtensionStateContext", () => {
 		})
 
 		act(() => {
-			window.dispatchEvent(new MessageEvent("message", { data: { type: "compactRenderer" } }))
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "messageUpdated",
+						clineMessage: { ts: 24, type: "say", say: "text", text: "live-24" },
+					},
+				}),
+			)
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "messageUpdated",
+						clineMessage: { ts: 25, type: "say", say: "text", text: "live-25" },
+					},
+				}),
+			)
 		})
 
-		expect(JSON.parse(screen.getByTestId("cline-messages").textContent!)).toEqual([
-			{ ts: 1, type: "say", say: "text", text: "keep-me" },
-		])
+		const after = JSON.parse(screen.getByTestId("cline-messages").textContent!) as Array<{ ts: number }>
+		expect(after.map((row) => row.ts)).toEqual([20, 21, 22, 23, 24, 25])
+		expect(JSON.parse(screen.getByTestId("transcript-length").textContent!)).toBe(26)
+		expect(JSON.parse(screen.getByTestId("transcript-has-next").textContent!)).toBe(false)
 	})
 })
 
@@ -555,5 +834,30 @@ describe("mergeExtensionState", () => {
 			multipleNativeToolCalls: false,
 			customTools: false,
 		})
+	})
+
+	it("drops the previous taskMessage on an empty start-page snapshot", () => {
+		const prevState = {
+			version: "",
+			clineMessages: [{ ts: 1, type: "say", say: "task", text: "previous prompt" }],
+			taskMessage: { ts: 1, type: "say", say: "task", text: "previous prompt" },
+			currentTaskItem: { id: "task-old", number: 1, ts: 1, task: "previous prompt" },
+			apiConfiguration: { providerId: "openrouter" },
+			experiments: {},
+			customModePrompts: {},
+			customSupportPrompts: {},
+		} as unknown as ExtensionState
+		const newState = {
+			version: "",
+			clineMessages: [],
+			apiConfiguration: { providerId: "openrouter" },
+			experiments: {},
+			customModePrompts: {},
+			customSupportPrompts: {},
+		} as unknown as ExtensionState
+
+		const result = mergeExtensionState(prevState, newState)
+		expect(result.taskMessage).toBeUndefined()
+		expect(result.currentTaskItem).toBeUndefined()
 	})
 })

@@ -12,6 +12,7 @@
 - Streaming `messageUpdated` cannot grow the resident array back to 48k.
 - Empty `messages` is the start page; a non-empty head is an active task.
 - Storage and model I/O stay full.
+- The original user prompt is published as `taskMessage`, independent of the bounded page window. ChatView no longer treats `clineMessages[0]` as the title when the first screen starts mid-history.
 
 ## Sibling continuation (not self-wake)
 
@@ -19,4 +20,14 @@ A long chat can open a sibling without OCR-clicking the left rail. Bundled `deep
 
 Falsification: OCR-clicking the folder name; clicking the chevron; copying `deeptask-self-wake` and changing `--task-id`.
 
-Falsification: a long wait-command chat still hydrates 48k rows; empty `messages` is not the start page; jumping a missing rail tick does not request a window.
+## First switch into a live command
+
+Switching away from a live long command no longer paints Continue/Terminate or a frozen Cancel on the next conversation. ChatView clears live-command IDs before restoring the new chat's buttons; `focusTask` posts the focused transcript before sticky profile/mode I/O; an identity-changing incremental state post that omits `clineMessages` drops the previous rows instead of keeping them. Same-frame `focusTask` replay that arrives before React commits the new `currentTaskItem` is stashed and drained after the task-switch reset, so the first switch into a live command restores Continue/Terminate like the second.
+
+Five first-switch cases pass: live command → idle, idle → live command, live → live, idle → idle, and a same-frame replay that would otherwise be dropped.
+
+Falsification: the first switch still looks frozen and only the second switch is usable; a long wait-command chat still hydrates 48k rows; empty `messages` is not the start page; jumping a missing rail tick does not request a window.
+
+## Marketplace description ≤2048
+
+Marketplace rejects `extension.description` over 2048 characters (`The field 'description' exceeds the current limit of 2048 characters.`). Compress only `src/package.nls.json` / `src/package.nls.zh-CN.json` `extension.description`. Do not shrink README to make the card fit.

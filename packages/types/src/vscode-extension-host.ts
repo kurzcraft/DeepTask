@@ -266,9 +266,18 @@ export interface ExtensionMessage {
 		| "askReviewScope" // kilocode_change: Review mode scope selection
 		| "openAiCodexRateLimits"
 		| "commandOutputFull" // kilocode_change: display-only full command output fetch
+		| "transcriptPageResponse" // kilocode_change: bounded persisted transcript page
 		| "compactRenderer" // kilocode_change: heap-pressure compact without rewriting webview.html
 	text?: string
 	// kilocode_change start
+	/** Correlates bounded transcript pages with the request and focused task. */
+	transcriptPageRequestId?: string
+	transcriptPageStartIndex?: number
+	transcriptPageHasPrevious?: boolean
+	transcriptPageHasNext?: boolean
+	transcriptPageTaskId?: string
+	transcriptPageInstanceId?: string
+	transcriptPageMessages?: ClineMessage[]
 	completionRequestId?: string // Correlation ID from request
 	completionText?: string // The completed text
 	completionError?: string // Error message if failed
@@ -597,19 +606,33 @@ export type ExtensionState = Pick<
 	// cursor is unchanged; the webview keeps its existing slice.
 	clineMessages?: ClineMessage[]
 	/**
-	 * kilocode_change: rows omitted by recycle / in-place compact (head +
-	 * live tail + hidden metric stubs). 0 on the live continuous list.
-	 * The collapse banner uses this count. Omitted on incremental posts
-	 * that skip clineMessages.
+	 * kilocode_change: rows already outside the resident page (paged tail).
+	 * 0 on a live continuous list. Count-only: must not fold the middle.
+	 * Omitted on incremental posts that skip clineMessages.
 	 */
 	clineMessagesTombstoned?: number
-	/**
-	 * kilocode_change: full-history left-rail index. One tick per completed
+	/** Correlates a transcript page response with the active request. */
+	transcriptPageRequestId?: string
+	/** Absolute index of the first row in this page slice. */
+	transcriptPageStartIndex?: number
+	/** Whether additional persisted pages exist before/after this window. */
+	transcriptPageHasPrevious?: boolean
+	transcriptPageHasNext?: boolean
+	/** Correlates the transcript slice with the focused task instance. */
+	transcriptPageTaskId?: string
+	transcriptPageInstanceId?: string
+	/** kilocode_change: full-history left-rail index. One tick per completed
 	 * user_feedback row (ts + source index + short preview). Not ChatRow text.
 	 */
 	userMessageRail?: Array<{ ts: number; index: number; preview: string }>
 	/** kilocode_change: stored transcript length for rail positioning. */
 	transcriptLength?: number
+	/**
+	 * kilocode_change: the conversation's leading say:"task" row, independent of
+	 * the bounded transcript window. ChatView must not treat clineMessages[0]
+	 * as the title when the first screen starts mid-history.
+	 */
+	taskMessage?: ClineMessage
 	currentTaskItem?: HistoryItem
 	currentTaskTodos?: TodoItem[] // Initial todos for the current task
 	/**
@@ -1024,8 +1047,12 @@ export interface WebviewMessage {
 		| "reviewScopeSelected" // kilocode_change: Review mode scope selection
 		| "runtimeSensor" // kilocode_change: gray-panel runtime sensor
 		| "requestCommandOutput" // kilocode_change: fetch full stored command output by ts
-		| "requestTranscriptPage" // kilocode_change: jump a rail tick outside the live tail
+		| "requestTranscriptPage" // kilocode_change: paged continuous transcript read
 	text?: string
+	pageDirection?: "forward" | "backward" // kilocode_change: bounded transcript paging
+	pageRequestId?: string // kilocode_change: reject stale/out-of-order page responses
+	pageStartIndex?: number // kilocode_change: absolute transcript row offset
+	messageTs?: number // kilocode_change: timestamp anchor for a focused transcript page
 	archived?: boolean // kilocode_change: archive/unarchive target for parallel sidebar items
 	suggestionLength?: number // kilocode_change: Length of accepted suggestion for telemetry
 	completionRequestId?: string // kilocode_change
@@ -1092,7 +1119,6 @@ export interface WebviewMessage {
 	terminalOperation?: "continue" | "abort"
 	terminalOperationText?: string // kilocode_change
 	terminalOperationImages?: string[] // kilocode_change
-	messageTs?: number
 	restoreCheckpoint?: boolean
 	historyPreviewCollapsed?: boolean
 	filters?: { type?: string; search?: string; tags?: string[] }
