@@ -2379,6 +2379,55 @@ describe("ChatView - Command Execution Status", () => {
 		})
 	})
 
+	it("shows Resume after a cancelled API row once the loop has stopped", async () => {
+		const { getByText, queryByText } = renderChatView()
+		const baseTs = Date.now() - 2000
+
+		mockPostMessage({
+			isActivelyRunning: false,
+			clineMessages: [
+				{ type: "say", say: "task", ts: baseTs, text: "Initial task" },
+				{
+					type: "say",
+					say: "api_req_started",
+					ts: baseTs + 1000,
+					partial: false,
+					text: JSON.stringify({ cancelReason: "user_cancelled" }),
+				},
+			],
+		})
+
+		await waitFor(() => {
+			expect(getByText("chat:resumeTask.title")).toBeInTheDocument()
+			expect(getByText("chat:startNewTask.title")).toBeInTheDocument()
+		})
+		expect(queryByText("chat:cancel.title")).not.toBeInTheDocument()
+	})
+
+	it("does not steal Resume while auto-retry is still running", async () => {
+		const { queryByText, getByText } = renderChatView()
+		const baseTs = Date.now() - 2000
+
+		mockPostMessage({
+			isActivelyRunning: true,
+			clineMessages: [
+				{ type: "say", say: "task", ts: baseTs, text: "Initial task" },
+				{
+					type: "say",
+					say: "api_req_retry_delayed",
+					ts: baseTs + 1000,
+					partial: true,
+					text: "429\n<retry_timer>3</retry_timer>",
+				},
+			],
+		})
+
+		await waitFor(() => {
+			expect(getByText("chat:cancel.title")).toBeInTheDocument()
+		})
+		expect(queryByText("chat:resumeTask.title")).not.toBeInTheDocument()
+	})
+
 	// kilocode_change start: 9.2.5 regression — entering a conversation wiped
 	// its Continue/Cancel controls. The reset effect must run BEFORE the
 	// lastMessage restore effect, never after it.

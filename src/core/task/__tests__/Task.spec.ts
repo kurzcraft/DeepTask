@@ -4838,18 +4838,20 @@ describe("Queued message processing after condense", () => {
 		const aborted = new AbortController()
 		aborted.abort()
 
-		expect((task as any).isNonRetryableCancelledStream(new Error("Request cancelled by user"))).toBe(true)
-		expect((task as any).isNonRetryableCancelledStream(abortError)).toBe(true)
+		// Transport AbortError / aborted signals without this.abort are retryable.
+		expect((task as any).isNonRetryableCancelledStream(new Error("Request cancelled by user"))).toBe(false)
+		expect((task as any).isNonRetryableCancelledStream(abortError)).toBe(false)
 		expect((task as any).isNonRetryableCancelledStream(new Error("500 Internal Server Error"), aborted.signal)).toBe(
-			true,
+			false,
 		)
 		expect((task as any).isNonRetryableCancelledStream(new Error("500 Internal Server Error"))).toBe(false)
 
 		task.abort = true
 		expect((task as any).isNonRetryableCancelledStream(new Error("500 Internal Server Error"))).toBe(true)
+		expect((task as any).isNonRetryableCancelledStream(abortError)).toBe(true)
 	})
 
-	it("does not auto-retry a first-chunk abort as a 5xx", async () => {
+	it("does not auto-retry a first-chunk abort after a deliberate cancel", async () => {
 		const provider = createProvider()
 		provider.getState = vi.fn().mockResolvedValue({ autoApprovalEnabled: true })
 		const task = new Task({
@@ -4859,6 +4861,8 @@ describe("Queued message processing after condense", () => {
 			startTask: false,
 			context: provider.context,
 		})
+		task.abort = true
+		task.abortReason = "user_cancelled"
 		const createMessage = vi.fn().mockImplementation(async function* () {
 			throw new Error("Request cancelled by user")
 		})
@@ -4882,6 +4886,46 @@ describe("Queued message processing after condense", () => {
 		expect(createMessage).toHaveBeenCalledTimes(1)
 		expect(askSpy).not.toHaveBeenCalledWith("api_req_failed", expect.anything())
 		expect(backoffSpy).not.toHaveBeenCalled()
+	})
+
+	it("auto-retries a first-chunk transport AbortError", async () => {
+		const provider = createProvider()
+		provider.getState = vi.fn().mockResolvedValue({ autoApprovalEnabled: true })
+		const task = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "initial task",
+			startTask: false,
+			context: provider.context,
+		})
+		let firstAttempt = true
+		const createMessage = vi.fn().mockImplementation(async function* () {
+			if (firstAttempt) {
+				firstAttempt = false
+				const abortError = new Error("aborted")
+				abortError.name = "AbortError"
+				throw abortError
+			}
+			yield { type: "text", text: "ok" } as any
+		})
+		;(task as any).api = {
+			getModel: vi.fn().mockReturnValue({
+				id: "test-model",
+				info: { contextWindow: 1000, maxTokens: 100, supportsPromptCache: false },
+			}),
+			countTokens: vi.fn().mockResolvedValue(50),
+			createMessage,
+		} as any
+		const backoffSpy = vi.spyOn(task as any, "backoffAndAnnounce").mockResolvedValue(undefined)
+
+		const chunks: any[] = []
+		for await (const chunk of task.attemptApiRequest(0, { skipProviderRateLimit: true })) {
+			chunks.push(chunk)
+		}
+
+		expect(createMessage).toHaveBeenCalledTimes(2)
+		expect(backoffSpy).toHaveBeenCalledTimes(1)
+		expect(chunks.some((chunk) => chunk?.type === "text" && chunk.text === "ok")).toBe(true)
 	})
 
 	it("recovers first-chunk context overflow by reducing context before retrying", async () => {

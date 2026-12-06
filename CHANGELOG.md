@@ -1,5 +1,11 @@
 # Deeptask
 
+## 9.5.0
+
+### Patch Changes
+
+- Transport AbortError, first-chunk failures, mid-stream cuts, and empty assistant output auto-retry forever. Only a deliberate cancel/replace (`this.abort` / `abortReason === "user_cancelled"`) stops retry. The host no longer asks `api_req_failed` as the recovery path, so a grey X is not a dead stop. Resume/Continue is a fallback after the loop has already stopped on a cancelled or delayed API row. Falsification: a transport abort still paints a grey X with no retry; a live countdown still steals Resume; a settled cancelled `api_req_started` still leaves only typing and no Continue.
+
 ## 9.4.9
 
 ### Patch Changes

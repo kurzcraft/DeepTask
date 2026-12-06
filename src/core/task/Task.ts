@@ -4379,23 +4379,12 @@ ${protocolHint}
 		}
 	}
 
-	private isUserCancelledRequestError(error: unknown): boolean {
-		if (!(error instanceof Error)) {
-			return false
-		}
-		return error.message === "Request cancelled by user" || error.name === "AbortError"
-	}
-
 	// kilocode_change start
-	// Focus switch / cancel / handler rebuild abort the in-flight HTTP stream.
-	// That must not be classified as a retryable provider 5xx (infinite auto-resubmit).
-	private isNonRetryableCancelledStream(error: unknown, abortSignal?: AbortSignal): boolean {
-		return (
-			this.abort === true ||
-			this.abortReason === "user_cancelled" ||
-			abortSignal?.aborted === true ||
-			this.isUserCancelledRequestError(error)
-		)
+	// Only a deliberate task cancel/replace must stop retry. Transport
+	// AbortError, idle-timeout abort(), and abortSignal.aborted without
+	// this.abort were being written as user_cancelled (grey X, no retry).
+	private isNonRetryableCancelledStream(_error?: unknown, _abortSignal?: AbortSignal): boolean {
+		return this.abort === true || this.abortReason === "user_cancelled"
 	}
 	// kilocode_change end
 
@@ -5712,9 +5701,8 @@ ${protocolHint}
 					// Cline instance to finish aborting (error is thrown here when
 					// any function in the for loop throws due to this.abort).
 					if (!this.abandoned) {
-						// kilocode_change start: cancelCurrentRequest() can reject the
-						// stream with "Request cancelled by user" before this.abort is
-						// set. Treat that as a user cancel, not a retryable 5xx.
+						// kilocode_change: only a deliberate cancel/replace is
+						// non-retryable. Transport AbortError must auto-retry.
 						const cancelled = this.isNonRetryableCancelledStream(error, streamAbortSignal)
 						const cancelReason: ClineApiReqCancelReason = cancelled
 							? "user_cancelled"
@@ -5729,41 +5717,29 @@ ${protocolHint}
 						await abortStream(cancelReason, streamingFailedMessage)
 
 						if (cancelled) {
-							// User cancelled / focus switch aborted the in-flight request.
 							this.abortReason = cancelReason
 							await this.abortTask()
 						} else {
-							// Stream failed - log the error and retry with the same content
-							// The existing rate limiting will prevent rapid retries
 							console.error(
 								`[Task#${this.taskId}.${this.instanceId}] Stream failed, will retry: ${streamingFailedMessage}`,
 							)
 
-							// Apply exponential backoff similar to first-chunk errors when auto-resubmit is enabled
-							const stateForBackoff = await this.providerRef.deref()?.getState()
-							if (stateForBackoff?.autoApprovalEnabled) {
-								await this.backoffAndAnnounce(currentItem.retryAttempt ?? 0, error)
+							await this.backoffAndAnnounce(currentItem.retryAttempt ?? 0, error)
 
-								// Check if task was aborted during the backoff
-								if (this.abort) {
-									console.log(
-										`[Task#${this.taskId}.${this.instanceId}] Task aborted during mid-stream retry backoff`,
-									)
-									// Abort the entire task
-									this.abortReason = "user_cancelled"
-									await this.abortTask()
-									break
-								}
+							if (this.abort) {
+								console.log(
+									`[Task#${this.taskId}.${this.instanceId}] Task aborted during mid-stream retry backoff`,
+								)
+								this.abortReason = "user_cancelled"
+								await this.abortTask()
+								break
 							}
 
-							// Push the same content back onto the stack to retry, incrementing the retry attempt counter
 							stack.push({
 								userContent: currentUserContent,
 								includeFileDetails: false,
 								retryAttempt: (currentItem.retryAttempt ?? 0) + 1,
 							})
-
-							// Continue to retry the request
 							continue
 						}
 					}
@@ -6059,77 +6035,28 @@ ${protocolHint}
 						}
 					}
 
-					// Check if we should auto-retry or prompt the user
-					// Reuse the state variable from above
-					if (state?.autoApprovalEnabled) {
-						// Auto-retry with backoff - don't persist failure message when retrying
-						await this.backoffAndAnnounce(
-							currentItem.retryAttempt ?? 0,
-							new Error(
-								"Unexpected API Response: The language model did not provide any assistant messages. This may indicate an issue with the API or the model's output.",
-							),
+					// kilocode_change: empty assistant output auto-retries.
+					await this.backoffAndAnnounce(
+						currentItem.retryAttempt ?? 0,
+						new Error(
+							"Unexpected API Response: The language model did not provide any assistant messages. This may indicate an issue with the API or the model's output.",
+						),
+					)
+
+					if (this.abort) {
+						console.log(
+							`[Task#${this.taskId}.${this.instanceId}] Task aborted during empty-assistant retry backoff`,
 						)
-
-						// Check if task was aborted during the backoff
-						if (this.abort) {
-							console.log(
-								`[Task#${this.taskId}.${this.instanceId}] Task aborted during empty-assistant retry backoff`,
-							)
-							break
-						}
-
-						// Push the same content back onto the stack to retry, incrementing the retry attempt counter
-						// Mark that user message was removed so it gets re-added on retry
-						stack.push({
-							userContent: currentUserContent,
-							includeFileDetails: false,
-							retryAttempt: (currentItem.retryAttempt ?? 0) + 1,
-							userMessageWasRemoved: true,
-						})
-
-						// Continue to retry the request
-						continue
-					} else {
-						// Prompt the user for retry decision
-						const { response } = await this.ask(
-							"api_req_failed",
-							"The model returned no assistant messages. This may indicate an issue with the API or the model's output.",
-						)
-
-						if (response === "yesButtonClicked") {
-							await this.say("api_req_retried")
-
-							// Push the same content back to retry
-							stack.push({
-								userContent: currentUserContent,
-								includeFileDetails: false,
-								retryAttempt: (currentItem.retryAttempt ?? 0) + 1,
-							})
-
-							// Continue to retry the request
-							continue
-						} else {
-							// User declined to retry
-							// For native protocol, re-add the user message we removed
-							// Use the task's locked protocol, NOT current settings
-							if (isNativeProtocol(this._taskToolProtocol ?? "xml")) {
-								await this.addToApiConversationHistory({
-									role: "user",
-									content: currentUserContent,
-								})
-							}
-
-							await this.say(
-								"error",
-								"Unexpected API Response: The language model did not provide any assistant messages. This may indicate an issue with the API or the model's output.",
-							)
-
-							await this.addToApiConversationHistory({
-								role: "assistant",
-								content: [{ type: "text", text: "Failure: I did not provide a response." }],
-							})
-						}
+						break
 					}
+
+					stack.push({
+						userContent: currentUserContent,
+						includeFileDetails: false,
+						retryAttempt: (currentItem.retryAttempt ?? 0) + 1,
+						userMessageWasRemoved: true,
+					})
+					continue
 				}
 
 				// If we reach here without continuing, return false (will always be false for now)
@@ -6604,7 +6531,6 @@ ${protocolHint}
 
 		const {
 			apiConfiguration,
-			autoApprovalEnabled,
 			requestDelaySeconds,
 			mode,
 			autoCondenseContext = true,
@@ -7091,43 +7017,18 @@ ${protocolHint}
 				return
 			}
 			// kilocode_change end
-			// note that this api_req_failed ask is unique in that we only present this option if the api hasn't streamed any content yet (ie it fails on the first chunk due), as it would allow them to hit a retry button. However if the api failed mid-stream, it could be in any arbitrary state where some tools may have executed, so that error is handled differently and requires cancelling the task entirely.
-			if (autoApprovalEnabled) {
-				// Apply shared exponential backoff and countdown UX
-				await this.backoffAndAnnounce(retryAttempt, error)
+			// kilocode_change: first-chunk transport/provider failures auto-retry
+			// forever. A continue/retry button is not the recovery path.
+			await this.backoffAndAnnounce(retryAttempt, error)
 
-				// CRITICAL: Check if task was aborted during the backoff countdown
-				// This prevents infinite loops when users cancel during auto-retry
-				// Without this check, the recursive call below would continue even after abort
-				if (this.abort) {
-					throw new Error(
-						`[Task#attemptApiRequest] task ${this.taskId}.${this.instanceId} aborted during retry`,
-					)
-				}
-
-				// Delegate generator output from the recursive call with
-				// incremented retry count.
-				yield* this.attemptApiRequest(retryAttempt + 1)
-
-				return
-			} else {
-				const { response } = await this.ask(
-					"api_req_failed",
-					error.message ?? JSON.stringify(serializeError(error), null, 2),
+			if (this.abort) {
+				throw new Error(
+					`[Task#attemptApiRequest] task ${this.taskId}.${this.instanceId} aborted during retry`,
 				)
-
-				if (response !== "yesButtonClicked") {
-					// This will never happen since if noButtonClicked, we will
-					// clear current task, aborting this instance.
-					throw new Error("API request failed")
-				}
-
-				await this.say("api_req_retried")
-
-				// Delegate generator output from the recursive call.
-				yield* this.attemptApiRequest()
-				return
 			}
+
+			yield* this.attemptApiRequest(retryAttempt + 1, options)
+			return
 		}
 
 		// No error, so we can continue to yield all remaining chunks.

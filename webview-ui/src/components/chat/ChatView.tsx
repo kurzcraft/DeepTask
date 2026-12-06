@@ -13,6 +13,7 @@ import { appendImages } from "@src/utils/imageUtils"
 
 import type {
 	ClineAsk,
+	ClineApiReqInfo,
 	ClineSayTool,
 	ClineMessage,
 	CommandExecutionStatus,
@@ -95,6 +96,26 @@ export const MAX_IMAGES_PER_MESSAGE = 20 // This is the Anthropic limit.
 // (e.g. forced continue), the host should broadcast a fresh ask or resume
 // streaming within this window; if nothing changes we force fallback controls.
 export const DEAD_LETTER_GRACE_MS = 4000
+
+function getApiReqCancelReason(message: ClineMessage | undefined): ClineApiReqInfo["cancelReason"] {
+	if (message?.type !== "say" || message.say !== "api_req_started" || message.text == null) {
+		return undefined
+	}
+	return safeJsonParse<ClineApiReqInfo>(message.text)?.cancelReason
+}
+
+// Auto-retry is the primary recovery path while the task loop is alive.
+// Resume is only a fallback after the loop has already stopped on a cancelled
+// or delayed API row (grey-X / countdown freeze with no resume_task ask).
+function isSettledApiInterrupt(message: ClineMessage | undefined, isActivelyRunning?: boolean): boolean {
+	if (!message || message.partial === true || isActivelyRunning === true) {
+		return false
+	}
+	if (message.say === "api_req_retry_delayed" || message.say === "api_req_rate_limit_wait") {
+		return true
+	}
+	return getApiReqCancelReason(message) !== undefined
+}
 // kilocode_change end
 
 const platform = navigator.platform.toUpperCase()
@@ -863,9 +884,29 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					switch (lastMessage.say) {
 						case "api_req_retry_delayed":
 						case "api_req_rate_limit_wait":
-							setSendingDisabled(true)
+							if (isSettledApiInterrupt(lastMessage, isActivelyRunning)) {
+								setSendingDisabled(false)
+								setClineAsk("resume_task")
+								currentAskTsRef.current = undefined
+								setEnableButtons(true)
+								setPrimaryButtonText(t("chat:resumeTask.title"))
+								setSecondaryButtonText(t("chat:startNewTask.title"))
+								setDidClickCancel(false)
+							} else {
+								setSendingDisabled(true)
+							}
 							break
 						case "api_req_started":
+							if (isSettledApiInterrupt(lastMessage, isActivelyRunning)) {
+								setSendingDisabled(false)
+								setClineAsk("resume_task")
+								currentAskTsRef.current = undefined
+								setEnableButtons(true)
+								setPrimaryButtonText(t("chat:resumeTask.title"))
+								setSecondaryButtonText(t("chat:startNewTask.title"))
+								setDidClickCancel(false)
+								break
+							}
 							// Clear button state when a new API request starts
 							// This fixes buttons persisting when the task continues
 							setSendingDisabled(true)
@@ -953,7 +994,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					break
 			}
 		}
-	}, [lastMessage, secondLastMessage])
+	}, [lastMessage, secondLastMessage, isActivelyRunning, t])
 
 	// Update button text when messages change (e.g., completion_result is added) for subtasks in resume_task state
 	useEffect(() => {
@@ -1118,16 +1159,26 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					break
 			}
 		} else if (latest.type === "say" && latest.partial !== true) {
-			// Settled assistant rows must leave the composer interactive after settings.
-			setSendingDisabled(false)
-			if (!enableButtons) {
-				setClineAsk(undefined)
-				setPrimaryButtonText(undefined)
-				setSecondaryButtonText(undefined)
+			if (isSettledApiInterrupt(latest, isActivelyRunning)) {
+				setSendingDisabled(false)
+				setClineAsk("resume_task")
+				currentAskTsRef.current = undefined
+				setEnableButtons(true)
+				setPrimaryButtonText(t("chat:resumeTask.title"))
+				setSecondaryButtonText(t("chat:startNewTask.title"))
+				setDidClickCancel(false)
+			} else {
+				// Settled assistant rows must leave the composer interactive after settings.
+				setSendingDisabled(false)
+				if (!enableButtons) {
+					setClineAsk(undefined)
+					setPrimaryButtonText(undefined)
+					setSecondaryButtonText(undefined)
+				}
 			}
 		}
 		// kilocode_change end
-	}, [isHidden, currentTaskItem?.parentTaskId, enableButtons, primaryButtonText, sendingDisabled, t])
+	}, [isHidden, currentTaskItem?.parentTaskId, enableButtons, primaryButtonText, sendingDisabled, isActivelyRunning, t])
 
 	useEffect(() => {
 		const cache = everVisibleMessagesTsRef.current
@@ -1172,6 +1223,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			isLastAsk && clineAsk !== undefined && enableButtons && primaryButtonText !== undefined
 
 		if (isToolCurrentlyAsking) {
+			return false
+		}
+
+		// A cancelled/failed API row is settled history, not a live stream.
+		// Treating it as streaming hid Resume and left only a grey X.
+		if (getApiReqCancelReason(modifiedMessages.at(-1))) {
 			return false
 		}
 
