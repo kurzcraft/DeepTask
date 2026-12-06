@@ -401,11 +401,7 @@ describe("DispatchSubagentsTool", () => {
 				workspacePath: "/repo/.kilocode/worktrees/impl",
 			}),
 		)
-		expect(provider.workspaceService.merge).toHaveBeenCalledWith({
-			name: "impl",
-			removeAfter: false,
-			allowOwner: "task-1",
-		})
+		expect(provider.workspaceService.merge).not.toHaveBeenCalled()
 	})
 
 	test("subagents always get a fresh isolated workspace even without needs_workspace", async () => {
@@ -437,12 +433,8 @@ describe("DispatchSubagentsTool", () => {
 				workspacePath: "/repo/.kilocode/worktrees/default-ws",
 			}),
 		)
-		expect(provider.workspaceService.merge).toHaveBeenCalledWith({
-			name: "default-ws",
-			removeAfter: false,
-			allowOwner: "task-1",
-		})
-		expect(JSON.stringify(callbacks.pushToolResult.mock.calls[0][0])).toContain("Auto-merged")
+		expect(provider.workspaceService.merge).not.toHaveBeenCalled()
+		expect(JSON.stringify(callbacks.pushToolResult.mock.calls[0][0])).toContain("were NOT merged")
 	})
 
 	test("needs_workspace:false is ignored; a fresh isolated workspace is still created", async () => {
@@ -471,11 +463,7 @@ describe("DispatchSubagentsTool", () => {
 		expect(spec.workspaceName).toBe("reader")
 		expect(spec.workspacePath).toBe("/repo/.kilocode/worktrees/reader")
 		expect(spec.sharedWorkspace).toBeUndefined()
-		expect(provider.workspaceService.merge).toHaveBeenCalledWith({
-			name: "reader",
-			removeAfter: false,
-			allowOwner: "task-1",
-		})
+		expect(provider.workspaceService.merge).not.toHaveBeenCalled()
 	})
 
 	test("execute passes toolCallId into spawn and prefers durable inbox results", async () => {
@@ -533,7 +521,7 @@ describe("DispatchSubagentsTool", () => {
 		expect(result).toContain("from-disk")
 		expect(result).toContain(inboxMarker("sa-inbox"))
 		expect(result).not.toContain("from-memory")
-		expect(result).toContain("Auto-merged")
+		expect(result).toContain("were NOT merged")
 		expect(task.pendingSubagentInboxDelivery).toEqual({
 			childSessionIds: ["sa-inbox"],
 			toolUseId: "call-9",
@@ -577,14 +565,10 @@ describe("DispatchSubagentsTool", () => {
 		expect(spec.workspaceName).toBe("reader-main")
 		expect(spec.workspacePath).toBe("/repo/.kilocode/worktrees/reader-main")
 		expect(spec.sharedWorkspace).toBeUndefined()
-		expect(provider.workspaceService.merge).toHaveBeenCalledWith({
-			name: "reader-main",
-			removeAfter: false,
-			allowOwner: "task-1",
-		})
+		expect(provider.workspaceService.merge).not.toHaveBeenCalled()
 	})
 
-	test("completed isolated workspaces auto-merge into the parent workspace", async () => {
+	test("completed isolated workspaces stay unmerged until workspace_merge", async () => {
 		const callbacks = makeCallbacks()
 		const provider = makeDispatchProvider()
 		provider.parallelManager = {
@@ -612,18 +596,13 @@ describe("DispatchSubagentsTool", () => {
 			description: "write a file",
 			folderPath: "/repo",
 		})
-		expect(provider.workspaceService.merge).toHaveBeenCalledTimes(1)
-		expect(provider.workspaceService.merge).toHaveBeenCalledWith({
-			name: "writer",
-			removeAfter: false,
-			allowOwner: "task-1",
-		})
+		expect(provider.workspaceService.merge).not.toHaveBeenCalled()
 		const result = JSON.stringify(callbacks.pushToolResult.mock.calls[0][0])
-		expect(result).toContain("Auto-merged")
-		expect(result).toContain("Undo a merge with workspace_merge undo:true")
+		expect(result).toContain("were NOT merged")
+		expect(result).toContain("workspace_merge")
 	})
 
-	test("incomplete children skip auto-merge so the parent can still undo later", async () => {
+	test("error children also leave their workspace unmerged", async () => {
 		const callbacks = makeCallbacks()
 		const provider = makeDispatchProvider()
 		provider.parallelManager = {
@@ -717,10 +696,10 @@ describe("DispatchSubagentsTool", () => {
 		expect(result).toContain("no completion text")
 		expect(result).toContain("silent")
 		expect(result).not.toContain("Result: (none)")
-		expect(result).toContain("Auto-merged")
+		expect(result).toContain("were NOT merged")
 	})
 
-	test("two subagents each get an isolated workspace, auto-merge, and empty completion still returns fallback", async () => {
+	test("two subagents each get an isolated workspace, stay unmerged, and empty completion still returns fallback", async () => {
 		const callbacks = makeCallbacks()
 		const provider = makeDispatchProvider()
 		const sessions: Record<string, { info: Record<string, unknown> }> = {
@@ -778,22 +757,12 @@ describe("DispatchSubagentsTool", () => {
 		)
 		expect(spawned.map((spec) => spec.workspaceName).sort()).toEqual(["silent", "writer"])
 		expect(new Set(spawned.map((spec) => spec.workspacePath)).size).toBe(2)
-		expect(provider.workspaceService.merge).toHaveBeenCalledTimes(2)
-		expect(provider.workspaceService.merge).toHaveBeenCalledWith({
-			name: "writer",
-			removeAfter: false,
-			allowOwner: "task-1",
-		})
-		expect(provider.workspaceService.merge).toHaveBeenCalledWith({
-			name: "silent",
-			removeAfter: false,
-			allowOwner: "task-1",
-		})
+		expect(provider.workspaceService.merge).not.toHaveBeenCalled()
 		const result = String(callbacks.pushToolResult.mock.calls[0][0])
 		expect(result).toContain("wrote file")
 		expect(result).toContain("no completion text")
 		expect(result).not.toContain("Result: (none)")
-		expect(result).toContain("Auto-merged")
+		expect(result).toContain("were NOT merged")
 	})
 })
 
@@ -923,6 +892,67 @@ describe("Workspace tools execute guards", () => {
 		task.sayAndCreateMissingParamError = missingParam
 		await workspaceMergeTool.execute({ name: "" }, task, callbacks)
 		expect(missingParam).toHaveBeenCalledWith("workspace_merge", "name")
+	})
+
+	test("workspace_merge parseLegacy accepts JSON or comma-separated paths", () => {
+		expect(
+			workspaceMergeTool.parseLegacy({
+				name: "writer",
+				paths: '["src/keep.ts","src/keep/"]',
+			}).paths,
+		).toEqual(["src/keep.ts", "src/keep/"])
+		expect(workspaceMergeTool.parseLegacy({ name: "writer", paths: "src/keep.ts, notes.md" }).paths).toEqual([
+			"src/keep.ts",
+			"notes.md",
+		])
+		expect(workspaceMergeTool.parseLegacy({ name: "writer", paths: "null" }).paths).toBeUndefined()
+	})
+
+	test("workspace_merge forwards selected paths without deleting the worktree", async () => {
+		const callbacks = makeCallbacks()
+		const provider = makeProvider({ agentWorkspaceManagementEnabled: true })
+		const source = { name: "writer", path: "/repo/.kilocode/worktrees/writer" }
+		provider.workspaceService = {
+			findByNameOrPath: vi.fn(async () => source),
+			merge: vi.fn(async () => ({ ok: true, reason: "selected paths merged" })),
+		}
+		provider.parallelManager = {
+			folderPathForPath: () => "/repo",
+			moveConversationsToWorkspace: vi.fn(async () => undefined),
+			broadcast: vi.fn(async () => undefined),
+		}
+		await workspaceMergeTool.execute({ name: source.name, paths: ["src/keep.ts"] }, makeTask(provider), callbacks)
+		expect(provider.workspaceService.merge).toHaveBeenCalledWith({
+			name: source.name,
+			removeAfter: false,
+			allowOwner: "task-1",
+			paths: ["src/keep.ts"],
+		})
+		expect(provider.parallelManager.moveConversationsToWorkspace).not.toHaveBeenCalled()
+		expect(JSON.stringify(callbacks.pushToolResult.mock.calls[0][0])).toContain("selected paths merged")
+	})
+
+	test("workspace_merge refuses paths plus delete_after before touching the workspace", async () => {
+		const callbacks = makeCallbacks()
+		const provider = makeProvider({ agentWorkspaceManagementEnabled: true })
+		const source = { name: "writer", path: "/repo/.kilocode/worktrees/writer" }
+		provider.workspaceService = {
+			findByNameOrPath: vi.fn(async () => source),
+			merge: vi.fn(),
+		}
+		provider.parallelManager = {
+			folderPathForPath: () => "/repo",
+			moveConversationsToWorkspace: vi.fn(async () => undefined),
+			broadcast: vi.fn(async () => undefined),
+		}
+		await workspaceMergeTool.execute(
+			{ name: source.name, paths: ["src/keep.ts"], delete_after: true },
+			makeTask(provider),
+			callbacks,
+		)
+		expect(provider.workspaceService.merge).not.toHaveBeenCalled()
+		expect(provider.parallelManager.moveConversationsToWorkspace).not.toHaveBeenCalled()
+		expect(JSON.stringify(callbacks.pushToolResult.mock.calls[0][0])).toContain("Cannot delete")
 	})
 
 	test("workspace_merge switches the caller then merges and can delete the old worktree", async () => {

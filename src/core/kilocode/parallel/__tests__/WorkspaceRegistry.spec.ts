@@ -83,4 +83,55 @@ describe("WorkspaceRegistry", () => {
 		expect(await registry.get("kept")).toBeDefined()
 		expect(await registry.get("gone")).toBeUndefined()
 	})
+
+	test("prune keeps merge tombstones so undo can still find lastMerge SHA", async () => {
+		await registry.register({
+			...makeEntry("tombstone", "merged"),
+			path: "/tmp/definitely-missing-workspace-tombstone",
+			lastMergeFromSha: "aaa",
+			lastMergeToSha: "bbb",
+			lastMergeTargetRef: "refs/heads/main",
+		})
+		const removed = await registry.prune()
+		expect(removed).toEqual([])
+		const kept = await registry.get("tombstone")
+		expect(kept?.lastMergeFromSha).toBe("aaa")
+		expect(kept?.lastMergeToSha).toBe("bbb")
+	})
+
+	test("mark resurrects a pruned merge tombstone so undo can find lastMerge SHA", async () => {
+		const gone = {
+			...makeEntry("gone"),
+			path: "/tmp/definitely-missing-workspace-xyz",
+		}
+		await registry.register(gone)
+		expect(await registry.prune()).toEqual(["gone"])
+		expect(await registry.get("gone")).toBeUndefined()
+
+		await registry.mark("gone", "merged", {
+			path: gone.path,
+			branch: gone.branch,
+			baseBranch: gone.baseBranch,
+			createdAt: gone.createdAt,
+			lastMergeFromSha: "aaa",
+			lastMergeToSha: "bbb",
+			lastMergeTargetRef: "refs/heads/main",
+		})
+		const kept = await registry.get("gone")
+		expect(kept?.status).toBe("merged")
+		expect(kept?.lastMergeFromSha).toBe("aaa")
+		expect(kept?.lastMergeToSha).toBe("bbb")
+		expect(kept?.path).toBe(gone.path)
+		expect(await registry.prune()).toEqual([])
+	})
+
+	test("mark without lastMerge identity does not resurrect a pruned entry", async () => {
+		await registry.register({
+			...makeEntry("gone"),
+			path: "/tmp/definitely-missing-workspace-xyz",
+		})
+		await registry.prune()
+		await registry.mark("gone", "merged", { lastMergeFromSha: "aaa" })
+		expect(await registry.get("gone")).toBeUndefined()
+	})
 })

@@ -15,6 +15,7 @@ import * as path from "path"
 import simpleGit, { type SimpleGit } from "simple-git"
 import type { ParallelWorkspace } from "@roo-code/types"
 
+import { fileMatchesMergePaths, normalizeMergePathSpecs } from "./mergePaths"
 import { WorkspaceRegistry } from "./WorkspaceRegistry"
 
 export interface WorkspaceSummary {
@@ -36,6 +37,8 @@ export interface MergeResult {
 	reason?: string
 	fromSha?: string
 	toSha?: string
+	mergedPaths?: string[]
+	skippedPaths?: string[]
 }
 
 const WORKTREES_DIR = [".kilocode", "worktrees"]
@@ -390,11 +393,27 @@ export class WorkspaceService {
 		return this.registry.list().find((workspace) => path.resolve(workspace.path) === resolved)
 	}
 
-	async merge(params: { name: string; removeAfter?: boolean; allowOwner?: string }): Promise<MergeResult> {
+	async merge(params: {
+		name: string
+		removeAfter?: boolean
+		allowOwner?: string
+		paths?: string[] | null
+	}): Promise<MergeResult> {
 		await this.registry.load(true)
 		const entry = await this.registry.get(params.name)
 		if (!entry) {
 			return { ok: false, reason: `Unknown workspace "${params.name}".` }
+		}
+		const normalizedPaths = normalizeMergePathSpecs(params.paths)
+		if (!normalizedPaths.ok) {
+			return { ok: false, reason: normalizedPaths.reason }
+		}
+		const selectedPaths = normalizedPaths.paths
+		if (selectedPaths.length > 0 && params.removeAfter) {
+			return {
+				ok: false,
+				reason: "Cannot delete the workspace after a path-filtered merge; remaining files would be lost. Merge remaining paths first or omit delete_after.",
+			}
 		}
 		if (entry.status === "busy") {
 			const owner = entry.owner ?? ""
@@ -414,6 +433,12 @@ export class WorkspaceService {
 			}
 		}
 		if (!fs.existsSync(entry.path)) {
+			if (entry.lastMergeFromSha && entry.lastMergeToSha) {
+				return {
+					ok: false,
+					reason: `Workspace directory no longer exists: ${entry.path}. Undo the last merge with workspace_merge undo:true name:"${entry.name}", or recreate the worktree before merging again.`,
+				}
+			}
 			await this.registry.remove(entry.name)
 			return { ok: false, reason: `Workspace directory no longer exists: ${entry.path}` }
 		}
@@ -446,6 +471,11 @@ export class WorkspaceService {
 			}
 			if (ahead === 0) {
 				await this.registry.mark(entry.name, "merged", {
+					path: entry.path,
+					branch: entry.branch,
+					baseBranch: entry.baseBranch,
+					folderPath: entry.folderPath,
+					createdAt: entry.createdAt,
 					lastMergeFromSha: baseHead,
 					lastMergeToSha: baseHead,
 					lastMergeTargetRef: targetRef,
@@ -464,18 +494,45 @@ export class WorkspaceService {
 			tmpMergeDir = await fs.promises.mkdtemp(path.join(worktreesDir, ".tmp-merge-"))
 			await rootGit.raw(["worktree", "add", "--detach", tmpMergeDir, baseHead])
 			const mergeGit = this.git(tmpMergeDir)
-			await mergeGit.merge(["--no-ff", "--no-edit", "--no-autostash", sourceHead])
-			// Some Git wrappers parse only English conflict output. Verify repository
-			// state independently, including locales where merge() does not reject.
-			const unresolved = await mergeGit.raw(["diff", "--name-only", "--diff-filter=U", "-z"])
-			if (unresolved.length > 0) {
-				throw new Error("Merge has unresolved index conflicts; target branch was not updated.")
+			let mergedPaths: string[] | undefined
+			let skippedPaths: string[] | undefined
+			if (selectedPaths.length > 0) {
+				const changedFiles = await this.listChangedFiles(mergeGit, baseHead, sourceHead)
+				const selectedFiles = changedFiles.filter((file) => fileMatchesMergePaths(file, selectedPaths))
+				skippedPaths = changedFiles.filter((file) => !fileMatchesMergePaths(file, selectedPaths))
+				if (selectedFiles.length === 0) {
+					return {
+						ok: true,
+						mergedCommits: "0",
+						fromSha: baseHead,
+						toSha: baseHead,
+						mergedPaths: [],
+						skippedPaths,
+						reason: `Nothing to merge for paths ${selectedPaths.join(", ")} (those paths already match the target). Remaining workspace files were not merged.`,
+					}
+				}
+				await this.checkoutSourceFiles(mergeGit, sourceHead, selectedFiles)
+				await mergeGit.commit(
+					`chore: merge selected paths from parallel workspace ${entry.name}`,
+				)
+				mergedPaths = selectedFiles
+			} else {
+				await mergeGit.merge(["--no-ff", "--no-edit", "--no-autostash", sourceHead])
+				// Some Git wrappers parse only English conflict output. Verify repository
+				// state independently, including locales where merge() does not reject.
+				const unresolved = await mergeGit.raw(["diff", "--name-only", "--diff-filter=U", "-z"])
+				if (unresolved.length > 0) {
+					throw new Error("Merge has unresolved index conflicts; target branch was not updated.")
+				}
+				const preparedHead = (await mergeGit.revparse(["HEAD"])).trim()
+				const missingCommits = (
+					await mergeGit.raw(["rev-list", "--count", `${preparedHead}..${sourceHead}`])
+				).trim()
+				if (missingCommits !== "0") {
+					throw new Error("Prepared merge does not contain the source commits; refusing publication.")
+				}
 			}
 			const mergedHead = (await mergeGit.revparse(["HEAD"])).trim()
-			const missingCommits = (await mergeGit.raw(["rev-list", "--count", `${mergedHead}..${sourceHead}`])).trim()
-			if (missingCommits !== "0") {
-				throw new Error("Prepared merge does not contain the source commits; refusing publication.")
-			}
 
 			// Locate the target's actual checkout, not the UI's current project root.
 			// NUL porcelain preserves paths containing spaces, quotes and newlines.
@@ -522,22 +579,36 @@ export class WorkspaceService {
 				throw new Error("Target branch verification failed; source workspace retained for inspection.")
 			}
 			published = true
+			const mergeRecord = {
+				path: entry.path,
+				branch: entry.branch,
+				baseBranch: entry.baseBranch,
+				folderPath: entry.folderPath,
+				createdAt: entry.createdAt,
+				lastMergeFromSha: baseHead,
+				lastMergeToSha: mergedHead,
+				lastMergeTargetRef: targetRef,
+			}
+			// Record lastMerge* before deleting the worktree. The folder watcher
+			// calls hydrateFromDisk → prune within 50ms of onDidDelete; if prune
+			// runs after removeWorktree but before mark, the entry has no SHA yet
+			// and is dropped, so undo reports Unknown workspace.
+			await this.registry.mark(entry.name, selectedPaths.length > 0 ? "available" : "merged", mergeRecord)
 			if (params.removeAfter) {
 				await this.removeWorktree(entry.path)
-				await this.registry.remove(entry.name)
-			} else {
-				await this.registry.mark(entry.name, "merged", {
-					lastMergeFromSha: baseHead,
-					lastMergeToSha: mergedHead,
-					lastMergeTargetRef: targetRef,
-				})
 			}
+			const pathNote =
+				mergedPaths && mergedPaths.length > 0
+					? ` Selected paths: ${mergedPaths.slice(0, 20).join(", ")}${mergedPaths.length > 20 ? ", …" : ""}. Remaining workspace files were not merged.`
+					: ""
 			return {
 				ok: true,
-				mergedCommits: String(ahead),
+				mergedCommits: selectedPaths.length > 0 ? "1" : String(ahead),
 				fromSha: baseHead,
 				toSha: mergedHead,
-				reason: `Merged ${entry.branch} into ${entry.baseBranch} (${mergedHead.slice(0, 12)}); ${targetPath ? `checkout updated at ${targetPath}` : "target branch reference updated"}. Undo with workspace_merge undo:true name:"${entry.name}".`,
+				mergedPaths,
+				skippedPaths,
+				reason: `Merged ${entry.branch} into ${entry.baseBranch} (${mergedHead.slice(0, 12)}); ${targetPath ? `checkout updated at ${targetPath}` : "target branch reference updated"}.${pathNote} Undo with workspace_merge undo:true name:"${entry.name}".`,
 			}
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error)
@@ -625,11 +696,15 @@ export class WorkspaceService {
 			if ((await rootGit.revparse([targetRef])).trim() !== fromSha) {
 				return { ok: false, reason: `Undo of "${name}" failed verification; ${targetRef} was not restored.` }
 			}
-			await this.registry.mark(entry.name, "available", {
-				lastMergeFromSha: undefined,
-				lastMergeToSha: undefined,
-				lastMergeTargetRef: undefined,
-			})
+			if (fs.existsSync(entry.path)) {
+				await this.registry.mark(entry.name, "available", {
+					lastMergeFromSha: undefined,
+					lastMergeToSha: undefined,
+					lastMergeTargetRef: undefined,
+				})
+			} else {
+				await this.registry.remove(entry.name)
+			}
 			return {
 				ok: true,
 				fromSha: toSha,
@@ -641,6 +716,31 @@ export class WorkspaceService {
 				ok: false,
 				reason: `Undo of "${name}" failed: ${error instanceof Error ? error.message : String(error)}`,
 			}
+		}
+	}
+
+	private async listChangedFiles(git: SimpleGit, from: string, to: string): Promise<string[]> {
+		const raw = await git.raw(["diff", "--name-only", "-z", from, to])
+		return raw.split("\0").filter(Boolean)
+	}
+
+	private async checkoutSourceFiles(git: SimpleGit, sourceHead: string, files: string[]): Promise<void> {
+		const present: string[] = []
+		const deleted: string[] = []
+		for (const file of files) {
+			try {
+				await git.raw(["cat-file", "-e", `${sourceHead}:${file}`])
+				present.push(file)
+			} catch {
+				deleted.push(file)
+			}
+		}
+		const chunkSize = 64
+		for (let i = 0; i < present.length; i += chunkSize) {
+			await git.checkout([sourceHead, "--", ...present.slice(i, i + chunkSize)])
+		}
+		for (let i = 0; i < deleted.length; i += chunkSize) {
+			await git.raw(["rm", "-f", "--ignore-unmatch", "--", ...deleted.slice(i, i + chunkSize)])
 		}
 	}
 

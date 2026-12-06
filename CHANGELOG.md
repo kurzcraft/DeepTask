@@ -1,5 +1,11 @@
 # Deeptask
 
+## 9.4.9
+
+### Patch Changes
+
+- Completed subagent workspaces are not auto-merged. After reviewing results, the parent merges with `workspace_merge`. Optional `paths` apply only those repo-relative files or directories; unlisted files stay in the worktree. Empty `paths` is rejected. `paths:null` or omitting `paths` is a FULL merge of every file — not a filter and not a way to skip leftovers; to merge only some files, `paths` MUST be a non-empty array such as `["src/keep.ts"]`. `paths` and `delete_after` are mutually exclusive. Undo still uses `workspace_merge undo:true`. After `delete_after`, a merge tombstone keeps `lastMerge*` so undo still works; `lastMerge*` is written before the worktree is removed, and `mark` resurrects a pruned tombstone if the folder watcher races `prune`. An empty `attempt_completion` still returns a non-empty fallback. Falsification: completion auto-merges; `paths:["src/keep.ts"]` still applies unlisted files; empty `paths` silently full-merges; saying "only merge keep-y" with `paths:null` still merges leftovers; `paths` plus `delete_after` succeeds; undo cannot reverse the last merge; undo after `delete_after` reports Unknown workspace or no recorded merge.
+
 ## 9.4.8
 
 ### Patch Changes

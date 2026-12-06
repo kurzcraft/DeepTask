@@ -158,7 +158,31 @@ export class WorkspaceRegistry implements RegistryPersistence {
 	async mark(name: string, status: ParallelWorkspace["status"], extra?: Partial<ParallelWorkspace>): Promise<void> {
 		await this.mutate((current) => {
 			const ws = current.get(name)
-			if (ws) current.set(name, { ...ws, ...extra, status, updatedAt: Date.now() })
+			if (ws) {
+				current.set(name, { ...ws, ...extra, status, updatedAt: Date.now() })
+				return
+			}
+			// Resurrect a merge tombstone if prune raced ahead of mark
+			// (delete_after removes the worktree before lastMerge* is written).
+			if (
+				extra?.lastMergeFromSha &&
+				extra?.lastMergeToSha &&
+				extra.path &&
+				extra.branch &&
+				extra.baseBranch
+			) {
+				current.set(name, {
+					name,
+					path: extra.path,
+					branch: extra.branch,
+					baseBranch: extra.baseBranch,
+					folderPath: extra.folderPath,
+					createdAt: extra.createdAt ?? Date.now(),
+					...extra,
+					status,
+					updatedAt: Date.now(),
+				})
+			}
 		})
 	}
 
@@ -175,10 +199,12 @@ export class WorkspaceRegistry implements RegistryPersistence {
 		return this.mutate((current) => {
 			const removed: string[] = []
 			for (const [name, ws] of current) {
-				if (!fs.existsSync(path.resolve(ws.path))) {
-					current.delete(name)
-					removed.push(name)
-				}
+				if (fs.existsSync(path.resolve(ws.path))) continue
+				// Keep merge tombstones so undo can still find lastMerge SHA
+				// after delete_after removed the worktree.
+				if (ws.lastMergeFromSha && ws.lastMergeToSha) continue
+				current.delete(name)
+				removed.push(name)
 			}
 			return removed
 		})

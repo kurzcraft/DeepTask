@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.4.8</strong></a>
+  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.4.9</strong></a>
   ·
   <a href="#三分钟开始">快速开始</a>
   ·
@@ -35,7 +35,9 @@
   <a href="#架构与可信度">架构</a>
 </p>
 
-> **Deeptask 9.4.8** 任务头折叠后只留一行首提示词加 9.4.0 彩色时间线条和紧凑上下文条，todos 收进展开态，不再挡住聊天。切到普通运行中对话不再误出强制继续（仅 `dispatch_subagents` 等待才显示）。每个子代理一律新建隔离 git 工作树（`needs_workspace`/`workspace` 忽略）；完成后自动 merge 回父仓库，父可用 `workspace_merge undo:true` 撤销；空 `attempt_completion` 仍回传非空兜底。证伪：折叠后仍铺开大段文字；折叠后没有时间线条或上下文条；切到已回答的 writeToFile/command 仍出强制继续；只读子代理仍写进父 cwd；完成不 merge；空 completion 父收不到结果。
+> **Deeptask 9.4.9** 子代理完成后不自动 merge。父代理审查结果后再 `workspace_merge`；可选 `paths` 只合选定文件/目录，其余留在 worktree。空 `paths` 拒绝。`paths:null` 或省略 `paths` 是全量 merge，不是过滤器，也不是跳过残留文件的办法；只合部分文件时 `paths` 必须是非空数组，例如 `["src/keep.ts"]`。口头说「只合 keep-y」却传 `paths:null` 仍会把 leftover 合进父仓。`paths` 与 `delete_after` 互斥。撤销仍用 `workspace_merge undo:true`。`delete_after` 先写 `lastMerge*` 再删 worktree；若 folder watcher 抢跑 `prune`，`mark` 会把 tombstone 写回。空 `attempt_completion` 仍回传非空兜底。证伪：完成仍自动 merge；`paths:["src/keep.ts"]` 仍把未列出文件写进父仓；空 `paths` 静默全量 merge；「只合 keep-y」配 `paths:null` 仍合 leftover；`paths` 加 `delete_after` 成功；undo 撤不掉上次 merge；`delete_after` 后再 undo 报 Unknown workspace 或无记录。
+>
+> **9.4.8** 任务头折叠后只留一行首提示词加 9.4.0 彩色时间线条和紧凑上下文条，todos 收进展开态，不再挡住聊天。切到普通运行中对话不再误出强制继续（仅 `dispatch_subagents` 等待才显示）。每个子代理一律新建隔离 git 工作树（`needs_workspace`/`workspace` 忽略）；完成后自动 merge 回父仓库，父可用 `workspace_merge undo:true` 撤销；空 `attempt_completion` 仍回传非空兜底。证伪：折叠后仍铺开大段文字；折叠后没有时间线条或上下文条；切到已回答的 writeToFile/command 仍出强制继续；只读子代理仍写进父 cwd；完成不 merge；空 completion 父收不到结果。
 >
 > **9.4.7** 久跑 abort/recycle 不再把已绑定对话刷成空开始页。内存转录为空时宿主从 `ui_messages.json` 尾页回填；故意空开的 sibling 仍发空转录。尾页没有 `say:"task"` 时仍用独立 `taskMessage` 保住原提示词，下一句继续该对话而不是 `newTask`。同对话回收只换 `instanceId` 时保留 resident 尾页，不把正文清空；别的对话 leftover `taskMessage` 不得当头行，当前对话标题可以保留。未保存的 `EXTRA/task` 缓冲改动会立刻投影到 native 待办。证伪：已保存对话 abort/recycle 后仍落到开始页；256+ 行 uni-research 尾页仍当空开；回收后正文空且头行串成别的对话；手改清单要等落盘才同步。
 >

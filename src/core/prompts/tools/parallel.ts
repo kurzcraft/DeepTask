@@ -14,8 +14,8 @@ Description: Dispatch self-contained subtasks as isolated subagents — this is 
 Workspace rules (write-conflict prevention):
 - Occupancy does NOT move conversations. Sibling chats stay on the requested folder/workspace unless the user prompt or an explicit workspace_create says otherwise.
 - EVERY subagent — read or write — gets a fresh isolated git worktree cloned from the parent folder at dispatch time. Do not pass a workspace name; needs_workspace and workspace are ignored.
-- File writes stay in that subagent's own cwd. The parent auto-merges every completed workspace back into the parent repo. Undo any one merge with workspace_merge undo:true name:"<workspace>".
-- Subagent tools (including execute_command) use that subagent's assigned cwd, not the parent or UI global cwd. Subagents must not migrate themselves back to main; the parent merges.
+- File writes stay in that subagent's own cwd. Completed workspaces are NOT auto-merged. After reviewing results, the parent merges with workspace_merge (optional paths: to keep other files out of the parent). HARD RULE: workspace_merge paths:null (or omitting paths) is a FULL merge of every file — not a filter. To merge only some files, paths MUST be a non-empty array such as ["src/keep.ts"]. Undo a merge with workspace_merge undo:true name:"<workspace>".
+- Subagent tools (including execute_command) use that subagent's assigned cwd, not the parent or UI global cwd. Subagents must not migrate themselves back to main.
 - ${SUBAGENT_DEPENDENCY_REUSE_INSTRUCTIONS}
 
 Parameters:
@@ -76,18 +76,19 @@ export function getWorkspaceMergeDescription(enabled: boolean | undefined): stri
 		return undefined
 	}
 	return `## workspace_merge
-Description: The only workspace change tool. Merge a parallel workspace's branch back into the main branch, optionally switch this conversation first, optionally delete the old worktree, or undo the last auto-merge of that workspace. Use this to merge leftover worktrees or to undo a completed subagent merge; dispatch already auto-merges on completion. Pending changes are auto-committed first. The user's checkout is never dirtied. On conflict the merge aborts and returns the conflicted files.
+Description: The only workspace change tool. Merge a parallel workspace's branch back into the parent branch, optionally only selected repo-relative paths, optionally switch this conversation first, optionally delete the old worktree, or undo the last successful merge of that workspace. Dispatch does not auto-merge; call this after reviewing subagent results. Pending changes are auto-committed first. The user's checkout is never dirtied. On conflict the merge aborts and returns the conflicted files. HARD RULE: paths:null and omitting paths both mean FULL merge of every file in that worktree. They are not a filter and not a way to skip leftover files. To merge only some files, paths MUST be a non-empty JSON array. Saying "only merge keep-y" while passing paths:null still merges leftover files. Empty [] is rejected. paths and delete_after are mutually exclusive.
 
 Parameters:
 - name: (required) Workspace name or path to merge.
-- delete_after: (optional, default false) Remove the workspace worktree after a successful merge (the branch is kept).
+- delete_after: (optional, default false) Remove the workspace worktree after a successful full merge (the branch is kept). Must be omitted or false when paths is set.
 - switch_to: (optional) Move this conversation first. Use "main" for the parent repo, or another workspace name/path. Valid targets ONLY: "main", a registered workspace name, or an existing absolute path. Never pass literal "null"; omit the parameter instead.
 - undo: (optional) Set true to reverse the last successful merge of this workspace into the parent branch.
+- paths: (optional) JSON array of repo-relative files or directories to merge. Unlisted files stay in the worktree. HARD RULE: omit/null = FULL merge. To merge only keep-y.txt, pass ["EXTRA/subagent-live-test/keep-y.txt"], never null. Empty [] is rejected.
 
 Usage:
 <workspace_merge>
 <name>refactor-auth</name>
+<paths>["src/auth.ts","src/auth/"]</paths>
 <switch_to>main</switch_to>
-<delete_after>true</delete_after>
 </workspace_merge>`
 }

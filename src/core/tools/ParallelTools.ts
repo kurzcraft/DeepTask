@@ -398,39 +398,6 @@ export class DispatchSubagentsTool extends BaseTool<"dispatch_subagents"> {
 			}
 			await allSettled
 
-			const mergeNotes: string[] = []
-			if (workspaceService) {
-				for (const preparedSpec of prepared) {
-					const workspaceName = preparedSpec.workspaceName
-					if (!workspaceName) {
-						continue
-					}
-					const session = manager.getSession(
-						spawned.find((s) => manager.getSession(s.sessionId)?.info.workspaceName === workspaceName)
-							?.sessionId ?? "",
-					)
-					if (session && session.info.status !== "completed") {
-						continue
-					}
-					try {
-						const merged = await workspaceService.merge({
-							name: workspaceName,
-							removeAfter: false,
-							allowOwner: task.taskId,
-						})
-						mergeNotes.push(
-							merged.ok
-								? `Auto-merged "${workspaceName}" into the parent workspace: ${merged.reason ?? "ok"}`
-								: `Auto-merge of "${workspaceName}" failed: ${merged.reason ?? "unknown"}`,
-						)
-					} catch (error) {
-						mergeNotes.push(
-							`Auto-merge of "${workspaceName}" failed: ${error instanceof Error ? error.message : String(error)}`,
-						)
-					}
-				}
-			}
-
 			const lines: string[] = []
 			if (failures.length > 0) {
 				lines.push(`Failed to dispatch:\n${failures.join("\n")}`)
@@ -526,11 +493,8 @@ export class DispatchSubagentsTool extends BaseTool<"dispatch_subagents"> {
 					)
 					.catch(() => undefined)
 			}
-			if (mergeNotes.length > 0) {
-				lines.push(`Parent workspace merge:\n${mergeNotes.join("\n")}`)
-			}
 			lines.push(
-				'Next steps: review the results above. Every subagent workspace was auto-merged into the parent workspace when possible. Undo a merge with workspace_merge undo:true on that workspace name.',
+				"Next steps: review the results above. Subagent workspaces were NOT merged. Merge selected work with workspace_merge (optional paths: to keep other files out of the parent). HARD RULE: paths:null or omitting paths is a FULL merge of every file — not a filter. To merge only some files, paths MUST be a non-empty array such as [\"src/keep.ts\"]. Undo a merge with workspace_merge undo:true on that workspace name.",
 			)
 
 			await manager.broadcast()
@@ -562,6 +526,28 @@ function truncate(text: string, max: number): string {
 		return text
 	}
 	return `${text.slice(0, max)}\n…(truncated)`
+}
+
+function parseMergePathsParam(raw: string | undefined): string[] | undefined {
+	if (raw == null) {
+		return undefined
+	}
+	const trimmed = raw.trim()
+	if (!trimmed || INVALID_SWITCH_TOKENS.has(trimmed.toLowerCase())) {
+		return undefined
+	}
+	if (trimmed.startsWith("[")) {
+		try {
+			const parsed = JSON.parse(trimmed)
+			return Array.isArray(parsed) ? parsed.map((item) => String(item)) : undefined
+		} catch {
+			return undefined
+		}
+	}
+	return trimmed
+		.split(/[\n,]/)
+		.map((item) => item.trim())
+		.filter(Boolean)
 }
 
 function parseTasksParam(raw: string | undefined): SubagentTaskSpec[] {
@@ -768,17 +754,19 @@ export class WorkspaceMergeTool extends BaseTool<"workspace_merge"> {
 		delete_after?: boolean
 		switch_to?: string
 		undo?: boolean
+		paths?: string[]
 	} {
 		return {
 			name: params.name || "",
 			delete_after: params.delete_after === "true",
 			switch_to: params.switch_to,
 			undo: params.undo === "true",
+			paths: parseMergePathsParam(params.paths),
 		}
 	}
 
 	async execute(
-		params: { name: string; delete_after?: boolean; switch_to?: string; undo?: boolean },
+		params: { name: string; delete_after?: boolean; switch_to?: string; undo?: boolean; paths?: string[] | null },
 		task: Task,
 		callbacks: ToolCallbacks,
 	): Promise<void> {
@@ -819,6 +807,14 @@ export class WorkspaceMergeTool extends BaseTool<"workspace_merge"> {
 				} else {
 					pushToolResult(formatResponse.toolError(undone.reason ?? `Undo failed for "${source.name}".`))
 				}
+				return
+			}
+			if (params.paths != null && params.delete_after === true) {
+				pushToolResult(
+					formatResponse.toolError(
+						"Cannot delete the workspace after a path-filtered merge; remaining files would be lost. Omit delete_after, or omit paths to merge the whole workspace first.",
+					),
+				)
 				return
 			}
 
@@ -872,6 +868,7 @@ export class WorkspaceMergeTool extends BaseTool<"workspace_merge"> {
 				name: source.name,
 				removeAfter: params.delete_after === true,
 				allowOwner: task.taskId,
+				...(params.paths != null ? { paths: params.paths } : {}),
 			})
 			if (result.ok && params.delete_after === true && manager) {
 				await manager.moveConversationsToWorkspace(source.path, folderPath)
