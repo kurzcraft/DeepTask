@@ -96,16 +96,18 @@ describe("KiloTaskHeader collapse", () => {
 		expect(screen.queryByTestId("context-window-label")).not.toBeInTheDocument()
 	})
 
-	it("hides todos while collapsed so they cannot steal the chat viewport", () => {
+	it("keeps native todos visible while the first prompt stays collapsed", () => {
 		render(
 			<KiloTaskHeader
 				{...defaultProps}
 				todos={[{ id: "1", content: "Write the paper", status: "in_progress" }]}
 			/>,
 		)
-		expect(screen.queryByText("Write the paper")).not.toBeInTheDocument()
+		expect(screen.getByText("Write the paper")).toBeInTheDocument()
+		expect(screen.queryByTestId("user-prompt-expanded")).not.toBeInTheDocument()
 		fireEvent.click(screen.getByTestId("user-prompt-text"))
 		expect(screen.getByText("Write the paper")).toBeInTheDocument()
+		expect(screen.getByTestId("user-prompt-expanded")).toBeInTheDocument()
 	})
 
 	it("wraps the full prompt after expand and caps its height", () => {

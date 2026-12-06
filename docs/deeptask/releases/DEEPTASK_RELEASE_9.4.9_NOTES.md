@@ -1,5 +1,17 @@
 # Deeptask 9.4.9
 
+## Native todos stay visible while the header is collapsed
+
+9.4.8 hid `TodoListDisplay` behind `isTaskExpanded` so a long first prompt could not steal the chat viewport. That also hid a bound EXTRA/task checklist until the header was expanded.
+
+9.4.9:
+
+- Native todos stay visible in the collapsed header (`hasTodos && <TodoListDisplay ... />`).
+- Collapse still keeps only the first prompt line plus the 9.4.0 colorful timeline and compact context bar.
+- Expand still wraps the full prompt with `max-h-48 overflow-y-auto`.
+
+Falsification: a bound native list is still missing until the header is expanded; collapse still paints a multi-line prompt.
+
 ## Subagent completion does not auto-merge
 
 9.4.8 auto-merged every completed subagent worktree into the parent repo. That wrote unreviewed files into the user's checkout (Scientist). Isolation is not the same as an unreviewed merge.

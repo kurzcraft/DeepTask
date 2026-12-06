@@ -97,7 +97,7 @@ const KiloTaskHeader = ({
 			<div
 				className={cn(
 					"p-2.5 flex flex-col relative z-1 border",
-					hasTodos && isTaskExpanded ? "rounded-t-xs" : "rounded-xs",
+					hasTodos ? "rounded-t-xs" : "rounded-xs",
 					isTaskExpanded
 						? "border-vscode-panel-border text-vscode-foreground"
 						: "border-vscode-panel-border/80 text-vscode-foreground/80",
@@ -138,7 +138,7 @@ const KiloTaskHeader = ({
 					</div>
 				</div>
 				{/* Collapsed state: 9.4.0 colorful timeline plus compact context bar.
-				    Todos stay hidden so they cannot steal the chat viewport. */}
+				    Native todos stay visible; only the first-prompt body stays collapsed. */}
 				{!isTaskExpanded && contextWindow > 0 && (
 					<div
 						data-testid="collapsed-context-bar"
@@ -281,7 +281,7 @@ const KiloTaskHeader = ({
 					</>
 				)}
 			</div>
-			{isTaskExpanded && <TodoListDisplay todos={todos ?? (task as any)?.tool?.todos ?? []} />}
+			{hasTodos && <TodoListDisplay todos={todos ?? (task as any)?.tool?.todos ?? []} />}
 		</div>
 	)
 }
