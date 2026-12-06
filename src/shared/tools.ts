@@ -114,6 +114,7 @@ export const toolParamNames = [
 	"task_description", // workspace_create parameter
 	"delete_after", // workspace_merge parameter
 	"switch_to", // workspace_merge: switch this conversation before/while merging
+	"undo", // workspace_merge: reverse the last auto-merge of this workspace
 	// kilocode_change end
 	// kilocode_change start: agent-managed modes
 	"slug", // manage_mode target slug
@@ -201,7 +202,7 @@ export type NativeToolArgs = {
 	}
 	workspace_status: Record<string, never>
 	workspace_create: { name?: string; task_description?: string }
-	workspace_merge: { name: string; delete_after?: boolean; switch_to?: string }
+	workspace_merge: { name: string; delete_after?: boolean; switch_to?: string; undo?: boolean }
 	// kilocode_change end
 	// Add more tools as they are migrated to native protocol
 }

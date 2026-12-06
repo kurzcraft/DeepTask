@@ -2691,6 +2691,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// Historical answered-ask transcripts share this shape after a conversation
 	// switch. Gate on the host loop so an idle stacked conversation cannot keep
 	// force-continue/Cancel after isStreaming is already false.
+	// Switching into a live non-dispatch chat (answered writeToFile / command /
+	// MCP ask) used to match this shape and paint Force Continue. Keep the
+	// fallback on dispatch_subagents only; live shells already restore
+	// Continue/Terminate from commandExecutionStatus.
+	const lastAskTool = lastMessage?.type === "ask" ? safeJsonParse<{ tool?: string }>(lastMessage.text || "{}")?.tool : undefined
 	const dispatchProceedFallbackVisible =
 		isActivelyRunning === true &&
 		!primaryButtonText &&
@@ -2698,6 +2703,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		isStreaming &&
 		clineAsk === undefined &&
 		lastMessage?.type === "ask" &&
+		lastAskTool === "dispatch_subagents" &&
 		!lastMessageIsSettledCompletion &&
 		!deadLetterForceControls
 	// kilocode_change end

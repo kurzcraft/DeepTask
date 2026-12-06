@@ -40,6 +40,34 @@ const makeProvider = (state: Record<string, unknown>) => {
 	return provider
 }
 
+const isolatedWorkspace = (name: string) => ({
+	name,
+	path: `/repo/.kilocode/worktrees/${name}`,
+	branch: `deeptask/${name}`,
+})
+
+/** Every successful dispatch now requires an isolated git workspace. */
+const attachIsolatedWorkspace = (provider: any) => {
+	provider.workspaceService = {
+		create: vi.fn(async ({ name }: { name: string }) => isolatedWorkspace(name)),
+		claim: vi.fn(async () => undefined),
+		summaries: vi.fn(async () => []),
+		merge: vi.fn(async () => ({ ok: true, reason: "merged 1 commit" })),
+		undoMerge: vi.fn(async () => ({ ok: true, reason: "restored parent tree" })),
+		findByNameOrPath: vi.fn(async () => undefined),
+	}
+	return provider
+}
+
+const makeDispatchProvider = (state: Record<string, unknown> = {}) => {
+	const provider = makeProvider({
+		agentSubagentDispatchEnabled: true,
+		agentWorkspaceManagementEnabled: true,
+		...state,
+	})
+	return attachIsolatedWorkspace(provider)
+}
+
 describe("DispatchSubagentsTool", () => {
 	test("parseLegacy parses the tasks JSON array", () => {
 		const params = dispatchSubagentsTool.parseLegacy({
@@ -111,7 +139,7 @@ describe("DispatchSubagentsTool", () => {
 
 	test("execute inherits parent provider/model when inherit fields are null", async () => {
 		const callbacks = makeCallbacks()
-		const provider = makeProvider({ agentSubagentDispatchEnabled: true })
+		const provider = makeDispatchProvider()
 		provider.providerSettingsManager = {
 			listConfig: vi.fn(async () => {
 				throw new Error("must not load a profile when inheriting")
@@ -125,7 +153,13 @@ describe("DispatchSubagentsTool", () => {
 			folderPathForPath: (cwd: string) => cwd,
 			spawn: vi.fn(() => ({ sessionId: "sa-inherit", done: Promise.resolve() })),
 			getSession: () => ({
-				info: { label: "inherit", status: "completed", result: "ok" },
+				info: {
+					label: "subagent-1",
+					status: "completed",
+					result: "ok",
+					workspaceName: "subagent-1",
+					branch: "deeptask/subagent-1",
+				},
 			}),
 			cancelChildrenOf: vi.fn(),
 			broadcast: vi.fn(async () => undefined),
@@ -148,6 +182,11 @@ describe("DispatchSubagentsTool", () => {
 			callbacks,
 		)
 		expect(provider.providerSettingsManager.listConfig).not.toHaveBeenCalled()
+		expect(provider.workspaceService.create).toHaveBeenCalledWith({
+			name: "subagent-1",
+			description: "inherit parent config",
+			folderPath: "/repo",
+		})
 		expect(provider.parallelManager.spawn).toHaveBeenCalledWith(
 			expect.anything(),
 			expect.objectContaining({
@@ -155,9 +194,11 @@ describe("DispatchSubagentsTool", () => {
 				mode: undefined,
 				apiConfiguration: undefined,
 				providerProfileName: undefined,
-				sharedWorkspace: true,
+				workspaceName: "subagent-1",
+				workspacePath: "/repo/.kilocode/worktrees/subagent-1",
 			}),
 		)
+		expect(provider.parallelManager.spawn.mock.calls[0][1].sharedWorkspace).toBeUndefined()
 	})
 
 	test("execute rejects an empty tasks list", async () => {
@@ -195,7 +236,7 @@ describe("DispatchSubagentsTool", () => {
 
 	test("execute allows nested dispatch from a subagent (no depth gate)", async () => {
 		const callbacks = makeCallbacks()
-		const provider = makeProvider({ agentSubagentDispatchEnabled: true })
+		const provider = makeDispatchProvider()
 		provider.parallelManager = {
 			folderPathForPath: (cwd: string) => cwd,
 			spawn: vi.fn(() => ({ sessionId: "sa-grandchild", done: Promise.resolve() })),
@@ -204,6 +245,8 @@ describe("DispatchSubagentsTool", () => {
 					label: "grandchild",
 					status: "completed",
 					result: "nested ok",
+					workspaceName: "subagent-1",
+					branch: "deeptask/subagent-1",
 				},
 			}),
 			cancelChildrenOf: vi.fn(),
@@ -223,7 +266,7 @@ describe("DispatchSubagentsTool", () => {
 	test("auto-jump focuses the live child before activating the rail row", async () => {
 		const callbacks = makeCallbacks()
 		const order: string[] = []
-		const provider = makeProvider({ agentSubagentDispatchEnabled: true })
+		const provider = makeDispatchProvider()
 		provider.focusTask = vi.fn(async (id: string) => {
 			order.push(`focus:${id}`)
 		})
@@ -271,7 +314,7 @@ describe("DispatchSubagentsTool", () => {
 	test("auto-jump skips a settled child so it cannot paint an empty chat", async () => {
 		const callbacks = makeCallbacks()
 		const order: string[] = []
-		const provider = makeProvider({ agentSubagentDispatchEnabled: true })
+		const provider = makeDispatchProvider()
 		provider.focusTask = vi.fn(async (id: string) => {
 			order.push(`focus:${id}`)
 		})
@@ -279,7 +322,7 @@ describe("DispatchSubagentsTool", () => {
 			folderPathForPath: (cwd: string) => cwd,
 			spawn: vi.fn(() => ({ sessionId: "child-1", done: Promise.resolve() })),
 			getSession: () => ({
-				info: { label: "reader", status: "completed", result: "ok" },
+				info: { label: "reader", status: "completed", result: "ok", workspaceName: "reader" },
 			}),
 			conversationForSession: (id: string) =>
 				id === "child-1"
@@ -304,12 +347,12 @@ describe("DispatchSubagentsTool", () => {
 	test("parent abort does not cancel still-running children", async () => {
 		const callbacks = makeCallbacks()
 		const done = new Promise<void>(() => undefined)
-		const provider = makeProvider({ agentSubagentDispatchEnabled: true })
+		const provider = makeDispatchProvider()
 		provider.parallelManager = {
 			folderPathForPath: (cwd: string) => cwd,
 			spawn: vi.fn(() => ({ sessionId: "sa-keep", done })),
 			getSession: () => ({
-				info: { label: "keep", status: "running" },
+				info: { label: "keep", status: "running", workspaceName: "keep" },
 			}),
 			conversationForSession: () => undefined,
 			cancelChildrenOf: vi.fn(),
@@ -328,20 +371,15 @@ describe("DispatchSubagentsTool", () => {
 		expect(callbacks.pushToolResult).not.toHaveBeenCalled()
 	})
 
-	test("a busy named workspace is not forked into a sibling worktree", async () => {
+	test("an explicit workspace field is ignored; a fresh isolated workspace is always created", async () => {
 		const callbacks = makeCallbacks()
-		const provider = makeProvider({
-			agentSubagentDispatchEnabled: true,
-			agentWorkspaceManagementEnabled: true,
-		})
-		provider.workspaceService = {
-			claim: vi.fn().mockResolvedValue(undefined),
-			create: vi.fn(),
-		}
+		const provider = makeDispatchProvider()
 		provider.parallelManager = {
 			folderPathForPath: (cwd: string) => cwd,
-			spawn: vi.fn(),
-			getSession: () => undefined,
+			spawn: vi.fn(() => ({ sessionId: "sa-impl", done: Promise.resolve() })),
+			getSession: () => ({
+				info: { label: "impl", status: "completed", workspaceName: "impl", result: "ok" },
+			}),
 			cancelChildrenOf: vi.fn(),
 			broadcast: vi.fn(async () => undefined),
 		}
@@ -350,39 +388,38 @@ describe("DispatchSubagentsTool", () => {
 			makeTask(provider),
 			callbacks,
 		)
-		expect(provider.workspaceService.create).not.toHaveBeenCalled()
-		expect(provider.parallelManager.spawn).not.toHaveBeenCalled()
-		const result = JSON.stringify(callbacks.pushToolResult.mock.calls[0][0])
-		expect(result).toContain("is busy")
-		expect(result).toContain("does not fork")
+		expect(provider.workspaceService.create).toHaveBeenCalledWith({
+			name: "impl",
+			description: "write files",
+			folderPath: "/repo",
+		})
+		expect(provider.workspaceService.claim).toHaveBeenCalledWith("impl", "dispatch:task-1")
+		expect(provider.parallelManager.spawn).toHaveBeenCalledWith(
+			expect.anything(),
+			expect.objectContaining({
+				workspaceName: "impl",
+				workspacePath: "/repo/.kilocode/worktrees/impl",
+			}),
+		)
+		expect(provider.workspaceService.merge).toHaveBeenCalledWith({
+			name: "impl",
+			removeAfter: false,
+			allowOwner: "task-1",
+		})
 	})
 
-	test("subagents get a workspace by default (needs_workspace defaults to true)", async () => {
+	test("subagents always get a fresh isolated workspace even without needs_workspace", async () => {
 		const callbacks = makeCallbacks()
-		const created = {
-			name: "default-ws",
-			path: "/repo/.kilocode/worktrees/default-ws",
-			branch: "deeptask/default-ws",
-		}
-		const provider = makeProvider({
-			agentSubagentDispatchEnabled: true,
-			agentWorkspaceManagementEnabled: true,
-		})
-		provider.workspaceService = {
-			create: vi.fn(async () => created),
-			claim: vi.fn(async () => created),
-			summaries: vi.fn(async () => [{ name: created.name, dirtyFiles: 0, aheadOfBase: 0 }]),
-		}
+		const provider = makeDispatchProvider()
 		provider.parallelManager = {
 			folderPathForPath: (cwd: string) => cwd,
 			spawn: vi.fn(() => ({ sessionId: "sa-default", done: Promise.resolve() })),
 			getSession: () => ({
-				info: { label: "default-ws", status: "completed", workspaceName: created.name, result: "ok" },
+				info: { label: "default-ws", status: "completed", workspaceName: "default-ws", result: "ok" },
 			}),
 			cancelChildrenOf: vi.fn(),
 			broadcast: vi.fn(async () => undefined),
 		}
-		// NOTE: no needs_workspace field at all — must still create a workspace.
 		await dispatchSubagentsTool.execute(
 			{ tasks: [{ task: "maybe writes", label: "default-ws" }] },
 			makeTask(provider),
@@ -395,29 +432,27 @@ describe("DispatchSubagentsTool", () => {
 		})
 		expect(provider.parallelManager.spawn).toHaveBeenCalledWith(
 			expect.anything(),
-			expect.objectContaining({ workspaceName: created.name, workspacePath: created.path }),
+			expect.objectContaining({
+				workspaceName: "default-ws",
+				workspacePath: "/repo/.kilocode/worktrees/default-ws",
+			}),
 		)
+		expect(provider.workspaceService.merge).toHaveBeenCalledWith({
+			name: "default-ws",
+			removeAfter: false,
+			allowOwner: "task-1",
+		})
+		expect(JSON.stringify(callbacks.pushToolResult.mock.calls[0][0])).toContain("Auto-merged")
 	})
 
-	test("needs_workspace:false opts out of workspace creation for read-only tasks", async () => {
+	test("needs_workspace:false is ignored; a fresh isolated workspace is still created", async () => {
 		const callbacks = makeCallbacks()
-		const provider = makeProvider({
-			agentSubagentDispatchEnabled: true,
-			agentWorkspaceManagementEnabled: true,
-		})
-		provider.workspaceService = {
-			create: vi.fn(async () => {
-				throw new Error("must not create")
-			}),
-			claim: vi.fn(async () => {
-				throw new Error("must not claim")
-			}),
-		}
+		const provider = makeDispatchProvider()
 		provider.parallelManager = {
 			folderPathForPath: (cwd: string) => cwd,
 			spawn: vi.fn(() => ({ sessionId: "sa-readonly", done: Promise.resolve() })),
 			getSession: () => ({
-				info: { label: "reader", status: "completed", result: "read ok" },
+				info: { label: "reader", status: "completed", workspaceName: "reader", result: "read ok" },
 			}),
 			cancelChildrenOf: vi.fn(),
 			broadcast: vi.fn(async () => undefined),
@@ -427,9 +462,20 @@ describe("DispatchSubagentsTool", () => {
 			makeTask(provider),
 			callbacks,
 		)
-		expect(provider.workspaceService.create).not.toHaveBeenCalled()
+		expect(provider.workspaceService.create).toHaveBeenCalledWith({
+			name: "reader",
+			description: "read only",
+			folderPath: "/repo",
+		})
 		const spec = (provider.parallelManager.spawn as ReturnType<typeof vi.fn>).mock.calls[0][1]
-		expect(spec.workspaceName).toBeUndefined()
+		expect(spec.workspaceName).toBe("reader")
+		expect(spec.workspacePath).toBe("/repo/.kilocode/worktrees/reader")
+		expect(spec.sharedWorkspace).toBeUndefined()
+		expect(provider.workspaceService.merge).toHaveBeenCalledWith({
+			name: "reader",
+			removeAfter: false,
+			allowOwner: "task-1",
+		})
 	})
 
 	test("execute passes toolCallId into spawn and prefers durable inbox results", async () => {
@@ -448,12 +494,17 @@ describe("DispatchSubagentsTool", () => {
 			toolCallId: "call-9",
 		})
 		const callbacks = { ...makeCallbacks(), toolCallId: "call-9" }
-		const provider = makeProvider({ agentSubagentDispatchEnabled: true })
+		const provider = makeDispatchProvider()
 		provider.parallelManager = {
 			folderPathForPath: (cwd: string) => cwd,
 			spawn: vi.fn(() => ({ sessionId: "sa-inbox", done: Promise.resolve() })),
 			getSession: () => ({
-				info: { label: "stale", status: "completed", result: "from-memory" },
+				info: {
+					label: "stale",
+					status: "completed",
+					result: "from-memory",
+					workspaceName: "inbox-child",
+				},
 			}),
 			cancelChildrenOf: vi.fn(),
 			broadcast: vi.fn(async () => undefined),
@@ -466,14 +517,23 @@ describe("DispatchSubagentsTool", () => {
 			task,
 			callbacks,
 		)
+		expect(provider.workspaceService.create).toHaveBeenCalledWith({
+			name: "inbox-child",
+			description: "read only",
+			folderPath: "/repo",
+		})
 		expect(provider.parallelManager.spawn).toHaveBeenCalledWith(
 			expect.anything(),
-			expect.objectContaining({ toolCallId: "call-9" }),
+			expect.objectContaining({
+				toolCallId: "call-9",
+				workspaceName: "inbox-child",
+			}),
 		)
 		const result = String(callbacks.pushToolResult.mock.calls[0][0])
 		expect(result).toContain("from-disk")
 		expect(result).toContain(inboxMarker("sa-inbox"))
 		expect(result).not.toContain("from-memory")
+		expect(result).toContain("Auto-merged")
 		expect(task.pendingSubagentInboxDelivery).toEqual({
 			childSessionIds: ["sa-inbox"],
 			toolUseId: "call-9",
@@ -481,28 +541,14 @@ describe("DispatchSubagentsTool", () => {
 		await fs.rm(tmp, { recursive: true, force: true })
 	})
 
-	test("needs_workspace:false wins over an explicit workspace field (no sibling fork)", async () => {
-		// kilocode_change: defect G regression — models pass BOTH needs_workspace:false
-		// AND workspace:"main"; the workspace branch used to run first and fork a
-		// sibling worktree (main-fork-9) for an explicitly read-only task.
+	test("needs_workspace:false plus workspace:main still creates a fresh isolated workspace", async () => {
 		const callbacks = makeCallbacks()
-		const provider = makeProvider({
-			agentSubagentDispatchEnabled: true,
-			agentWorkspaceManagementEnabled: true,
-		})
-		provider.workspaceService = {
-			create: vi.fn(async () => {
-				throw new Error("must not create")
-			}),
-			claim: vi.fn(async () => {
-				throw new Error("must not claim")
-			}),
-		}
+		const provider = makeDispatchProvider()
 		provider.parallelManager = {
 			folderPathForPath: (cwd: string) => cwd,
 			spawn: vi.fn(() => ({ sessionId: "sa-ro-main", done: Promise.resolve() })),
 			getSession: () => ({
-				info: { label: "reader-main", status: "completed", result: "read ok" },
+				info: { label: "reader-main", status: "completed", workspaceName: "reader-main", result: "read ok" },
 			}),
 			cancelChildrenOf: vi.fn(),
 			broadcast: vi.fn(async () => undefined),
@@ -521,30 +567,26 @@ describe("DispatchSubagentsTool", () => {
 			makeTask(provider),
 			callbacks,
 		)
-		expect(provider.workspaceService.create).not.toHaveBeenCalled()
-		expect(provider.workspaceService.claim).not.toHaveBeenCalled()
+		expect(provider.workspaceService.create).toHaveBeenCalledWith({
+			name: "reader-main",
+			description: "read only in parent cwd",
+			folderPath: "/repo",
+		})
+		expect(provider.workspaceService.claim).toHaveBeenCalledWith("reader-main", "dispatch:task-1")
 		const spec = (provider.parallelManager.spawn as ReturnType<typeof vi.fn>).mock.calls[0][1]
-		expect(spec.workspaceName).toBeUndefined()
-		expect(spec.sharedWorkspace).toBe(true)
+		expect(spec.workspaceName).toBe("reader-main")
+		expect(spec.workspacePath).toBe("/repo/.kilocode/worktrees/reader-main")
+		expect(spec.sharedWorkspace).toBeUndefined()
+		expect(provider.workspaceService.merge).toHaveBeenCalledWith({
+			name: "reader-main",
+			removeAfter: false,
+			allowOwner: "task-1",
+		})
 	})
 
-	test("completed write-bearing workspaces auto-merge into the parent workspace", async () => {
+	test("completed isolated workspaces auto-merge into the parent workspace", async () => {
 		const callbacks = makeCallbacks()
-		const created = {
-			name: "writer",
-			path: "/repo/.kilocode/worktrees/writer",
-			branch: "deeptask/writer",
-		}
-		const provider = makeProvider({
-			agentSubagentDispatchEnabled: true,
-			agentWorkspaceManagementEnabled: true,
-		})
-		provider.workspaceService = {
-			claim: vi.fn(async () => created),
-			create: vi.fn(async () => created),
-			summaries: vi.fn(async () => [{ name: created.name, dirtyFiles: 1, aheadOfBase: 1 }]),
-			merge: vi.fn(async () => ({ ok: true, reason: "merged 1 commit" })),
-		}
+		const provider = makeDispatchProvider()
 		provider.parallelManager = {
 			folderPathForPath: (cwd: string) => cwd,
 			spawn: vi.fn(() => ({ sessionId: "sa-write", done: Promise.resolve() })),
@@ -552,8 +594,8 @@ describe("DispatchSubagentsTool", () => {
 				info: {
 					label: "writer",
 					status: "completed",
-					workspaceName: created.name,
-					branch: created.branch,
+					workspaceName: "writer",
+					branch: "deeptask/writer",
 					result: "wrote file",
 				},
 			}),
@@ -561,16 +603,197 @@ describe("DispatchSubagentsTool", () => {
 			broadcast: vi.fn(async () => undefined),
 		}
 		await dispatchSubagentsTool.execute(
-			{ tasks: [{ task: "write a file", label: "writer", needs_workspace: true }] },
+			{ tasks: [{ task: "write a file", label: "writer" }] },
 			makeTask(provider),
 			callbacks,
 		)
+		expect(provider.workspaceService.create).toHaveBeenCalledWith({
+			name: "writer",
+			description: "write a file",
+			folderPath: "/repo",
+		})
+		expect(provider.workspaceService.merge).toHaveBeenCalledTimes(1)
 		expect(provider.workspaceService.merge).toHaveBeenCalledWith({
-			name: created.name,
+			name: "writer",
 			removeAfter: false,
 			allowOwner: "task-1",
 		})
-		expect(JSON.stringify(callbacks.pushToolResult.mock.calls[0][0])).toContain("Auto-merged")
+		const result = JSON.stringify(callbacks.pushToolResult.mock.calls[0][0])
+		expect(result).toContain("Auto-merged")
+		expect(result).toContain("Undo a merge with workspace_merge undo:true")
+	})
+
+	test("incomplete children skip auto-merge so the parent can still undo later", async () => {
+		const callbacks = makeCallbacks()
+		const provider = makeDispatchProvider()
+		provider.parallelManager = {
+			folderPathForPath: (cwd: string) => cwd,
+			spawn: vi.fn(() => ({ sessionId: "sa-err", done: Promise.resolve() })),
+			getSession: () => ({
+				info: { label: "broken", status: "error", workspaceName: "broken", error: "boom" },
+			}),
+			cancelChildrenOf: vi.fn(),
+			broadcast: vi.fn(async () => undefined),
+		}
+		await dispatchSubagentsTool.execute(
+			{ tasks: [{ task: "fail", label: "broken" }] },
+			makeTask(provider),
+			callbacks,
+		)
+		expect(provider.workspaceService.create).toHaveBeenCalled()
+		expect(provider.workspaceService.merge).not.toHaveBeenCalled()
+	})
+
+	test("dispatch fails fast when workspace service is unavailable", async () => {
+		const callbacks = makeCallbacks()
+		const provider = makeProvider({
+			agentSubagentDispatchEnabled: true,
+			agentWorkspaceManagementEnabled: true,
+		})
+		provider.workspaceService = undefined
+		provider.parallelManager = {
+			folderPathForPath: (cwd: string) => cwd,
+			spawn: vi.fn(),
+			getSession: () => undefined,
+			cancelChildrenOf: vi.fn(),
+			broadcast: vi.fn(async () => undefined),
+		}
+		await dispatchSubagentsTool.execute({ tasks: [{ task: "do", label: "iso" }] }, makeTask(provider), callbacks)
+		expect(provider.parallelManager.spawn).not.toHaveBeenCalled()
+		expect(JSON.stringify(callbacks.pushToolResult.mock.calls[0][0])).toContain(
+			"workspace service unavailable",
+		)
+	})
+
+	test("dispatch fails fast when workspace management is disabled", async () => {
+		const callbacks = makeCallbacks()
+		const provider = makeProvider({
+			agentSubagentDispatchEnabled: true,
+			agentWorkspaceManagementEnabled: false,
+		})
+		provider.workspaceService = {
+			create: vi.fn(),
+			claim: vi.fn(),
+			merge: vi.fn(),
+		}
+		provider.parallelManager = {
+			folderPathForPath: (cwd: string) => cwd,
+			spawn: vi.fn(),
+			getSession: () => undefined,
+			cancelChildrenOf: vi.fn(),
+			broadcast: vi.fn(async () => undefined),
+		}
+		await dispatchSubagentsTool.execute({ tasks: [{ task: "do", label: "iso" }] }, makeTask(provider), callbacks)
+		expect(provider.workspaceService.create).not.toHaveBeenCalled()
+		expect(provider.parallelManager.spawn).not.toHaveBeenCalled()
+		expect(JSON.stringify(callbacks.pushToolResult.mock.calls[0][0])).toContain(
+			"workspace management is disabled",
+		)
+	})
+
+	test("empty child completion still returns a non-empty fallback to the parent", async () => {
+		const callbacks = makeCallbacks()
+		const provider = makeDispatchProvider()
+		provider.parallelManager = {
+			folderPathForPath: (cwd: string) => cwd,
+			spawn: vi.fn(() => ({ sessionId: "sa-silent", done: Promise.resolve() })),
+			getSession: () => ({
+				info: {
+					label: "silent",
+					status: "completed",
+					workspaceName: "silent",
+					branch: "deeptask/silent",
+				},
+			}),
+			cancelChildrenOf: vi.fn(),
+			broadcast: vi.fn(async () => undefined),
+		}
+		await dispatchSubagentsTool.execute(
+			{ tasks: [{ task: "finish without text", label: "silent" }] },
+			makeTask(provider),
+			callbacks,
+		)
+		const result = String(callbacks.pushToolResult.mock.calls[0][0])
+		expect(result).toContain("no completion text")
+		expect(result).toContain("silent")
+		expect(result).not.toContain("Result: (none)")
+		expect(result).toContain("Auto-merged")
+	})
+
+	test("two subagents each get an isolated workspace, auto-merge, and empty completion still returns fallback", async () => {
+		const callbacks = makeCallbacks()
+		const provider = makeDispatchProvider()
+		const sessions: Record<string, { info: Record<string, unknown> }> = {
+			"sa-writer": {
+				info: {
+					label: "writer",
+					status: "completed",
+					workspaceName: "writer",
+					branch: "deeptask/writer",
+					result: "wrote file",
+				},
+			},
+			"sa-silent": {
+				info: {
+					label: "silent",
+					status: "completed",
+					workspaceName: "silent",
+					branch: "deeptask/silent",
+				},
+			},
+		}
+		provider.parallelManager = {
+			folderPathForPath: (cwd: string) => cwd,
+			spawn: vi.fn((_parent: unknown, spec: { label: string }) => ({
+				sessionId: spec.label === "writer" ? "sa-writer" : "sa-silent",
+				done: Promise.resolve(),
+			})),
+			getSession: (sessionId: string) => sessions[sessionId],
+			cancelChildrenOf: vi.fn(),
+			broadcast: vi.fn(async () => undefined),
+		}
+		await dispatchSubagentsTool.execute(
+			{
+				tasks: [
+					{ task: "write a file", label: "writer" },
+					{ task: "finish without text", label: "silent" },
+				],
+			},
+			makeTask(provider),
+			callbacks,
+		)
+		expect(provider.workspaceService.create).toHaveBeenCalledTimes(2)
+		expect(provider.workspaceService.create).toHaveBeenCalledWith({
+			name: "writer",
+			description: "write a file",
+			folderPath: "/repo",
+		})
+		expect(provider.workspaceService.create).toHaveBeenCalledWith({
+			name: "silent",
+			description: "finish without text",
+			folderPath: "/repo",
+		})
+		const spawned = (provider.parallelManager.spawn as ReturnType<typeof vi.fn>).mock.calls.map(
+			(call: unknown[]) => call[1] as { workspaceName: string; workspacePath: string },
+		)
+		expect(spawned.map((spec) => spec.workspaceName).sort()).toEqual(["silent", "writer"])
+		expect(new Set(spawned.map((spec) => spec.workspacePath)).size).toBe(2)
+		expect(provider.workspaceService.merge).toHaveBeenCalledTimes(2)
+		expect(provider.workspaceService.merge).toHaveBeenCalledWith({
+			name: "writer",
+			removeAfter: false,
+			allowOwner: "task-1",
+		})
+		expect(provider.workspaceService.merge).toHaveBeenCalledWith({
+			name: "silent",
+			removeAfter: false,
+			allowOwner: "task-1",
+		})
+		const result = String(callbacks.pushToolResult.mock.calls[0][0])
+		expect(result).toContain("wrote file")
+		expect(result).toContain("no completion text")
+		expect(result).not.toContain("Result: (none)")
+		expect(result).toContain("Auto-merged")
 	})
 })
 
@@ -797,6 +1020,48 @@ describe("Workspace tools execute guards", () => {
 		expect(JSON.stringify(callbacks.pushToolResult.mock.calls[0][0])).toContain(
 			"not a valid absolute repository path",
 		)
+	})
+
+	test("workspace_merge undo:true restores the parent tree without merging", async () => {
+		const callbacks = makeCallbacks()
+		const source = { name: "writer", path: "/repo/.kilocode/worktrees/writer" }
+		const provider = makeProvider({ agentWorkspaceManagementEnabled: true })
+		provider.workspaceService = {
+			findByNameOrPath: vi.fn(async () => source),
+			merge: vi.fn(async () => ({ ok: true, reason: "merged" })),
+			undoMerge: vi.fn(async () => ({ ok: true, reason: "restored parent tree" })),
+		}
+		provider.parallelManager = {
+			folderPathForPath: () => "/repo",
+			broadcast: vi.fn(async () => undefined),
+		}
+		const task = makeTask(provider)
+		task.switchWorkspace = vi.fn(async () => undefined)
+		await workspaceMergeTool.execute({ name: source.name, undo: true }, task, callbacks)
+		expect(provider.workspaceService.undoMerge).toHaveBeenCalledWith("writer")
+		expect(provider.workspaceService.merge).not.toHaveBeenCalled()
+		expect(task.switchWorkspace).not.toHaveBeenCalled()
+		expect(JSON.stringify(callbacks.pushToolResult.mock.calls[0][0])).toContain("Undo succeeded")
+		expect(JSON.stringify(callbacks.pushToolResult.mock.calls[0][0])).toContain("restored parent tree")
+	})
+
+	test("workspace_merge undo:true reports a failed restore without merging", async () => {
+		const callbacks = makeCallbacks()
+		const source = { name: "writer", path: "/repo/.kilocode/worktrees/writer" }
+		const provider = makeProvider({ agentWorkspaceManagementEnabled: true })
+		provider.workspaceService = {
+			findByNameOrPath: vi.fn(async () => source),
+			merge: vi.fn(),
+			undoMerge: vi.fn(async () => ({ ok: false, reason: "no merge snapshot" })),
+		}
+		provider.parallelManager = {
+			folderPathForPath: () => "/repo",
+			broadcast: vi.fn(async () => undefined),
+		}
+		await workspaceMergeTool.execute({ name: source.name, undo: true }, makeTask(provider), callbacks)
+		expect(provider.workspaceService.undoMerge).toHaveBeenCalledWith("writer")
+		expect(provider.workspaceService.merge).not.toHaveBeenCalled()
+		expect(JSON.stringify(callbacks.pushToolResult.mock.calls[0][0])).toContain("no merge snapshot")
 	})
 })
 

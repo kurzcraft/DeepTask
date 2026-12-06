@@ -85,6 +85,28 @@ export function inboxMarker(childSessionId: string): string {
 	return `${SUBAGENT_INBOX_MARKER_PREFIX}${childSessionId}]`
 }
 
+/** Parent-facing text when a child settled without completion_result / final say. */
+export function fallbackSubagentResult(params: {
+	label?: string
+	status?: string
+	workspaceName?: string
+	error?: string
+}): string {
+	const label = params.label?.trim() || "subagent"
+	const status = params.status ?? "completed"
+	const ws = params.workspaceName ? ` workspace=${params.workspaceName}` : ""
+	const err = params.error ? ` error=${params.error}` : ""
+	return `Subagent "${label}" finished (${status})${ws}${err} with no completion text. Inspect the child conversation and workspace for written files.`
+}
+
+export function nonEmptySubagentResult(
+	result: string | undefined,
+	params: { label?: string; status?: string; workspaceName?: string; error?: string },
+): string {
+	const trimmed = result?.trim()
+	return trimmed ? trimmed : fallbackSubagentResult(params)
+}
+
 export function sanitizeInboxId(id: string): string {
 	return id.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 180) || "unknown"
 }
@@ -238,7 +260,12 @@ export async function persistSubagentResult(input: PersistSubagentInboxInput): P
 		childTaskId: input.childTaskId ?? input.childSessionId,
 		label: input.label,
 		status: input.status,
-		result: input.result,
+		result: nonEmptySubagentResult(input.result, {
+			label: input.label,
+			status: input.status,
+			workspaceName: input.workspaceName,
+			error: input.error,
+		}),
 		error: input.error,
 		workspaceName: input.workspaceName,
 		branch: input.branch,
@@ -333,7 +360,15 @@ export function formatInboxEntriesForToolResult(entries: SubagentInboxEntry[]): 
 				: entry.status === "cancelled"
 					? "cancelled"
 					: `error: ${entry.error ?? "unknown"}`
-		const result = entry.result ? `\nResult:\n${truncateInboxText(entry.result, 20000)}` : "\nResult: (none)"
+		const result = `\nResult:\n${truncateInboxText(
+			nonEmptySubagentResult(entry.result, {
+				label: entry.label,
+				status: entry.status,
+				workspaceName: entry.workspaceName,
+				error: entry.error,
+			}),
+			20000,
+		)}`
 		const persistNote = entry.persistError ? `\nInbox persist error (recoverable): ${entry.persistError}` : ""
 		lines.push(`## ${entry.label} — ${outcome}${ws}${result}${persistNote}\n${inboxMarker(entry.childSessionId)}`)
 	}

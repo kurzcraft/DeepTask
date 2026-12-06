@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.4.7</strong></a>
+  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.4.8</strong></a>
   ·
   <a href="#三分钟开始">快速开始</a>
   ·
@@ -35,7 +35,9 @@
   <a href="#架构与可信度">架构</a>
 </p>
 
-> **Deeptask 9.4.7** 久跑 abort/recycle 不再把已绑定对话刷成空开始页。内存转录为空时宿主从 `ui_messages.json` 尾页回填；故意空开的 sibling 仍发空转录。尾页没有 `say:"task"` 时仍用独立 `taskMessage` 保住原提示词，下一句继续该对话而不是 `newTask`。同对话回收只换 `instanceId` 时保留 resident 尾页，不把正文清空；别的对话 leftover `taskMessage` 不得当头行，当前对话标题可以保留。未保存的 `EXTRA/task` 缓冲改动会立刻投影到 native 待办。证伪：已保存对话 abort/recycle 后仍落到开始页；256+ 行 uni-research 尾页仍当空开；回收后正文空且头行串成别的对话；手改清单要等落盘才同步。
+> **Deeptask 9.4.8** 任务头折叠后只留一行首提示词加 9.4.0 彩色时间线条和紧凑上下文条，todos 收进展开态，不再挡住聊天。切到普通运行中对话不再误出强制继续（仅 `dispatch_subagents` 等待才显示）。每个子代理一律新建隔离 git 工作树（`needs_workspace`/`workspace` 忽略）；完成后自动 merge 回父仓库，父可用 `workspace_merge undo:true` 撤销；空 `attempt_completion` 仍回传非空兜底。证伪：折叠后仍铺开大段文字；折叠后没有时间线条或上下文条；切到已回答的 writeToFile/command 仍出强制继续；只读子代理仍写进父 cwd；完成不 merge；空 completion 父收不到结果。
+>
+> **9.4.7** 久跑 abort/recycle 不再把已绑定对话刷成空开始页。内存转录为空时宿主从 `ui_messages.json` 尾页回填；故意空开的 sibling 仍发空转录。尾页没有 `say:"task"` 时仍用独立 `taskMessage` 保住原提示词，下一句继续该对话而不是 `newTask`。同对话回收只换 `instanceId` 时保留 resident 尾页，不把正文清空；别的对话 leftover `taskMessage` 不得当头行，当前对话标题可以保留。未保存的 `EXTRA/task` 缓冲改动会立刻投影到 native 待办。证伪：已保存对话 abort/recycle 后仍落到开始页；256+ 行 uni-research 尾页仍当空开；回收后正文空且头行串成别的对话；手改清单要等落盘才同步。
 >
 > **9.4.6** 聊天主体是 head+tail，不是 4.8 万行连续列表。第 0 行保住任务身份，ChatView 不会落到空开始页。最新 64 行 8k 截断；省略的 api_req/condense 变成隐藏 metric stub。左轨点到投影外的刻度会请求 focus 窗口；流式 `messageUpdated` 不再把 resident 数组撑回去。存储与模型 I/O 仍是全文。证伪：长 wait-command 仍水合 4.8 万行；空 `messages` 不是开始页；点缺失刻度不请求窗口。
 >
@@ -208,17 +210,17 @@ Deeptask 选择寄生在 VSCodium 里而不是做成独立软件，是刻意为�
 
 ## 三分钟开始
 
-1. 从 [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest) 下载 `deeptask-9.4.7.vsix`。
+1. 从 [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest) 下载 `deeptask-9.4.8.vsix`。
 2. 安装到 VSCodium：
 
     ```bash
-    codium --install-extension ./deeptask-9.4.7.vsix --force
+    codium --install-extension ./deeptask-9.4.8.vsix --force
     ```
 
     或安装到 VS Code：
 
     ```bash
-    code --install-extension ./deeptask-9.4.7.vsix --force
+    code --install-extension ./deeptask-9.4.8.vsix --force
     ```
 
 3. 打开 Deeptask 设置，选择 **OpenAI Compatible**，填写 API Base URL、API Key 和模型 ID。

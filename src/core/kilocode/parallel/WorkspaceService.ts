@@ -34,6 +34,8 @@ export interface MergeResult {
 	mergedCommits?: string
 	conflicts?: string[]
 	reason?: string
+	fromSha?: string
+	toSha?: string
 }
 
 const WORKTREES_DIR = [".kilocode", "worktrees"]
@@ -443,10 +445,16 @@ export class WorkspaceService {
 				throw new Error("Cannot determine workspace commits; refusing to claim merge success.")
 			}
 			if (ahead === 0) {
-				await this.registry.mark(entry.name, "merged")
+				await this.registry.mark(entry.name, "merged", {
+					lastMergeFromSha: baseHead,
+					lastMergeToSha: baseHead,
+					lastMergeTargetRef: targetRef,
+				})
 				return {
 					ok: true,
 					mergedCommits: "0",
+					fromSha: baseHead,
+					toSha: baseHead,
 					reason: "Nothing to merge (source already contained in target).",
 				}
 			}
@@ -518,12 +526,18 @@ export class WorkspaceService {
 				await this.removeWorktree(entry.path)
 				await this.registry.remove(entry.name)
 			} else {
-				await this.registry.mark(entry.name, "merged")
+				await this.registry.mark(entry.name, "merged", {
+					lastMergeFromSha: baseHead,
+					lastMergeToSha: mergedHead,
+					lastMergeTargetRef: targetRef,
+				})
 			}
 			return {
 				ok: true,
 				mergedCommits: String(ahead),
-				reason: `Merged ${entry.branch} into ${entry.baseBranch} (${mergedHead.slice(0, 12)}); ${targetPath ? `checkout updated at ${targetPath}` : "target branch reference updated"}.`,
+				fromSha: baseHead,
+				toSha: mergedHead,
+				reason: `Merged ${entry.branch} into ${entry.baseBranch} (${mergedHead.slice(0, 12)}); ${targetPath ? `checkout updated at ${targetPath}` : "target branch reference updated"}. Undo with workspace_merge undo:true name:"${entry.name}".`,
 			}
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error)
@@ -549,6 +563,83 @@ export class WorkspaceService {
 				} catch (cleanupError) {
 					console.warn(`[WorkspaceService] temporary merge retained at ${tmpMergeDir}:`, cleanupError)
 				}
+			}
+		}
+	}
+
+	/**
+	 * Reverse the last successful merge of this workspace into its base branch.
+	 * Only undoes when HEAD is still the recorded merge SHA (no later commits).
+	 */
+	async undoMerge(name: string): Promise<MergeResult> {
+		await this.registry.load(true)
+		const entry = await this.registry.get(name)
+		if (!entry) {
+			return { ok: false, reason: `Unknown workspace "${name}".` }
+		}
+		const fromSha = entry.lastMergeFromSha
+		const toSha = entry.lastMergeToSha
+		const targetRef = entry.lastMergeTargetRef ?? `refs/heads/${entry.baseBranch}`
+		if (!fromSha || !toSha) {
+			return { ok: false, reason: `Workspace "${name}" has no recorded merge to undo.` }
+		}
+		if (fromSha === toSha) {
+			await this.registry.mark(entry.name, "available", {
+				lastMergeFromSha: undefined,
+				lastMergeToSha: undefined,
+				lastMergeTargetRef: undefined,
+			})
+			return { ok: true, reason: `Nothing to undo for "${name}" (merge was a no-op).` }
+		}
+		const rootGit = this.git()
+		try {
+			const current = (await rootGit.revparse(["--verify", targetRef])).trim()
+			if (current !== toSha) {
+				return {
+					ok: false,
+					reason: `Cannot undo "${name}": ${targetRef} moved past the recorded merge (${toSha.slice(0, 12)} → ${current.slice(0, 12)}).`,
+				}
+			}
+			const fields = (await rootGit.raw(["worktree", "list", "--porcelain", "-z"]).catch(async () =>
+				rootGit.raw(["-c", "core.quotePath=false", "worktree", "list", "--porcelain"]),
+			)).split(/\0|\n/)
+			let currentPath: string | undefined
+			let targetPath: string | undefined
+			for (const field of fields) {
+				if (field.startsWith("worktree ")) {
+					currentPath = field.slice(9)
+				}
+				if (field === `branch ${targetRef}`) {
+					targetPath = currentPath
+				}
+			}
+			if (targetPath) {
+				const targetGit = this.git(targetPath)
+				if ((await targetGit.raw(["symbolic-ref", "HEAD"])).trim() !== targetRef) {
+					return { ok: false, reason: `Cannot undo "${name}": target checkout is not on ${targetRef}.` }
+				}
+				await targetGit.reset(["--keep", fromSha])
+			} else {
+				await rootGit.raw(["update-ref", "-m", `Deeptask undo merge ${entry.name}`, targetRef, fromSha, toSha])
+			}
+			if ((await rootGit.revparse([targetRef])).trim() !== fromSha) {
+				return { ok: false, reason: `Undo of "${name}" failed verification; ${targetRef} was not restored.` }
+			}
+			await this.registry.mark(entry.name, "available", {
+				lastMergeFromSha: undefined,
+				lastMergeToSha: undefined,
+				lastMergeTargetRef: undefined,
+			})
+			return {
+				ok: true,
+				fromSha: toSha,
+				toSha: fromSha,
+				reason: `Undid merge of "${name}" on ${targetRef} (${toSha.slice(0, 12)} → ${fromSha.slice(0, 12)}).`,
+			}
+		} catch (error) {
+			return {
+				ok: false,
+				reason: `Undo of "${name}" failed: ${error instanceof Error ? error.message : String(error)}`,
 			}
 		}
 	}

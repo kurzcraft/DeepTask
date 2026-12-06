@@ -1894,9 +1894,25 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const completion = [...messages]
 			.reverse()
 			.find(
-				(message) => message.type === "say" && message.say === "completion_result" && message.partial !== true,
+				(message) =>
+					message.type === "say" &&
+					message.say === "completion_result" &&
+					message.partial !== true &&
+					!!message.text?.trim(),
 			)
-		return completion?.text?.trim() || undefined
+		if (completion?.text?.trim()) {
+			return completion.text
+		}
+		const lastText = [...messages]
+			.reverse()
+			.find(
+				(message) =>
+					message.type === "say" &&
+					(message.say === "text" || message.say === "subtask_result") &&
+					message.partial !== true &&
+					!!message.text?.trim(),
+			)
+		return lastText?.text?.trim() || undefined
 	}
 
 	/**

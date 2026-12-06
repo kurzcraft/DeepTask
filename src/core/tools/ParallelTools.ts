@@ -17,6 +17,7 @@ import { MAX_PARALLEL_SUBAGENTS, type SubagentSpec } from "../kilocode/parallel/
 import {
 	formatInboxEntriesForToolResult,
 	listInboxEntries,
+	nonEmptySubagentResult,
 	SubagentResultInboxError,
 	truncateInboxText,
 	type SubagentInboxEntry,
@@ -222,10 +223,7 @@ export class DispatchSubagentsTool extends BaseTool<"dispatch_subagents"> {
 			}
 
 			const summary = specs
-				.map(
-					(s, i) =>
-						`${i + 1}. ${s.label ?? s.task.slice(0, 60)}${s.needs_workspace !== false ? " [own workspace]" : " [shared/read-only]"}`,
-				)
+				.map((s, i) => `${i + 1}. ${s.label ?? s.task.slice(0, 60)} [own workspace]`)
 				.join("\n")
 			// kilocode_change start: structured tasks array so the webview renders one
 			// numbered prompt mini-window per subagent (new_task-style ask card).
@@ -239,8 +237,8 @@ export class DispatchSubagentsTool extends BaseTool<"dispatch_subagents"> {
 					mode: s.mode,
 					provider_profile: s.provider_profile,
 					model_id: s.model_id,
-					needs_workspace: s.needs_workspace !== false,
-					workspace: s.workspace,
+					needs_workspace: true,
+					workspace: undefined,
 					task: s.task,
 				})),
 			})
@@ -271,95 +269,41 @@ export class DispatchSubagentsTool extends BaseTool<"dispatch_subagents"> {
 					// kilocode_change: forward the resolved profile name so spawn can
 					// seed the child's sticky identity (banner + persistence).
 					const providerProfileName = overrides.providerProfileName
-					// kilocode_change: needs_workspace === false means READ-ONLY +
-					// share-parent-cwd. It must take ABSOLUTE precedence over the
-					// spec.workspace branch below — models routinely pass BOTH
-					// (e.g. needs_workspace:false + workspace:"main"), and the old
-					// ordering routed them into workspace claim/create, forking a
-					// sibling worktree (main-fork-9) for a task that was explicitly
-					// marked as needing no workspace at all.
-					if (spec.needs_workspace === false) {
-						prepared.push({
-							spec: {
-								label,
-								task: spec.task,
-								mode: modeOverride,
-								apiConfiguration: apiConfigOverride,
-								providerProfileName,
-								sharedWorkspace: true,
-							},
-						})
+					// kilocode_change: EVERY dispatched subagent gets a fresh isolated
+					// git worktree cloned from the parent folder at dispatch time.
+					// needs_workspace / workspace fields are ignored — sharing the
+					// parent cwd is a sibling-chat occupancy case, not a subagent.
+					if (!workspaceService) {
+						failures.push(
+							`${label}: workspace service unavailable; cannot isolate the subagent from the parent cwd.`,
+						)
 						continue
 					}
-					if (spec.workspace && workspaceService) {
-						const claimed = await workspaceService.claim(spec.workspace, `dispatch:${task.taskId}`)
-						if (!claimed) {
-							failures.push(
-								`${label}: workspace "${spec.workspace}" is busy. Occupancy does not fork a sibling worktree; follow the user prompt or call workspace_create.`,
-							)
-							continue
-						}
-						prepared.push({
-							spec: {
-								label,
-								task: spec.task,
-								workspaceName: claimed.name,
-								workspacePath: claimed.path,
-								branch: claimed.branch,
-								mode: modeOverride,
-								apiConfiguration: apiConfigOverride,
-								providerProfileName,
-							},
-							workspaceName: claimed.name,
-						})
-					} else if (workspaceService) {
-						// kilocode_change: needs_workspace now DEFAULTS TO TRUE — a
-						// dispatched subagent gets its own isolated git workspace
-						// unless the model explicitly marks the task read-only with
-						// needs_workspace:false. Pure-read parallel tasks opt out
-						// (already handled by the continue branch above), so every
-						// spec reaching here wants an isolated workspace.
-						if ((await provider.getState())?.agentWorkspaceManagementEnabled === false) {
-							failures.push(
-								`${label}: workspace management is disabled; set needs_workspace:false for read-only work.`,
-							)
-							continue
-						}
-						const created = await workspaceService.create({
-							name: label,
-							description: spec.task,
-							folderPath,
-						})
-						await workspaceService.claim(created.name, `dispatch:${task.taskId}`)
-						prepared.push({
-							spec: {
-								label,
-								task: spec.task,
-								workspaceName: created.name,
-								workspacePath: created.path,
-								branch: created.branch,
-								mode: modeOverride,
-								apiConfiguration: apiConfigOverride,
-								providerProfileName,
-							},
-							workspaceName: created.name,
-						})
-					} else {
-						// kilocode_change: needs_workspace:false — read-only subagent
-						// shares the parent workspace and must be flagged so it never
-						// occupies it (occupancy ejection would otherwise kick the
-						// PARENT out of its own workspace).
-						prepared.push({
-							spec: {
-								label,
-								task: spec.task,
-								mode: modeOverride,
-								apiConfiguration: apiConfigOverride,
-								providerProfileName,
-								sharedWorkspace: true,
-							},
-						})
+					if ((await provider.getState())?.agentWorkspaceManagementEnabled === false) {
+						failures.push(
+							`${label}: workspace management is disabled; enable it so every subagent gets an isolated git workspace.`,
+						)
+						continue
 					}
+					const created = await workspaceService.create({
+						name: label,
+						description: spec.task,
+						folderPath,
+					})
+					await workspaceService.claim(created.name, `dispatch:${task.taskId}`)
+					prepared.push({
+						spec: {
+							label,
+							task: spec.task,
+							workspaceName: created.name,
+							workspacePath: created.path,
+							branch: created.branch,
+							mode: modeOverride,
+							apiConfiguration: apiConfigOverride,
+							providerProfileName,
+						},
+						workspaceName: created.name,
+					})
 				} catch (error) {
 					failures.push(`${label}: ${error instanceof Error ? error.message : String(error)}`)
 				}
@@ -469,12 +413,6 @@ export class DispatchSubagentsTool extends BaseTool<"dispatch_subagents"> {
 						continue
 					}
 					try {
-						const summaries = await workspaceService.summaries()
-						const summary = summaries.find((item) => item.name === workspaceName)
-						const hasWrites = (summary?.dirtyFiles ?? 0) > 0 || (summary?.aheadOfBase ?? 0) > 0
-						if (!hasWrites) {
-							continue
-						}
 						const merged = await workspaceService.merge({
 							name: workspaceName,
 							removeAfter: false,
@@ -523,15 +461,21 @@ export class DispatchSubagentsTool extends BaseTool<"dispatch_subagents"> {
 					info?.status === "completed" || info?.status === "cancelled" || info?.status === "error"
 						? info.status
 						: "error"
+				const label = info?.label ?? s.sessionId
 				return {
 					version: 1,
 					parentTaskId: task.taskId,
 					parentInstanceId: task.instanceId,
 					childSessionId: s.sessionId,
 					childTaskId: info?.taskId ?? s.sessionId,
-					label: info?.label ?? s.sessionId,
+					label,
 					status,
-					result: info?.result,
+					result: nonEmptySubagentResult(info?.result, {
+						label,
+						status,
+						workspaceName: info?.workspaceName,
+						error: info?.error,
+					}),
 					error: info?.error,
 					workspaceName: info?.workspaceName,
 					branch: info?.branch,
@@ -569,7 +513,15 @@ export class DispatchSubagentsTool extends BaseTool<"dispatch_subagents"> {
 							label: entry.label,
 							status: outcome,
 							workspace: entry.workspaceName,
-							content: entry.result ? truncateInboxText(entry.result, 8000) : undefined,
+							content: truncateInboxText(
+								nonEmptySubagentResult(entry.result, {
+									label: entry.label,
+									status: entry.status,
+									workspaceName: entry.workspaceName,
+									error: entry.error,
+								}),
+								8000,
+							),
 						}),
 					)
 					.catch(() => undefined)
@@ -578,7 +530,7 @@ export class DispatchSubagentsTool extends BaseTool<"dispatch_subagents"> {
 				lines.push(`Parent workspace merge:\n${mergeNotes.join("\n")}`)
 			}
 			lines.push(
-				"Next steps: review the results above. Write-bearing workspaces were auto-merged into the parent workspace when possible; use workspace_merge only for leftover conflicts or leftover worktrees.",
+				'Next steps: review the results above. Every subagent workspace was auto-merged into the parent workspace when possible. Undo a merge with workspace_merge undo:true on that workspace name.',
 			)
 
 			await manager.broadcast()
@@ -709,7 +661,7 @@ export class WorkspaceStatusTool extends BaseTool<"workspace_status"> {
 					return
 				}
 				pushToolResult(
-					"No parallel workspaces exist yet. Use workspace_create (or dispatch_subagents with needs_workspace) to create isolated git worktree workspaces for write-heavy subagents.",
+					"No parallel workspaces exist yet. Use workspace_create, or dispatch_subagents (every subagent already gets a fresh isolated git worktree).",
 				)
 				return
 			}
@@ -815,16 +767,18 @@ export class WorkspaceMergeTool extends BaseTool<"workspace_merge"> {
 		name: string
 		delete_after?: boolean
 		switch_to?: string
+		undo?: boolean
 	} {
 		return {
 			name: params.name || "",
 			delete_after: params.delete_after === "true",
 			switch_to: params.switch_to,
+			undo: params.undo === "true",
 		}
 	}
 
 	async execute(
-		params: { name: string; delete_after?: boolean; switch_to?: string },
+		params: { name: string; delete_after?: boolean; switch_to?: string; undo?: boolean },
 		task: Task,
 		callbacks: ToolCallbacks,
 	): Promise<void> {
@@ -855,6 +809,16 @@ export class WorkspaceMergeTool extends BaseTool<"workspace_merge"> {
 			const source = await service.findByNameOrPath(params.name)
 			if (!source) {
 				pushToolResult(formatResponse.toolError(`Unknown workspace "${params.name}".`))
+				return
+			}
+			if (params.undo === true) {
+				const undone = await service.undoMerge(source.name)
+				await manager?.broadcast()
+				if (undone.ok) {
+					pushToolResult(`Undo succeeded for workspace "${source.name}": ${undone.reason ?? ""}`)
+				} else {
+					pushToolResult(formatResponse.toolError(undone.reason ?? `Undo failed for "${source.name}".`))
+				}
 				return
 			}
 

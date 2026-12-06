@@ -24,7 +24,12 @@ import { Task } from "../../task/Task"
 import { WorkspaceRegistry } from "./WorkspaceRegistry"
 import { MementoParallelStateStore, type ParallelStateStorage } from "./ParallelStateStore"
 import { collectWorkspaceOccupants, type WorkspaceOccupant } from "./workspaceOccupancy"
-import { persistSubagentResult, SubagentResultInboxError, type SubagentInboxStatus } from "./subagentResultInbox"
+import {
+	fallbackSubagentResult,
+	persistSubagentResult,
+	SubagentResultInboxError,
+	type SubagentInboxStatus,
+} from "./subagentResultInbox"
 
 export interface SubagentSpec {
 	label: string
@@ -524,18 +529,39 @@ export class ParallelManager {
 		}
 	}
 
-	private extractResult(state: SessionState): string | undefined {
-		const completion = [...state.messages]
+	private extractResult(state: SessionState): string {
+		const fromSink = this.extractTextFromMessages(state.messages)
+		if (fromSink) {
+			return fromSink
+		}
+		const fromChild = this.extractTextFromMessages(state.task?.clineMessages ?? [])
+		if (fromChild) {
+			return fromChild
+		}
+		return fallbackSubagentResult({
+			label: state.info.label ?? state.info.sessionId,
+			status: state.info.status ?? "completed",
+			workspaceName: state.info.workspaceName,
+			error: state.info.error,
+		})
+	}
+
+	private extractTextFromMessages(messages: ClineMessage[]): string | undefined {
+		const completion = [...messages]
 			.reverse()
-			.find((m) => m.type === "say" && m.say === "completion_result" && m.partial !== true)
-		if (completion?.text) {
+			.find((m) => m.type === "say" && m.say === "completion_result" && m.partial !== true && m.text?.trim())
+		if (completion?.text?.trim()) {
 			return completion.text
 		}
-		const lastText = [...state.messages]
+		const lastText = [...messages]
 			.reverse()
-			.find((m) => m.type === "say" && m.say === "text" && m.partial !== true && m.text)
-		// kilocode_change: 2000 chars discarded most of a long final answer when
-		// no attempt_completion was used; keep the tail up to 8000 chars.
+			.find(
+				(m) =>
+					m.type === "say" &&
+					(m.say === "text" || m.say === "subtask_result") &&
+					m.partial !== true &&
+					!!m.text?.trim(),
+			)
 		return lastText?.text ? lastText.text.slice(-8000) : undefined
 	}
 

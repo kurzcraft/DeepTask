@@ -180,16 +180,27 @@ describe("TaskHeader", () => {
 		expect(handleCondenseContext).not.toHaveBeenCalled()
 	})
 
-	it("wraps the full user prompt instead of ellipsizing it", () => {
+	it("ellipsizes the collapsed user prompt instead of wrapping it", () => {
 		const longPrompt = "First line of the user prompt\nSecond line that must stay visible"
 		renderTaskHeader({ task: { type: "say", ts: Date.now(), text: longPrompt, images: [] } })
 
 		const prompt = screen.getByTestId("user-prompt-text")
 		expect(prompt).toHaveTextContent("First line of the user prompt")
-		expect(prompt).toHaveTextContent("Second line that must stay visible")
-		expect(prompt.className).toContain("whitespace-pre-wrap")
-		expect(prompt.className).not.toContain("text-ellipsis")
+		expect(prompt).not.toHaveTextContent("Second line that must stay visible")
+		expect(prompt.className).toContain("text-ellipsis")
+		expect(prompt.className).toContain("whitespace-nowrap")
+		expect(prompt.className).not.toContain("whitespace-pre-wrap")
 		expect(screen.getByTestId("copy-user-prompt")).toBeInTheDocument()
+	})
+
+	it("wraps the full user prompt after expand", () => {
+		const longPrompt = "First line of the user prompt\nSecond line that must stay visible"
+		renderTaskHeader({ task: { type: "say", ts: Date.now(), text: longPrompt, images: [] } })
+
+		fireEvent.click(screen.getByTestId("user-prompt-text"))
+		expect(screen.queryByTestId("user-prompt-text")).not.toBeInTheDocument()
+		expect(screen.getByText("First line of the user prompt")).toBeInTheDocument()
+		expect(screen.getByText("Second line that must stay visible")).toBeInTheDocument()
 	})
 
 	describe("commercial upsell removal", () => {

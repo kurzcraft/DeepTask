@@ -2493,6 +2493,66 @@ describe("ChatView - Command Execution Status", () => {
 			expect(queryByTestId("dispatch-proceed-fallback")).not.toBeInTheDocument()
 		})
 	})
+
+	it("does not paint force-continue when switching into a live non-dispatch answered ask", async () => {
+		const { queryByText, queryByTestId } = renderChatView()
+		const baseTs = Date.now() - 5000
+		const dispatchWait = [
+			{ type: "say" as const, say: "task" as const, ts: baseTs, text: "Dispatch parent" },
+			{
+				type: "say" as const,
+				say: "api_req_started" as const,
+				ts: baseTs + 1000,
+				text: JSON.stringify({ request: "dispatch_subagents" }),
+			},
+			{
+				type: "ask" as const,
+				ask: "tool" as const,
+				ts: baseTs + 2000,
+				text: JSON.stringify({ tool: "dispatch_subagents" }),
+				partial: false,
+				isAnswered: true,
+			},
+		]
+		const liveWriteAsk = [
+			{ type: "say" as const, say: "task" as const, ts: baseTs + 10_000, text: "Ordinary live chat" },
+			{
+				type: "say" as const,
+				say: "api_req_started" as const,
+				ts: baseTs + 11_000,
+				text: JSON.stringify({ request: "writeToFile" }),
+			},
+			{
+				type: "ask" as const,
+				ask: "tool" as const,
+				ts: baseTs + 12_000,
+				text: JSON.stringify({ tool: "editedExistingFile", path: "src/app.ts" }),
+				partial: false,
+				isAnswered: true,
+			},
+		]
+
+		mockPostMessage({
+			currentTaskItem: { id: "dispatch-parent", number: 1, ts: baseTs },
+			isActivelyRunning: true,
+			clineMessages: dispatchWait,
+		})
+
+		await waitFor(() => {
+			expect(queryByTestId("dispatch-proceed-fallback")).toBeInTheDocument()
+		})
+
+		mockPostMessage({
+			currentTaskItem: { id: "live-write", number: 2, ts: baseTs + 10_000 },
+			isActivelyRunning: true,
+			clineMessages: liveWriteAsk,
+		})
+
+		await waitFor(() => {
+			expect(queryByTestId("dispatch-proceed-fallback")).not.toBeInTheDocument()
+			expect(queryByText("chat:proceedWhileRunning.title")).not.toBeInTheDocument()
+		})
+	})
 	// kilocode_change end
 
 	it("keeps the composer interactive after soft completion while typed feedback continues the task", async () => {

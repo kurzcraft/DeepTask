@@ -93,34 +93,40 @@ const KiloTaskHeader = ({
 	const hasTodos = todos && Array.isArray(todos) && todos.length > 0
 
 	return (
-		<div className="py-2 px-3">
+		<div className="py-2 px-3 shrink-0" data-testid="kilo-task-header">
 			<div
 				className={cn(
 					"p-2.5 flex flex-col relative z-1 border",
-					hasTodos ? "rounded-t-xs" : "rounded-xs",
+					hasTodos && isTaskExpanded ? "rounded-t-xs" : "rounded-xs",
 					isTaskExpanded
 						? "border-vscode-panel-border text-vscode-foreground"
 						: "border-vscode-panel-border/80 text-vscode-foreground/80",
 				)}>
-				<div className="flex justify-between items-start gap-2">
+				<div className="flex justify-between items-center gap-2 min-h-[20px]">
 					<div
-						className="flex items-start cursor-pointer -ml-0.5 select-none grow min-w-0"
+						className="flex items-center cursor-pointer -ml-0.5 select-none grow min-w-0"
 						onClick={() => setIsTaskExpanded(!isTaskExpanded)}>
-						<div className="flex items-center shrink-0 mt-0.5">
+						<div className="flex items-center shrink-0">
 							<span className={`codicon codicon-chevron-${isTaskExpanded ? "down" : "right"}`}></span>
 						</div>
-						{/* kilocode_change: never ellipsize the user prompt; wrap the full text. */}
+						{/* kilocode_change: collapsed header is one line; expand to wrap the full prompt. */}
 						<div
 							data-testid="user-prompt-text"
-							className="ml-1.5 whitespace-pre-wrap break-words break-anywhere grow min-w-0">
+							className={cn(
+								"ml-1.5 grow min-w-0 overflow-hidden text-ellipsis whitespace-nowrap",
+								isTaskExpanded && "hidden",
+							)}>
 							<span className="font-bold">
 								{t("chat:task.title")}
-								{!isTaskExpanded && ":"}
+								{":"}
 							</span>
-							{!isTaskExpanded && (
-								<span className="ml-1">{highlightText(task.text, false, customModes)}</span>
-							)}
+							<span className="ml-1">
+								{highlightText(task.text?.split(/\r?\n/, 1)[0] ?? "", false, customModes)}
+							</span>
 						</div>
+						{isTaskExpanded && (
+							<span className="ml-1.5 font-bold shrink-0">{t("chat:task.title")}</span>
+						)}
 					</div>
 					<div className="flex items-center shrink-0 gap-1" onClick={(e) => e.stopPropagation()}>
 						<CopyUserPromptButton text={task.text} />
@@ -131,9 +137,13 @@ const KiloTaskHeader = ({
 						</StandardTooltip>
 					</div>
 				</div>
-				{/* Collapsed state: Track context and cost if we have any */}
+				{/* Collapsed state: 9.4.0 colorful timeline plus compact context bar.
+				    Todos stay hidden so they cannot steal the chat viewport. */}
 				{!isTaskExpanded && contextWindow > 0 && (
-					<div className={`w-full flex flex-col gap-1 h-auto`}>
+					<div
+						data-testid="collapsed-context-bar"
+						className="w-full flex flex-col gap-1 h-auto mt-1"
+						onClick={(e) => e.stopPropagation()}>
 						{showTaskTimeline && (
 							<TaskTimeline
 								groupedMessages={groupedMessages}
@@ -141,14 +151,17 @@ const KiloTaskHeader = ({
 								isTaskActive={isTaskActive}
 							/>
 						)}
-
 						<div className="flex flex-row items-center gap-1">
 							<ContextWindowProgress
 								contextWindow={contextWindow}
 								contextTokens={contextTokens || 0}
 								maxTokens={
 									model
-										? getModelMaxOutputTokens({ modelId, model, settings: apiConfiguration })
+										? getModelMaxOutputTokens({
+												modelId,
+												model,
+												settings: apiConfiguration,
+											})
 										: undefined
 								}
 							/>
@@ -161,12 +174,14 @@ const KiloTaskHeader = ({
 						</div>
 					</div>
 				)}
-				{/* Expanded state: Show task text and images */}
+				{/* Expanded state: Show task text and images. Cap height so a long
+				    first prompt cannot steal the chat viewport. */}
 				{isTaskExpanded && (
 					<>
 						<div
 							ref={textContainerRef}
-							className="-mt-0.5 text-vscode-font-size break-words break-anywhere relative">
+							data-testid="user-prompt-expanded"
+							className="-mt-0.5 text-vscode-font-size break-words break-anywhere relative max-h-48 overflow-y-auto">
 							<div
 								ref={textRef}
 								className="whitespace-pre-wrap break-words break-anywhere">
@@ -266,7 +281,7 @@ const KiloTaskHeader = ({
 					</>
 				)}
 			</div>
-			<TodoListDisplay todos={todos ?? (task as any)?.tool?.todos ?? []} />
+			{isTaskExpanded && <TodoListDisplay todos={todos ?? (task as any)?.tool?.todos ?? []} />}
 		</div>
 	)
 }

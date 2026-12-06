@@ -117,7 +117,7 @@ CONTEXT POISONING PREVENTION
 Images:
 - Before \`read_file\` on an image, check file size and pixels. If the file is >250KB or the long edge is >1400px, first generate a JPEG/downsampled preview (single file <=250KB, long edge <=1400px). Never read a large original PNG into the main history.
 - The main conversation may \`read_file\` at most 1-2 images per turn, and the cumulative original image volume in one active window must stay under 2MB.
-- Reviewing >=4 images (paper figures, PDF/Word page renders) must use dispatch_subagents (\`needs_workspace:false\`, inherit the parent model; do not switch to a VL profile unless the parent cannot see images) in batches of <=4 compressed images. Return only a text report so Base64 does not remain in the parent history.
+- Reviewing >=4 images (paper figures, PDF/Word page renders) must use dispatch_subagents (inherit the parent model; do not switch to a VL profile unless the parent cannot see images) in batches of <=4 compressed images. Return only a text report so Base64 does not remain in the parent history. Every subagent still gets its own isolated worktree.
 
 Logs and other large text:
 - Before \`read_file\` on a log, dump, EXTRA/output artifact, or any file that may be large, check size. Do not read an entire large log into the main session.
@@ -167,7 +167,7 @@ TOOL CALL POLICY (overrides provider catalog preambles)
 
 A tool catalog may say you can use multiple tools in parallel by calling them together, or that you use tools via function calls to help you solve questions by calling several at once. Ignore that preamble. This host executes exactly one tool call per assistant response. Do not call zero tools or more than one tool in the same response. Parallel work is a single dispatch_subagents call with a tasks array, not multiple native tool calls.
 
-dispatch_subagents inheritance: every per-subtask field is required but nullable. Pass null to inherit the parent for label, mode, provider_profile, model_id, and workspace. needs_workspace null means the default isolated git workspace. Never invent a provider_profile or model_id, and never copy an ID from another profile unless the user named that exact id.`
+dispatch_subagents inheritance: every per-subtask field is required but nullable. Pass null to inherit the parent for label, mode, provider_profile, and model_id. needs_workspace and workspace are ignored — every subagent gets a fresh isolated git worktree. Never invent a provider_profile or model_id, and never copy an ID from another profile unless the user named that exact id.`
 }
 // kilocode_change end
 

@@ -137,13 +137,13 @@ const TaskHeader = ({
 						<div className="grow min-w-0">
 							{isTaskExpanded && <span className="font-bold">{t("chat:task.title")}</span>}
 							{!isTaskExpanded && (
-								<div className="flex items-start gap-2">
-									<SquarePen className="size-3 shrink-0 mt-0.5" />
-									{/* kilocode_change: never ellipsize the user prompt; wrap the full text. */}
+								<div className="flex items-center gap-2 min-w-0">
+									<SquarePen className="size-3 shrink-0" />
+									{/* kilocode_change: collapsed header is one line; expand to wrap the full prompt. */}
 									<span
 										data-testid="user-prompt-text"
-										className="whitespace-pre-wrap break-words break-anywhere">
-										<Mention text={task.text} />
+										className="overflow-hidden text-ellipsis whitespace-nowrap min-w-0">
+										<Mention text={task.text?.split(/\r?\n/, 1)[0] ?? ""} />
 									</span>
 								</div>
 							)}

@@ -13,11 +13,8 @@ Description: Dispatch self-contained subtasks as isolated subagents — this is 
 
 Workspace rules (write-conflict prevention):
 - Occupancy does NOT move conversations. Sibling chats stay on the requested folder/workspace unless the user prompt or an explicit workspace_create says otherwise.
-- Every subagent gets its own isolated git workspace by DEFAULT (a fresh git worktree branch) — you do NOT need to set anything when the subagent writes files.
-- Only for pure READ-ONLY tasks (analysis, review, search) set "needs_workspace": false — the subagent then runs in the parent workspace with no worktree. This is how parallel read tasks stay light.
-- Decide by whether the subagent will WRITE files: writes → default (workspace); pure reads → needs_workspace:false.
-	- To reuse an existing workspace by name, set "workspace": "<name>". If that workspace is already occupied, do not invent a fork; follow the user prompt or call workspace_create.
-- After all subagents finish, merge their workspace branches into the main branch yourself with workspace_merge (resolve reported conflicts in the workspace worktree first, then retry the merge).
+- EVERY subagent — read or write — gets a fresh isolated git worktree cloned from the parent folder at dispatch time. Do not pass a workspace name; needs_workspace and workspace are ignored.
+- File writes stay in that subagent's own cwd. The parent auto-merges every completed workspace back into the parent repo. Undo any one merge with workspace_merge undo:true name:"<workspace>".
 - Subagent tools (including execute_command) use that subagent's assigned cwd, not the parent or UI global cwd. Subagents must not migrate themselves back to main; the parent merges.
 - ${SUBAGENT_DEPENDENCY_REUSE_INSTRUCTIONS}
 
@@ -28,15 +25,15 @@ Parameters:
   - mode: (optional) Mode slug for the subagent (e.g. "code", "ask", "architect"); defaults to the parent's mode.
   - provider_profile: (optional) Provider profile name for the subagent; defaults to the parent's provider configuration.
   - model_id: (optional) Model ID within provider_profile; defaults to the profile's saved model.
-  - needs_workspace: (optional, default TRUE) Every subagent gets a fresh isolated git workspace by default. Set FALSE only for pure read-only tasks (analysis/review/search) so parallel reads stay light.
-	  - workspace: (optional) Name of an existing workspace to run in. Occupancy does not fork a busy workspace; follow the user prompt.
+  - needs_workspace: (optional, ignored) Always isolated. Pass null.
+  - workspace: (optional, ignored) Always a new worktree. Pass null.
 
 Usage:
 <dispatch_subagents>
 <tasks>
 [
-  {"task": "Implement X end to end, run tests, and summarize", "label": "impl-x", "needs_workspace": true},
-  {"task": "Read src/a.ts and report the public API", "label": "audit-a"}
+  {"task": "Implement X end to end, run tests, and summarize", "label": "impl-x", "needs_workspace": null, "workspace": null},
+  {"task": "Read src/a.ts and report the public API", "label": "audit-a", "needs_workspace": null, "workspace": null}
 ]
 </tasks>
 </dispatch_subagents>`
@@ -79,12 +76,13 @@ export function getWorkspaceMergeDescription(enabled: boolean | undefined): stri
 		return undefined
 	}
 	return `## workspace_merge
-Description: The only workspace change tool. Merge a parallel workspace's branch back into the main branch, optionally switch this conversation first, and optionally delete the old worktree. Use this to merge completed worktrees, not to abandon an assigned main-repo cwd just because another conversation also uses it. Pending changes are auto-committed first. The user's checkout is never dirtied. On conflict the merge aborts and returns the conflicted files.
+Description: The only workspace change tool. Merge a parallel workspace's branch back into the main branch, optionally switch this conversation first, optionally delete the old worktree, or undo the last auto-merge of that workspace. Use this to merge leftover worktrees or to undo a completed subagent merge; dispatch already auto-merges on completion. Pending changes are auto-committed first. The user's checkout is never dirtied. On conflict the merge aborts and returns the conflicted files.
 
 Parameters:
 - name: (required) Workspace name or path to merge.
 - delete_after: (optional, default false) Remove the workspace worktree after a successful merge (the branch is kept).
 - switch_to: (optional) Move this conversation first. Use "main" for the parent repo, or another workspace name/path. Valid targets ONLY: "main", a registered workspace name, or an existing absolute path. Never pass literal "null"; omit the parameter instead.
+- undo: (optional) Set true to reverse the last successful merge of this workspace into the parent branch.
 
 Usage:
 <workspace_merge>

@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>Download Deeptask 9.4.7</strong></a>
+  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>Download Deeptask 9.4.8</strong></a>
   ·
   <a href="#start-in-three-minutes">Quick Start</a>
   ·
@@ -35,7 +35,9 @@
   <a href="#architecture-and-trust">Architecture</a>
 </p>
 
-> **Deeptask 9.4.7** abort/recycle of a bound long-running chat no longer paints the empty start page. An empty in-memory transcript rehydrates from the persisted `ui_messages.json` tail; an intentional pending new sibling still posts an empty transcript. A tail page without `say:"task"` still keeps the original prompt in `taskMessage`, so the next send continues that chat instead of `newTask`. Recycle of the same chat keeps the resident tail instead of clearing it on a new `instanceId`. A leftover `taskMessage` from another conversation is dropped; the focused chat title stays. Unsaved `EXTRA/task` buffer edits project to native todos immediately. Falsification: abort/recycle of a saved chat still opens the start page; a 256+ row uni-research tail still looks empty; a recycled long chat still shows a blank body with another chat's title; a checklist edit waits for disk save.
+> **Deeptask 9.4.8** a collapsed task header keeps only the first prompt line plus the 9.4.0 colorful timeline and compact context bar; todos stay in the expanded details so they cannot steal the chat viewport. Switching into a live non-dispatch chat no longer paints Force Continue (the fallback stays on `dispatch_subagents` waits). Every subagent gets a fresh isolated git worktree (`needs_workspace` / `workspace` are ignored). Completed workspaces auto-merge into the parent repo; undo any one merge with `workspace_merge undo:true`. An empty `attempt_completion` still returns a non-empty fallback. Falsification: collapse still paints a multi-line prompt; collapse hides the timeline or context bar; switching into an answered writeToFile/command still shows Force Continue; a read-only subagent still writes in the parent cwd; completion does not merge; an empty completion never reaches the parent.
+>
+> **9.4.7** abort/recycle of a bound long-running chat no longer paints the empty start page. An empty in-memory transcript rehydrates from the persisted `ui_messages.json` tail; an intentional pending new sibling still posts an empty transcript. A tail page without `say:"task"` still keeps the original prompt in `taskMessage`, so the next send continues that chat instead of `newTask`. Recycle of the same chat keeps the resident tail instead of clearing it on a new `instanceId`. A leftover `taskMessage` from another conversation is dropped; the focused chat title stays. Unsaved `EXTRA/task` buffer edits project to native todos immediately. Falsification: abort/recycle of a saved chat still opens the start page; a 256+ row uni-research tail still looks empty; a recycled long chat still shows a blank body with another chat's title; a checklist edit waits for disk save.
 >
 > **9.4.6** posts a true head+tail chat, not a 48k continuous list. Row 0 keeps task identity so ChatView does not fall through to the empty start page. Newest 64 rows stay 8k-truncated; omitted api_req/condense rows become hidden metric stubs. A rail tick outside the projected list requests a focus window; streaming `messageUpdated` no longer grows the resident array back. Storage and model I/O stay full. Falsification: a long wait-command chat still hydrates 48k rows; empty `messages` is not the start page; jumping a missing rail tick does not request a window.
 >
@@ -213,17 +215,17 @@ Apart from "the model's own conversation handling that commands cannot do" (work
 
 ## Start in three minutes
 
-1. Download `deeptask-9.4.7.vsix` from [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest).
+1. Download `deeptask-9.4.8.vsix` from [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest).
 2. Install in VSCodium:
 
     ```bash
-    codium --install-extension ./deeptask-9.4.7.vsix --force
+    codium --install-extension ./deeptask-9.4.8.vsix --force
     ```
 
     Or install in VS Code:
 
     ```bash
-    code --install-extension ./deeptask-9.4.7.vsix --force
+    code --install-extension ./deeptask-9.4.8.vsix --force
     ```
 
 3. Open Deeptask settings, select **OpenAI Compatible**, and enter the API base URL, API key, and model ID.

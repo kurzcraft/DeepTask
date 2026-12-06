@@ -54,6 +54,10 @@ export const parallelWorkspaceSchema = z.object({
 	folderPath: z.string().optional(),
 	createdAt: z.number(),
 	updatedAt: z.number(),
+	/** kilocode_change: last successful merge, so the parent can undo it. */
+	lastMergeFromSha: z.string().optional(),
+	lastMergeToSha: z.string().optional(),
+	lastMergeTargetRef: z.string().optional(),
 })
 
 export type ParallelWorkspace = z.infer<typeof parallelWorkspaceSchema>

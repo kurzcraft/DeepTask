@@ -6,11 +6,13 @@ import { safeWriteJson } from "../../../../utils/safeWriteJson"
 import {
 	buildInboxResumeInjection,
 	confirmInboxDeliveryFromMessages,
+	fallbackSubagentResult,
 	formatInboxEntriesForToolResult,
 	inboxMarker,
 	listInboxEntries,
 	markInboxEntryDelivered,
 	messagesContainInboxMarker,
+	nonEmptySubagentResult,
 	persistSubagentResult,
 	shouldRedeliverInboxEntry,
 	SubagentResultInboxError,
@@ -60,6 +62,33 @@ describe("subagentResultInbox", () => {
 
 	afterEach(async () => {
 		await rm(tmp, { recursive: true, force: true })
+	})
+
+	test("empty completion still persists a non-empty fallback instead of (none)", async () => {
+		const persisted = await persistSubagentResult({
+			globalStoragePath: tmp,
+			parentTaskId: "parent",
+			childSessionId: "child-empty",
+			label: "silent",
+			status: "completed",
+			workspaceName: "silent",
+		})
+		expect(persisted.result).toBe(
+			fallbackSubagentResult({
+				label: "silent",
+				status: "completed",
+				workspaceName: "silent",
+			}),
+		)
+		expect(persisted.result).toContain("no completion text")
+		expect(persisted.result).not.toContain("(none)")
+
+		const formatted = formatInboxEntriesForToolResult([
+			makeEntry({ childSessionId: "child-empty", status: "completed", label: "silent" }),
+		])
+		expect(formatted).toContain("no completion text")
+		expect(formatted).not.toContain("Result: (none)")
+		expect(nonEmptySubagentResult("   ", { label: "silent" })).toContain("no completion text")
 	})
 
 	test("persist writes pending entries and is idempotent for the same child", async () => {

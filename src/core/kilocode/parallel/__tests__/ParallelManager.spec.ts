@@ -180,6 +180,27 @@ describe("ParallelManager conversations", () => {
 		expect(extracted!.length).toBeGreaterThan(2000)
 		expect(extracted!.endsWith(finalAnswer.slice(-8000))).toBe(true)
 	})
+
+	test("extractResult never returns empty when the child has no completion text", () => {
+		const { manager } = setup()
+		const state = {
+			info: {
+				sessionId: "sa-silent",
+				taskId: "sa-silent",
+				parentTaskId: "parent",
+				label: "silent",
+				task: "finish without text",
+				status: "completed",
+				workspaceName: "silent",
+				startedAt: 1,
+			},
+			messages: [],
+		}
+		const extracted = (manager as unknown as { extractResult: (s: unknown) => string }).extractResult(state)
+		expect(extracted).toContain("no completion text")
+		expect(extracted).toContain("silent")
+		expect(extracted).not.toContain("(none)")
+	})
 	// kilocode_change end
 
 	test("ensureTaskConversation creates a conversation for a history task", async () => {

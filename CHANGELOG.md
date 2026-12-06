@@ -1,5 +1,14 @@
 # Deeptask
 
+## 9.4.8
+
+### Patch Changes
+
+- A collapsed task header keeps only the first prompt line plus the 9.4.0 colorful timeline and compact context bar; expand wraps the full text with `max-h-48 overflow-y-auto` so a long first prompt cannot steal the chat viewport. Todos stay hidden while collapsed. Falsification: collapse still paints a multi-line prompt; collapse hides the timeline or context bar; expanded text has no height cap; collapsed todos still cover the chat.
+- Switching into a live non-dispatch chat no longer paints Force Continue. The proceed fallback stays on `dispatch_subagents` only; live shells still restore Continue/Terminate from `commandExecutionStatus`. Falsification: switching into an answered writeToFile/command/MCP ask still shows Force Continue.
+- Every subagent — read or write — gets a fresh isolated git worktree cloned from the parent folder at dispatch time. `needs_workspace` and `workspace` are ignored. File writes stay in that subagent's own cwd. Falsification: a read-only subagent still writes in the parent cwd; passing a workspace name still reuses an occupied worktree.
+- Completed subagent workspaces auto-merge into the parent repo. Undo any one merge with `workspace_merge undo:true`. An empty `attempt_completion` still returns a non-empty fallback so the parent is not left waiting. Falsification: completion does not merge; undo cannot reverse the last merge; an empty completion never reaches the parent.
+
 ## 9.4.7
 
 ### Patch Changes
