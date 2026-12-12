@@ -3253,6 +3253,34 @@ describe("Queued message processing after condense", () => {
 		expect(initiateSpy).toHaveBeenCalledOnce()
 	})
 
+	it("resumes even when the last api_req_started payload is not JSON", async () => {
+		const provider = createProvider()
+		const task = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "initial task",
+			startTask: false,
+			context: provider.context,
+		})
+		;(provider as any).clineStack = [task]
+		vi.spyOn(task as any, "getSavedClineMessages").mockResolvedValue([
+			{ type: "say", say: "task", ts: 1, text: "Historical task" },
+			{ type: "say", say: "api_req_started", ts: 2, text: "not-json" },
+		])
+		vi.spyOn(task as any, "getSavedApiConversationHistory").mockResolvedValue([])
+		vi.spyOn(task as any, "overwriteClineMessages").mockResolvedValue(undefined)
+		vi.spyOn(task as any, "ask").mockResolvedValue({
+			response: "messageResponse",
+			text: "continue after corrupt api_req_started",
+			images: [],
+		})
+		vi.spyOn(task as any, "say").mockResolvedValue(undefined)
+		const initiateSpy = vi.spyOn(task as any, "initiateTaskLoop").mockResolvedValue(undefined)
+
+		await expect(task.resumeTaskFromHistory()).resolves.toBeUndefined()
+		expect(initiateSpy).toHaveBeenCalledOnce()
+	})
+
 	it("rebuilds an edited resend from the persisted prefix without discarded branch context", async () => {
 		const provider = createProvider()
 		const task = new Task({

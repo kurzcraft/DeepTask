@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.5.0</strong></a>
+  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.5.1</strong></a>
   ·
   <a href="#三分钟开始">快速开始</a>
   ·
@@ -35,7 +35,9 @@
   <a href="#架构与可信度">架构</a>
 </p>
 
-> **Deeptask 9.5.0** API 传输中断、首包失败、流中切断、空助手输出一律自动无限重试。只有明确取消/替换才停。不再用 `api_req_failed` 当主恢复路径，灰叉不是死停。循环已经停在取消或延迟 API 行时，Resume/Continue 才作兜底。证伪：传输 abort 仍只出灰叉不重试；倒计时仍抢走 Resume；已停的取消 `api_req_started` 仍只能打字没有 Continue。
+> **Deeptask 9.5.1** 点左轨用户消息刻度会停在该条，不再被 Virtuoso 过期/短列表的 `atBottom=true` 清 pin 拉回最新行。跳转后点下箭头会恢复 live tail 页并滚到对话真正末尾，不只滚当前聚焦窗。滚轮或点到底按钮才解除跟随。切对话不再把上一段 dispatch 等待的强制继续带到目标对话。二次切入不会被同 PID 残留 live 快照或 history restore 误标 running 挡住。证伪：点刻度仍立刻弹到最新行；跳转后下箭头仍停在历史页；解除 pin 后到底仍不恢复跟随；第一次切到写入对话仍显示强制继续；第二次点击仍报占用。
+>
+> **9.5.0** API 传输中断、首包失败、流中切断、空助手输出一律自动无限重试。只有明确取消/替换才停。不再用 `api_req_failed` 当主恢复路径，灰叉不是死停。循环已经停在取消或延迟 API 行时，Resume/Continue 才作兜底。证伪：传输 abort 仍只出灰叉不重试；倒计时仍抢走 Resume；已停的取消 `api_req_started` 仍只能打字没有 Continue。
 >
 > **9.4.9** 折叠任务头仍显示 native 待办。9.4.8 把 `TodoListDisplay` 绑在展开态，绑定 EXTRA/task 后清单会消失，直到点开首提示词。折叠仍只留一行首提示词加 9.4.0 彩色时间线条和紧凑上下文条；展开仍用 `max-h-48 overflow-y-auto` 包住全文。子代理完成后不自动 merge。父代理审查结果后再 `workspace_merge`；可选 `paths` 只合选定文件/目录，其余留在 worktree。空 `paths` 拒绝。`paths:null` 或省略 `paths` 是全量 merge，不是过滤器，也不是跳过残留文件的办法；只合部分文件时 `paths` 必须是非空数组，例如 `["src/keep.ts"]`。口头说「只合 keep-y」却传 `paths:null` 仍会把 leftover 合进父仓。`paths` 与 `delete_after` 互斥。撤销仍用 `workspace_merge undo:true`。`delete_after` 先写 `lastMerge*` 再删 worktree；若 folder watcher 抢跑 `prune`，`mark` 会把 tombstone 写回。空 `attempt_completion` 仍回传非空兜底。证伪：绑定清单仍要展开头栏才出现；折叠后仍铺开大段文字；完成仍自动 merge；`paths:["src/keep.ts"]` 仍把未列出文件写进父仓；空 `paths` 静默全量 merge；「只合 keep-y」配 `paths:null` 仍合 leftover；`paths` 加 `delete_after` 成功；undo 撤不掉上次 merge；`delete_after` 后再 undo 报 Unknown workspace 或无记录。
 >

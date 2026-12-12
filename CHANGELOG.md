@@ -1,5 +1,13 @@
 # Deeptask
 
+## 9.5.1
+
+### Patch Changes
+
+- Clicking a left-rail user-message tick stays on that message. A stale or short-list `atBottom=true` from Virtuoso no longer clears the pin and yanks the viewport to the live tail. The down-arrow after a jump restores the live tail page, not just the current focus window. Sticky follow resumes only after an explicit unpin (wheel / scroll-to-bottom). Falsification: a rail jump still snaps to the newest row; the down-arrow after a jump stays on the historical page; a wheel-unpin no longer resumes follow at the bottom.
+- Switching conversations no longer paints Force Continue from the previous dispatch wait. An incremental state post that omits `clineMessages` still drops the old transcript when `currentTaskItem` moved; the host also re-includes the transcript if the focused task changes during `getStateToPostToWebview`. Falsification: the first switch into a live write still shows Force Continue from the dispatch parent.
+- A second click into a conversation is not blocked by a leftover same-PID live snapshot (hot reload) or by `restoreSessionFromHistory` marking the rebuilt session as running. Resume still hydrates when another live window actually owns the task. A corrupt last `api_req_started` payload no longer throws on resume. Falsification: a second click still errors as occupied; a dead-PID leftover still blocks resume; a real other-window owner still resumes instead of hydrating.
+
 ## 9.5.0
 
 ### Patch Changes

@@ -31,6 +31,7 @@ describe("LiveTaskCoordinator", () => {
 		expect(second.listRemoteTasks().map((task) => task.taskId)).toEqual(["task-1"])
 		expect(second.hasAnyLiveTasks()).toBe(true)
 		await second.dispose()
+		await first.dispose()
 	})
 
 	test("disposing a window removes its live tasks so inference can stop", async () => {
@@ -128,6 +129,77 @@ describe("LiveTaskCoordinator", () => {
 		expect(observer.listRemoteTasks()).toEqual([])
 		await observer.dispose()
 		await owner.dispose()
+	})
+
+	test("a same-pid leftover snapshot from a disposed window does not block resume", async () => {
+		const leftoverPath = path.join(storageDir, "parallel-live-tasks.json")
+		await fs.promises.writeFile(
+			leftoverPath,
+			JSON.stringify({
+				windows: [
+					{
+						windowId: "ghost-reload",
+						pid: process.pid,
+						updatedAt: Date.now(),
+						tasks: [
+							{
+								taskId: "task-1",
+								cwd: "/repo",
+								abort: false,
+								abandoned: false,
+								isActivelyRunning: true,
+								updatedAt: Date.now(),
+							},
+						],
+					},
+				],
+			}),
+		)
+
+		const next = new LiveTaskCoordinator({
+			storageDir,
+			windowId: "win-reloaded",
+			heartbeatMs: 50_000,
+			staleMs: 8_000,
+		})
+		expect(next.isLiveElsewhere("task-1")).toBe(false)
+		expect(next.listRemoteTasks()).toEqual([])
+		await next.dispose()
+	})
+
+	test("a dead-pid snapshot is not live elsewhere", async () => {
+		const leftoverPath = path.join(storageDir, "parallel-live-tasks.json")
+		await fs.promises.writeFile(
+			leftoverPath,
+			JSON.stringify({
+				windows: [
+					{
+						windowId: "dead-host",
+						pid: 999_999_999,
+						updatedAt: Date.now(),
+						tasks: [
+							{
+								taskId: "task-1",
+								cwd: "/repo",
+								abort: false,
+								abandoned: false,
+								isActivelyRunning: true,
+								updatedAt: Date.now(),
+							},
+						],
+					},
+				],
+			}),
+		)
+
+		const observer = new LiveTaskCoordinator({
+			storageDir,
+			windowId: "win-b",
+			heartbeatMs: 50_000,
+			staleMs: 8_000,
+		})
+		expect(observer.isLiveElsewhere("task-1")).toBe(false)
+		await observer.dispose()
 	})
 	// kilocode_change end
 })

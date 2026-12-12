@@ -80,12 +80,27 @@ describe("ParallelManager conversations", () => {
 		expect(session?.info.parentTaskId).toBe("parent-1")
 		expect(session?.info.workspacePath).toBe("/repo/worktree")
 		expect(session?.subagentMeta?.sessionId).toBe("child-1")
+		expect(session?.info.status).toBe("completed")
+		expect(manager.listRunning()).toEqual([])
 
 		const again = manager.restoreSessionFromHistory({
 			taskId: "child-1",
 			parentTaskId: "parent-1",
 		})
 		expect(again).toBe(restored)
+	})
+
+	test("restoreSessionFromHistory does not occupy the workspace until the user continues", async () => {
+		const { manager } = setup()
+		await manager.createConversation("/repo/worktree", { sessionId: "child-1", title: "write probe" })
+		manager.restoreSessionFromHistory({
+			taskId: "child-1",
+			parentTaskId: "parent-1",
+			workspacePath: "/repo/worktree",
+		})
+
+		expect(await manager.occupantsOf("/repo/worktree")).toEqual([])
+		expect(await manager.isWorkspaceOccupied("/repo/worktree")).toBe(false)
 	})
 
 	test("restoreSessionFromHistory seeds a nameless child's sticky profile so resume does not adopt the leftover global provider", async () => {

@@ -357,6 +357,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	const pinnedJumpTsRef = useRef<number | null>(null)
 	const pinAlignRef = useRef<"start" | "center" | "end">("center")
 	const isAtBottomRef = useRef(false)
+	const wantLiveTailRef = useRef(false)
 	// kilocode_change end
 	const [showScrollToBottom, setShowScrollToBottom] = useState(false)
 	const [isAtBottom, setIsAtBottom] = useState(false)
@@ -2255,6 +2256,26 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		})
 	}, [])
 
+	const scrollToLiveTail = useCallback(() => {
+		if (followOutputFrameRef.current !== undefined) {
+			window.cancelAnimationFrame(followOutputFrameRef.current)
+			followOutputFrameRef.current = undefined
+		}
+		pinnedJumpTsRef.current = null
+		stickyFollowRef.current = true
+		wantLiveTailRef.current = true
+		isAtBottomRef.current = true
+		setIsAtBottom(true)
+		setShowScrollToBottom(false)
+		// A rail jump may have replaced the live tail with a historical focus
+		// page. Scrolling the current Virtuoso list only reaches that page's
+		// end; request the newest page (backward, no anchor) to restore the tail.
+		if (transcriptHasNextPage) {
+			requestTranscriptPage("backward")
+		}
+		scrollToBottomAuto()
+	}, [requestTranscriptPage, scrollToBottomAuto, transcriptHasNextPage])
+
 	const scrollToPinnedMessage = useCallback(
 		(behavior: "auto" | "smooth" = "auto") => {
 			const ts = pinnedJumpTsRef.current
@@ -2278,13 +2299,13 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		if (followOutputFrameRef.current !== undefined) {
 			return
 		}
-		if (!stickyFollowRef.current) {
+		if (!stickyFollowRef.current || pinnedJumpTsRef.current != null) {
 			return
 		}
 
 		followOutputFrameRef.current = window.requestAnimationFrame(() => {
 			followOutputFrameRef.current = undefined
-			if (!stickyFollowRef.current) {
+			if (!stickyFollowRef.current || pinnedJumpTsRef.current != null) {
 				return
 			}
 			scrollToBottomAuto()
@@ -2333,9 +2354,15 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	const jumpToTimestamp = useCallback(
 		(ts: number) => {
+			if (followOutputFrameRef.current !== undefined) {
+				window.cancelAnimationFrame(followOutputFrameRef.current)
+				followOutputFrameRef.current = undefined
+			}
 			stickyFollowRef.current = false
 			pinnedJumpTsRef.current = ts
+			wantLiveTailRef.current = false
 			pinAlignRef.current = "center"
+			isAtBottomRef.current = false
 			setShowScrollToBottom(true)
 			setIsAtBottom(false)
 			const localIndex = groupedMessages.findIndex((message) => message.ts === ts)
@@ -2371,8 +2398,26 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	useEffect(() => {
 		if (pinnedJumpTsRef.current != null) {
 			scrollToPinnedMessage("auto")
+			return
 		}
-	}, [groupedMessages, scrollToPinnedMessage])
+		if (!wantLiveTailRef.current) {
+			return
+		}
+		// The down-arrow may have been clicked while a rail-jump page was still
+		// in flight. Retry until the resident window is the live tail, then pin.
+		if (transcriptHasNextPage) {
+			requestTranscriptPage("backward")
+			return
+		}
+		wantLiveTailRef.current = false
+		scrollToBottomAuto()
+	}, [
+		groupedMessages,
+		requestTranscriptPage,
+		scrollToBottomAuto,
+		scrollToPinnedMessage,
+		transcriptHasNextPage,
+	])
 
 	// Cleanup highlight timer on unmount
 	useEffect(() => {
@@ -2426,6 +2471,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	useEffect(() => {
 		stickyFollowRef.current = true
 		pinnedJumpTsRef.current = null
+		wantLiveTailRef.current = false
 		pinAlignRef.current = "center"
 	}, [task?.ts])
 
@@ -3084,6 +3130,21 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 											}
 										}}
 										atBottomStateChange={(isAtBottom: boolean) => {
+											// kilocode_change: a rail jump pins a message. Virtuoso can
+											// still report atBottom=true (stale callback, short list,
+											// center-align near the end, or a focused page that fits).
+											// Do not treat that as "user returned to bottom" or the pin
+											// is cleared and sticky follow yanks the viewport.
+											if (pinnedJumpTsRef.current != null) {
+												if (isAtBottom) {
+													setShowScrollToBottom(true)
+													return
+												}
+												isAtBottomRef.current = false
+												setIsAtBottom(false)
+												setShowScrollToBottom(true)
+												return
+											}
 											if (isAtBottom && transcriptHasNextPage) {
 												requestTranscriptPage(
 													"forward",
@@ -3137,14 +3198,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 									<StandardTooltip content={t("chat:scrollToBottom")}>
 										<Button
 											className={isStreaming ? "flex-1 mr-[6px]" : "flex-[2]"}
+											data-testid="scroll-to-bottom"
 											onClick={() => {
-												// Engage sticky follow until user scrolls up
-												stickyFollowRef.current = true
-												pinnedJumpTsRef.current = null
-												// Pin immediately to avoid lag during fast streaming
-												scrollToBottomAuto()
-												// Hide button immediately to prevent flash
-												setShowScrollToBottom(false)
+												// A rail jump may have replaced the live tail with a
+												// historical focus page. Restore the newest page, then
+												// pin to the true conversation end.
+												scrollToLiveTail()
 											}}>
 											<span className="codicon codicon-chevron-down"></span>
 										</Button>

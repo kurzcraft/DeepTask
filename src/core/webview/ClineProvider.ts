@@ -3584,21 +3584,34 @@ export class ClineProvider
 		return this.stateSnapshotWork.request(options)
 	}
 
-	private async flushStateToWebview(force = false): Promise<void> {
-		if (this.stateSnapshotDisposed) return
+	private clineMessagesCursor(): string {
 		const focused = this.getFocusedChatTask()
 		const sessionId = this.focusedSessionId() ?? focused?.taskId
-		const cursor = clineMessagesSnapshotCursor({
+		return clineMessagesSnapshotCursor({
 			pendingNewConversation: Boolean(this.pendingNewConversation),
 			taskId: focused?.taskId ?? sessionId,
 			instanceId: focused?.instanceId ?? (sessionId ? "persisted" : undefined),
 			epoch: focused?.clineMessagesEpoch,
 		})
-		const includeClineMessages = shouldPostClineMessages(force, cursor, this.lastPostedClineMessagesCursor)
-		const state = await this.getStateToPostToWebview({ includeClineMessages })
+	}
+
+	private async flushStateToWebview(force = false): Promise<void> {
 		if (this.stateSnapshotDisposed) return
+		const cursor = this.clineMessagesCursor()
+		let includeClineMessages = shouldPostClineMessages(force, cursor, this.lastPostedClineMessagesCursor)
+		let state = await this.getStateToPostToWebview({ includeClineMessages })
+		if (this.stateSnapshotDisposed) return
+		// getStateToPostToWebview always reads the live focused task. An omit
+		// decided against the pre-await cursor would pair the next chat's
+		// currentTaskItem/isActivelyRunning with the previous transcript.
+		const cursorAfter = this.clineMessagesCursor()
+		if (!includeClineMessages && cursorAfter !== cursor) {
+			includeClineMessages = true
+			state = await this.getStateToPostToWebview({ includeClineMessages: true })
+			if (this.stateSnapshotDisposed) return
+		}
 		await this.postMessageToWebview({ type: "state", state })
-		this.lastPostedClineMessagesCursor = cursor
+		this.lastPostedClineMessagesCursor = this.clineMessagesCursor()
 		// kilocode_change end
 
 		// kilocode_change start: construct manager on startup and restore folders/conversations

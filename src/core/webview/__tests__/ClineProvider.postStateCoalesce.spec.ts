@@ -529,6 +529,52 @@ describe("ClineProvider postStateToWebview coalesce", () => {
 		])
 	})
 
+	it("does not omit clineMessages when the focused task changes during getStateToPostToWebview", async () => {
+		mockFocusedTask({ taskId: "task-a", instanceId: "inst-1" })
+		const includes: Array<boolean | undefined> = []
+		let releaseSecond!: () => void
+		const secondGate = new Promise<void>((resolve) => {
+			releaseSecond = resolve
+		})
+		let builds = 0
+		vi.spyOn(provider, "getStateToPostToWebview").mockImplementation(async (options) => {
+			builds += 1
+			includes.push(options?.includeClineMessages)
+			if (builds === 2) {
+				await secondGate
+			}
+			const focused = provider.getFocusedChatTask() as { taskId?: string } | undefined
+			return options?.includeClineMessages === false
+				? ({
+						currentTaskItem: { id: focused?.taskId },
+						isActivelyRunning: true,
+					} as any)
+				: ({
+						currentTaskItem: { id: focused?.taskId },
+						clineMessages: [{ ts: 1, type: "say", say: "text", text: focused?.taskId }],
+						transcriptPageTaskId: focused?.taskId,
+						isActivelyRunning: true,
+					} as any)
+		})
+		const posted: Array<{ type?: string; state?: { currentTaskItem?: { id?: string }; clineMessages?: unknown } }> =
+			[]
+		vi.spyOn(provider, "postMessageToWebview").mockImplementation(async (message) => {
+			posted.push(message as any)
+		})
+
+		await provider.postStateToWebview()
+		const second = provider.postStateToWebview()
+		await delay(5)
+		mockFocusedTask({ taskId: "task-b", instanceId: "inst-2", epoch: 1 })
+		releaseSecond()
+		await second
+
+		const last = posted.at(-1)?.state
+		expect(last?.currentTaskItem?.id).toBe("task-b")
+		expect(last?.clineMessages).toEqual([{ ts: 1, type: "say", say: "text", text: "task-b" }])
+		expect(includes).toContain(true)
+	})
+
 	it("posts clineMessages on force even when a later non-force request shares the coalesced batch", async () => {
 		mockFocusedTask()
 		const includes: Array<boolean | undefined> = []

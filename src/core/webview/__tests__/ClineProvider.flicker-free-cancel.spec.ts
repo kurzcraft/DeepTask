@@ -1,9 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import * as fs from "fs"
+import * as os from "os"
+import * as path from "path"
 import * as vscode from "vscode"
 
 import { ClineProvider } from "../ClineProvider"
 import { Task } from "../../task/Task"
 import { ContextProxy } from "../../config/ContextProxy"
+import { LiveTaskCoordinator } from "../../kilocode/parallel/LiveTaskCoordinator"
 import { ORGANIZATION_ALLOW_ALL, type ProviderSettings, type HistoryItem } from "@roo-code/types"
 
 // Mock dependencies
@@ -210,6 +214,7 @@ describe("ClineProvider flicker-free cancel", () => {
 			off: vi.fn(),
 			resumeTaskFromHistory: vi.fn().mockResolvedValue(undefined),
 			continueTaskFromUserMessage: vi.fn().mockResolvedValue(undefined),
+			hydratePersistedMessages: vi.fn().mockResolvedValue(undefined),
 		}
 
 		// Mock Task constructor
@@ -462,6 +467,7 @@ describe("ClineProvider flicker-free cancel", () => {
 		await provider.createTaskWithHistoryItem(historyItem)
 
 		expect(mockTask2.resumeTaskFromHistory).toHaveBeenCalledTimes(1)
+		expect(mockTask2.hydratePersistedMessages).not.toHaveBeenCalled()
 		expect(mockTask2.resumeTaskFromHistory).toHaveBeenCalledWith({
 			text: "latest resend",
 			images: ["image-data"],
@@ -471,6 +477,90 @@ describe("ClineProvider flicker-free cancel", () => {
 		})
 		expect(mockTask2.continueTaskFromUserMessage).not.toHaveBeenCalled()
 		expect((provider as any).pendingCancelledTaskContinuation).toBeUndefined()
+	})
+
+	it("resumes a second click even when a same-pid leftover snapshot still lists the task", async () => {
+		const storageDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "deeptask-live-resume-"))
+		;(provider as any).contextProxy.globalStorageUri = { fsPath: storageDir }
+		await fs.promises.writeFile(
+			path.join(storageDir, "parallel-live-tasks.json"),
+			JSON.stringify({
+				windows: [
+					{
+						windowId: "ghost-reload",
+						pid: process.pid,
+						updatedAt: Date.now(),
+						tasks: [
+							{
+								taskId: "task-1",
+								cwd: "/test/workspace",
+								abort: false,
+								abandoned: false,
+								isActivelyRunning: true,
+								updatedAt: Date.now(),
+							},
+						],
+					},
+				],
+			}),
+		)
+		;(provider as any).clineStack = []
+		const historyItem: HistoryItem = {
+			id: "task-1",
+			number: 1,
+			task: "test task",
+			ts: Date.now(),
+			tokensIn: 100,
+			tokensOut: 200,
+			totalCost: 0.001,
+			workspace: "/test/workspace",
+		}
+
+		try {
+			await provider.createTaskWithHistoryItem(historyItem, { keepRunningTask: true })
+			expect(mockTask2.resumeTaskFromHistory).toHaveBeenCalledTimes(1)
+			expect(mockTask2.hydratePersistedMessages).not.toHaveBeenCalled()
+		} finally {
+			await fs.promises.rm(storageDir, { recursive: true, force: true })
+		}
+	})
+
+	it("only hydrates when a live coordinator in another window still owns the task", async () => {
+		const storageDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "deeptask-live-mirror-"))
+		;(provider as any).contextProxy.globalStorageUri = { fsPath: storageDir }
+		const owner = new LiveTaskCoordinator({
+			storageDir,
+			windowId: "win-owner",
+			heartbeatMs: 50_000,
+			staleMs: 8_000,
+		})
+		await owner.upsertTask({
+			taskId: "task-1",
+			cwd: "/test/workspace",
+			abort: false,
+			abandoned: false,
+			isActivelyRunning: true,
+		})
+		;(provider as any).clineStack = []
+		const historyItem: HistoryItem = {
+			id: "task-1",
+			number: 1,
+			task: "test task",
+			ts: Date.now(),
+			tokensIn: 100,
+			tokensOut: 200,
+			totalCost: 0.001,
+			workspace: "/test/workspace",
+		}
+
+		try {
+			await provider.createTaskWithHistoryItem(historyItem, { keepRunningTask: true })
+			expect(mockTask2.hydratePersistedMessages).toHaveBeenCalledTimes(1)
+			expect(mockTask2.resumeTaskFromHistory).not.toHaveBeenCalled()
+		} finally {
+			await owner.dispose()
+			await fs.promises.rm(storageDir, { recursive: true, force: true })
+		}
 	})
 
 	// kilocode_change start

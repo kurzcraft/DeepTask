@@ -166,6 +166,11 @@ export class ParallelManager {
 	 * After a host restart the in-memory session map is empty. Rebuild a
 	 * lightweight session from persisted history so a continued child still
 	 * has isChildAgent / inbox routing without respawning work.
+	 *
+	 * Identity restore is not inference. Marking the rebuilt session "running"
+	 * made occupantsOf treat an idle reopen as a live writer, which blocked
+	 * the second click into that conversation. Stay completed until the user
+	 * actually continues (markSessionRunning).
 	 */
 	restoreSessionFromHistory(input: {
 		taskId: string
@@ -192,9 +197,10 @@ export class ParallelManager {
 			parentTaskId: input.parentTaskId,
 			label: input.label ?? conversation?.title ?? input.taskId,
 			task: input.label ?? conversation?.title ?? input.taskId,
-			status: "running",
+			status: "completed",
 			workspacePath: input.workspacePath ?? conversation?.workspacePath,
 			startedAt: conversation?.createdAt ?? now,
+			endedAt: conversation?.lastActiveAt ?? now,
 		}
 		const subagentMeta: Task["subagent"] = {
 			sessionId: input.taskId,

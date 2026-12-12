@@ -646,6 +646,30 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 						}
 						clineMessagesRef.current = messages
 						setClineMessages(messages)
+					} else {
+						// Incremental posts omit clineMessages and transcript page
+						// identity when the host cursor looks unchanged. If
+						// currentTaskItem already moved, keeping the previous
+						// dispatch-wait rows paints Force Continue on the next chat.
+						const incomingTaskId = newState.currentTaskItem?.id
+						const previousTaskId = transcriptTaskInstanceRef.current?.taskId
+						if (incomingTaskId && previousTaskId && incomingTaskId !== previousTaskId) {
+							activeTranscriptRequestRef.current = undefined
+							skippedLiveTailTsRef.current = undefined
+							transcriptWindowRef.current = {
+								startIndex: 0,
+								messages: [],
+								hasPrevious: false,
+								hasNext: false,
+							}
+							clineMessagesRef.current = []
+							setClineMessages([])
+							transcriptTaskInstanceRef.current = undefined
+							setTranscriptTaskInstance(undefined)
+							if (newState.userMessageRail === undefined) {
+								setUserMessageRail([])
+							}
+						}
 					}
 					if (newState.userMessageRail !== undefined) {
 						setUserMessageRail(newState.userMessageRail)

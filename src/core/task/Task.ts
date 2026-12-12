@@ -68,6 +68,7 @@ import { VirtualQuotaFallbackHandler } from "../../api/providers/virtual-quota-f
 
 // shared
 import { findLast, findLastIndex } from "../../shared/array"
+import { safeJsonParse } from "../../shared/safeJsonParse"
 import { combineApiRequests } from "../../shared/combineApiRequests"
 import { combineCommandSequences } from "../../shared/combineCommandSequences"
 import { t } from "../../i18n"
@@ -3982,7 +3983,10 @@ ${protocolHint}
 
 		if (lastApiReqStartedIndex !== -1) {
 			const lastApiReqStarted = modifiedClineMessages[lastApiReqStartedIndex]
-			const { cost, cancelReason }: ClineApiReqInfo = JSON.parse(lastApiReqStarted.text || "{}")
+			const { cost, cancelReason }: ClineApiReqInfo = safeJsonParse<ClineApiReqInfo>(
+				lastApiReqStarted.text || "{}",
+				{},
+			)
 
 			if (cost === undefined && cancelReason === undefined) {
 				modifiedClineMessages.splice(lastApiReqStartedIndex, 1)

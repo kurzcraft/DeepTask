@@ -49,6 +49,25 @@ const FILE_NAME = "parallel-live-tasks.json"
 const DEFAULT_HEARTBEAT_MS = 2000
 const DEFAULT_STALE_MS = 8000
 
+/** Coordinators still constructed in this extension host. A leftover snapshot
+ * from a previous reload must not count as "another window". */
+const liveCoordinators = new Set<LiveTaskCoordinator>()
+
+function isPidAlive(pid: number): boolean {
+	if (!Number.isInteger(pid) || pid <= 0) {
+		return false
+	}
+	if (pid === process.pid) {
+		return true
+	}
+	try {
+		process.kill(pid, 0)
+		return true
+	} catch {
+		return false
+	}
+}
+
 export class LiveTaskCoordinator {
 	readonly windowId: string
 	private readonly filePath: string
@@ -68,6 +87,7 @@ export class LiveTaskCoordinator {
 		this.heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS
 		this.staleMs = options.staleMs ?? DEFAULT_STALE_MS
 		this.now = options.now ?? Date.now
+		liveCoordinators.add(this)
 	}
 
 	onChange(listener: () => void): () => void {
@@ -107,7 +127,7 @@ export class LiveTaskCoordinator {
 
 	listRemoteTasks(): LiveTaskSnapshot[] {
 		return this.readFile()
-			.windows.filter((window) => window.windowId !== this.windowId && !this.isStale(window))
+			.windows.filter((window) => this.isForeignLiveWindow(window))
 			.flatMap((window) =>
 				window.tasks.filter(
 					// Idle stacked conversations and older snapshots that omit
@@ -141,6 +161,7 @@ export class LiveTaskCoordinator {
 
 	stopWatching(): void {
 		this.disposed = true
+		liveCoordinators.delete(this)
 		if (this.timer) {
 			clearInterval(this.timer)
 			this.timer = undefined
@@ -175,6 +196,27 @@ export class LiveTaskCoordinator {
 		return this.now() - window.updatedAt > this.staleMs
 	}
 
+	/**
+	 * A snapshot is "elsewhere" only when it belongs to a different window
+	 * that is still alive. Same-PID leftovers (hot reload, tab+sidebar
+	 * coordinators that already disposed) must not block resume.
+	 */
+	private isForeignLiveWindow(window: LiveWindowSnapshot): boolean {
+		if (window.windowId === this.windowId || this.isStale(window)) {
+			return false
+		}
+		if (!isPidAlive(window.pid)) {
+			return false
+		}
+		if (window.pid === process.pid) {
+			return [...liveCoordinators].some(
+				(coordinator) =>
+					coordinator.windowId === window.windowId && coordinator.filePath === this.filePath,
+			)
+		}
+		return true
+	}
+
 	private readFile(): LiveTaskFile {
 		try {
 			const raw = fs.readFileSync(this.filePath, "utf8")
@@ -199,9 +241,7 @@ export class LiveTaskCoordinator {
 		await fs.promises.mkdir(path.dirname(this.filePath), { recursive: true })
 		const current = this.readFile()
 		const stamp = this.now()
-		const others = current.windows.filter(
-			(window) => window.windowId !== this.windowId && !this.isStale(window),
-		)
+		const others = current.windows.filter((window) => this.isForeignLiveWindow(window))
 		if (!this.disposed && this.localTasks.size > 0) {
 			others.push({
 				windowId: this.windowId,

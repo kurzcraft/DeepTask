@@ -490,7 +490,7 @@ describe("ChatView - streaming output following", () => {
 		expect(mockVirtuosoScrollTo).toHaveBeenCalledTimes(1)
 	})
 
-	it("stops following after jumping to a user message until the list is at the bottom again", async () => {
+	it("keeps a rail jump pinned even if Virtuoso still reports atBottom", async () => {
 		const result = renderChatView()
 		mockPostMessage({
 			clineMessages: [
@@ -510,6 +510,37 @@ describe("ChatView - streaming output following", () => {
 		expect(animationFrames).toHaveLength(0)
 		expect(mockVirtuosoScrollTo).not.toHaveBeenCalled()
 
+		// Stale/short-list atBottom=true used to clear the pin and yank to the
+		// live tail. A rail jump must stay on the user message until the user
+		// explicitly unpins (wheel / scroll-to-bottom button).
+		act(() => {
+			latestVirtuosoProps.atBottomStateChange?.(true)
+			latestVirtuosoProps.atBottomStateChange?.(false)
+			latestVirtuosoProps.totalListHeightChanged?.(850)
+		})
+		expect(animationFrames).toHaveLength(0)
+		expect(mockVirtuosoScrollTo).not.toHaveBeenCalled()
+		expect(mockVirtuosoScrollToIndex).toHaveBeenCalledWith({
+			index: 0,
+			align: "center",
+			behavior: "auto",
+		})
+	})
+
+	it("resumes following after a rail jump only once the user unpins and returns to the bottom", async () => {
+		const result = renderChatView()
+		mockPostMessage({
+			clineMessages: [
+				{ type: "say", say: "task", ts: 1, text: "Active task" },
+				{ type: "say", say: "user_feedback", ts: 2, text: "first user" },
+				{ type: "say", say: "text", ts: 3, text: "assistant" },
+			],
+		})
+		await waitFor(() => expect(result.getByTestId("user-message-rail")).toBeInTheDocument())
+		fireEvent.click(result.getAllByTestId("user-message-rail-tick")[0])
+		mockVirtuosoScrollTo.mockClear()
+
+		fireEvent.wheel(result.getByTestId("chat-virtuoso-item-list"), { deltaY: -100 })
 		act(() => {
 			latestVirtuosoProps.atBottomStateChange?.(true)
 			latestVirtuosoProps.atBottomStateChange?.(false)
@@ -648,6 +679,98 @@ describe("ChatView - streaming output following", () => {
 			behavior: "auto",
 		})
 		expect(result.getByText("Active task")).toBeInTheDocument()
+	})
+
+	it("restores the live tail when the down-arrow is clicked after a rail jump", async () => {
+		const result = renderChatView()
+		mockPostMessage({
+			taskMessage: { type: "say", say: "task", ts: 1, text: "Active task" },
+			transcriptPageTaskId: "task-a",
+			transcriptPageInstanceId: "inst-1",
+			transcriptPageStartIndex: 88,
+			transcriptPageHasPrevious: true,
+			transcriptPageHasNext: false,
+			clineMessages: [{ type: "say", say: "text", ts: 90, text: "live tail" }],
+			userMessageRail: [
+				{ ts: 10, index: 1, preview: "first question" },
+				{ ts: 50, index: 40, preview: "later question" },
+			],
+			transcriptLength: 90,
+			clineMessagesTombstoned: 88,
+		})
+		await waitFor(() => expect(result.getByTestId("user-message-rail")).toBeInTheDocument())
+
+		vi.mocked(vscode.postMessage).mockClear()
+		fireEvent.click(result.getAllByTestId("user-message-rail-tick")[0])
+		const jumpRequest = vi
+			.mocked(vscode.postMessage)
+			.mock.calls.map(([payload]) => payload as { type?: string; pageRequestId?: string })
+			.find((payload) => payload.type === "requestTranscriptPage")
+
+		act(() => {
+			window.postMessage(
+				{
+					type: "transcriptPageResponse",
+					transcriptPageRequestId: jumpRequest?.pageRequestId,
+					transcriptPageTaskId: "task-a",
+					transcriptPageInstanceId: "inst-1",
+					transcriptPageStartIndex: 1,
+					transcriptPageHasPrevious: true,
+					transcriptPageHasNext: true,
+					transcriptPageMessages: [
+						{ type: "say", say: "user_feedback", ts: 10, text: "first question" },
+						{ type: "say", say: "text", ts: 11, text: "old assistant" },
+					],
+				},
+				"*",
+			)
+		})
+		await waitFor(() =>
+			expect(latestVirtuosoProps.data?.map((message) => message.ts)).toEqual([10, 11]),
+		)
+
+		vi.mocked(vscode.postMessage).mockClear()
+		mockVirtuosoScrollTo.mockClear()
+		fireEvent.click(result.getByTestId("scroll-to-bottom"))
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "requestTranscriptPage",
+				pageDirection: "backward",
+			}),
+		)
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "requestTranscriptPage",
+				messageTs: expect.anything(),
+			}),
+		)
+		const tailRequest = vi
+			.mocked(vscode.postMessage)
+			.mock.calls.map(([payload]) => payload as { type?: string; pageRequestId?: string })
+			.find((payload) => payload.type === "requestTranscriptPage")
+
+		act(() => {
+			window.postMessage(
+				{
+					type: "transcriptPageResponse",
+					transcriptPageRequestId: tailRequest?.pageRequestId,
+					transcriptPageTaskId: "task-a",
+					transcriptPageInstanceId: "inst-1",
+					transcriptPageStartIndex: 88,
+					transcriptPageHasPrevious: true,
+					transcriptPageHasNext: false,
+					transcriptPageMessages: [{ type: "say", say: "text", ts: 90, text: "live tail" }],
+				},
+				"*",
+			)
+		})
+		await waitFor(() =>
+			expect(latestVirtuosoProps.data?.map((message) => message.ts)).toEqual([90]),
+		)
+		expect(mockVirtuosoScrollTo).toHaveBeenCalledWith({
+			top: Number.MAX_SAFE_INTEGER,
+			behavior: "auto",
+		})
 	})
 
 	it("replaces the projected list when the active task changes", async () => {
@@ -2600,6 +2723,67 @@ describe("ChatView - Command Execution Status", () => {
 		await waitFor(() => {
 			expect(queryByTestId("dispatch-proceed-fallback")).not.toBeInTheDocument()
 			expect(queryByText("chat:proceedWhileRunning.title")).not.toBeInTheDocument()
+		})
+	})
+
+	it("does not keep dispatch force-continue when an incremental switch omits the transcript", async () => {
+		const { queryByText, queryByTestId } = renderChatView()
+		const baseTs = Date.now() - 5000
+		const dispatchWait = [
+			{ type: "say" as const, say: "task" as const, ts: baseTs, text: "Dispatch parent" },
+			{
+				type: "say" as const,
+				say: "api_req_started" as const,
+				ts: baseTs + 1000,
+				text: JSON.stringify({ request: "dispatch_subagents" }),
+			},
+			{
+				type: "ask" as const,
+				ask: "tool" as const,
+				ts: baseTs + 2000,
+				text: JSON.stringify({ tool: "dispatch_subagents" }),
+				partial: false,
+				isAnswered: true,
+			},
+		]
+
+		mockPostMessage({
+			currentTaskItem: { id: "dispatch-parent", number: 1, ts: baseTs },
+			isActivelyRunning: true,
+			transcriptPageTaskId: "dispatch-parent",
+			transcriptPageInstanceId: "inst-a",
+			clineMessages: dispatchWait,
+		})
+
+		await waitFor(() => {
+			expect(queryByTestId("dispatch-proceed-fallback")).toBeInTheDocument()
+		})
+
+		// Host incremental posts omit clineMessages and transcript identity when
+		// the snapshot cursor is unchanged. currentTaskItem / isActivelyRunning
+		// still update, so the old dispatch wait must not keep force-continue.
+		window.postMessage(
+			{
+				type: "state",
+				state: {
+					version: "1.0.0",
+					taskHistory: [],
+					shouldShowAnnouncement: false,
+					allowedCommands: [],
+					alwaysAllowExecute: false,
+					cloudIsAuthenticated: false,
+					telemetrySetting: "enabled",
+					currentTaskItem: { id: "live-write", number: 2, ts: baseTs + 10_000 },
+					isActivelyRunning: true,
+				},
+			},
+			"*",
+		)
+
+		await waitFor(() => {
+			expect(queryByTestId("dispatch-proceed-fallback")).not.toBeInTheDocument()
+			expect(queryByText("chat:proceedWhileRunning.title")).not.toBeInTheDocument()
+			expect(queryByText("chat:cancel.title")).not.toBeInTheDocument()
 		})
 	})
 	// kilocode_change end
