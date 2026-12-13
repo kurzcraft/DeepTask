@@ -3191,6 +3191,44 @@ describe("Queued message processing after condense", () => {
 		expect(setupWatcher).toHaveBeenCalled()
 	})
 
+	it("paints the restored transcript before the blocking resume ask", async () => {
+		const provider = createProvider()
+		const task = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "initial task",
+			startTask: false,
+			context: provider.context,
+		})
+		;(provider as any).clineStack = [task]
+		const uiMessages = [
+			{ type: "say", say: "task", ts: 1, text: "Historical task" },
+			{ type: "say", say: "text", ts: 2, text: "restored transcript" },
+		]
+		vi.spyOn(task as any, "getSavedClineMessages").mockResolvedValue(uiMessages)
+		vi.spyOn(task as any, "getSavedApiConversationHistory").mockResolvedValue([])
+		vi.spyOn(task as any, "overwriteClineMessages").mockImplementation(async (messages: unknown[]) => {
+			;(task as any).clineMessages = messages
+		})
+		let postedBeforeAsk = false
+		provider.postStateToWebview = vi.fn().mockImplementation(async () => {
+			postedBeforeAsk = true
+		})
+		vi.spyOn(task as any, "ask").mockImplementation(async () => {
+			expect(postedBeforeAsk).toBe(true)
+			expect((task as any).clineMessages).toEqual(uiMessages)
+			expect(provider.postStateToWebview).toHaveBeenCalledWith({ force: true })
+			return { response: "messageResponse", text: "continue", images: [] }
+		})
+		vi.spyOn(task as any, "say").mockResolvedValue(undefined)
+		vi.spyOn(task as any, "initiateTaskLoop").mockResolvedValue(undefined)
+
+		await task.resumeTaskFromHistory()
+
+		expect(postedBeforeAsk).toBe(true)
+		expect(provider.postStateToWebview).toHaveBeenCalledWith({ force: true })
+	})
+
 	it("still loads api_conversation_history when resume starts with empty in-memory history", async () => {
 		const provider = createProvider()
 		const task = new Task({

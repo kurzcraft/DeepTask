@@ -502,6 +502,20 @@ describe("ClineProvider postStateToWebview coalesce", () => {
 		;(provider as any).pendingNewConversation = undefined
 	})
 
+	it("omits an abort-empty bound transcript instead of posting clineMessages: []", async () => {
+		readUiMessagesPage.mockRejectedValue(new Error("ui_messages not ready"))
+		mockFocusedTask({ clineMessages: [], epoch: 9 })
+		vi.spyOn(provider as any, "hasFileBasedSystemPromptOverride").mockResolvedValue(false)
+		vi.spyOn(provider, "getTaskHistory").mockReturnValue([
+			{ id: "task-a", number: 1, ts: 1, task: "original prompt" },
+		] as any)
+
+		const state = await provider.getStateToPostToWebview({ includeClineMessages: true })
+		expect(state.clineMessages).toBeUndefined()
+		expect(state.userMessageRail).toBeUndefined()
+		expect(state.currentTaskItem).toMatchObject({ id: "task-a", task: "original prompt" })
+	})
+
 	it("omits clineMessages on an incremental post when the transcript cursor is unchanged", async () => {
 		mockFocusedTask()
 		const includes: Array<boolean | undefined> = []

@@ -1061,6 +1061,51 @@ describe("ChatView - leading task stays in header", () => {
 		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "newTask" }))
 	})
 
+	it("continues after a cancel empty page instead of starting a new task", async () => {
+		const { getByText, getByTestId } = renderChatView()
+		mockPostMessage({
+			taskMessage: { type: "say", say: "task", ts: 1, text: "live prompt" },
+			currentTaskItem: { id: "task-a", number: 1, ts: 1, task: "live prompt" },
+			transcriptPageTaskId: "task-a",
+			transcriptPageInstanceId: "inst-a",
+			transcriptLength: 2,
+			clineMessages: [
+				{ type: "say", say: "task", ts: 1, text: "live prompt" },
+				{ type: "say", say: "text", ts: 2, text: "keep-me" },
+			],
+		})
+		await waitFor(() => expect(getByText("live prompt")).toBeInTheDocument())
+		await waitFor(() => expect(getByText(/keep-me/)).toBeInTheDocument())
+
+		mockPostMessage({
+			transcriptPageTaskId: "task-a",
+			transcriptPageInstanceId: "inst-a",
+			transcriptLength: 0,
+			userMessageRail: [],
+			clineMessages: [],
+		})
+		await waitFor(() => expect(getByText("live prompt")).toBeInTheDocument())
+		expect(getByText(/keep-me/)).toBeInTheDocument()
+
+		vi.mocked(vscode.postMessage).mockClear()
+		const input = getByTestId("chat-textarea").querySelector("input")! as HTMLInputElement
+		await act(async () => {
+			fireEvent.change(input, { target: { value: "continue after pause" } })
+			fireEvent.keyDown(input, { key: "Enter", code: "Enter" })
+		})
+
+		await waitFor(() => {
+			expect(vscode.postMessage).toHaveBeenCalledWith(
+				expect.objectContaining({
+					type: "askResponse",
+					askResponse: "messageResponse",
+					text: "continue after pause",
+				}),
+			)
+		})
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "newTask" }))
+	})
+
 	it("does not paint another conversation's leftover taskMessage as the header of an empty body", async () => {
 		const { queryByText, getByText } = renderChatView()
 		mockPostMessage({

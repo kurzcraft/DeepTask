@@ -426,6 +426,60 @@ describe("ExtensionStateContext", () => {
 		expect(JSON.parse(screen.getByTestId("cline-messages").textContent!)).toEqual([])
 	})
 
+	it("keeps the transcript when cancel posts an empty page for the same chat", () => {
+		render(
+			<ExtensionStateContextProvider>
+				<TestComponent />
+			</ExtensionStateContextProvider>,
+		)
+
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "state",
+						state: {
+							apiConfiguration: { apiProvider: "anthropic" },
+							currentTaskItem: { id: "task-a", number: 1, ts: 1, task: "live prompt" },
+							transcriptPageTaskId: "task-a",
+							transcriptPageInstanceId: "inst-a",
+							transcriptLength: 2,
+							userMessageRail: [{ ts: 1, index: 0, preview: "live prompt" }],
+							clineMessages: [
+								{ ts: 1, type: "say", say: "task", text: "live prompt" },
+								{ ts: 2, type: "say", say: "text", text: "keep-me" },
+							],
+						},
+					},
+				}),
+			)
+		})
+
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "state",
+						state: {
+							apiConfiguration: { apiProvider: "anthropic" },
+							transcriptPageTaskId: "task-a",
+							transcriptPageInstanceId: "inst-a",
+							transcriptLength: 0,
+							userMessageRail: [],
+							clineMessages: [],
+						},
+					},
+				}),
+			)
+		})
+
+		expect(JSON.parse(screen.getByTestId("cline-messages").textContent!)).toEqual([
+			{ ts: 1, type: "say", say: "task", text: "live prompt" },
+			{ ts: 2, type: "say", say: "text", text: "keep-me" },
+		])
+		expect(JSON.parse(screen.getByTestId("transcript-length").textContent!)).toBe(2)
+	})
+
 	it("re-strips images when messageUpdated replaces an older row in place", () => {
 		render(
 			<ExtensionStateContextProvider>
@@ -928,5 +982,32 @@ describe("mergeExtensionState", () => {
 		const result = mergeExtensionState(prevState, newState)
 		expect(result.taskMessage).toBeUndefined()
 		expect(result.currentTaskItem).toBeUndefined()
+	})
+
+	it("keeps the bound history item when cancel posts an empty page for the same chat", () => {
+		const prevState = {
+			version: "",
+			clineMessages: [{ ts: 1, type: "say", say: "task", text: "live prompt" }],
+			taskMessage: { ts: 1, type: "say", say: "task", text: "live prompt" },
+			currentTaskItem: { id: "task-a", number: 1, ts: 1, task: "live prompt" },
+			apiConfiguration: { providerId: "openrouter" },
+			experiments: {},
+			customModePrompts: {},
+			customSupportPrompts: {},
+		} as unknown as ExtensionState
+		const newState = {
+			version: "",
+			clineMessages: [],
+			transcriptPageTaskId: "task-a",
+			transcriptPageInstanceId: "inst-a",
+			apiConfiguration: { providerId: "openrouter" },
+			experiments: {},
+			customModePrompts: {},
+			customSupportPrompts: {},
+		} as unknown as ExtensionState
+
+		const result = mergeExtensionState(prevState, newState)
+		expect(result.currentTaskItem).toMatchObject({ id: "task-a", task: "live prompt" })
+		expect(result.taskMessage).toEqual({ ts: 1, type: "say", say: "task", text: "live prompt" })
 	})
 })

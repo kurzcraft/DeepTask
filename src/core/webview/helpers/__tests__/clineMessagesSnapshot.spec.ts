@@ -3,6 +3,7 @@ import {
 	clineMessagesSnapshotCursor,
 	extractTaskMessage,
 	shouldLoadPersistedTranscript,
+	shouldOmitEmptyBoundTranscript,
 	shouldPostClineMessages,
 	shouldPreserveTranscriptForMissingFocusedTask,
 } from "../clineMessagesSnapshot"
@@ -111,6 +112,39 @@ describe("shouldLoadPersistedTranscript", () => {
 			shouldLoadPersistedTranscript({
 				focusedSessionId: "task-a",
 				memoryCount: 12,
+			}),
+		).toBe(false)
+	})
+})
+
+describe("shouldOmitEmptyBoundTranscript", () => {
+	it("omits an abort-empty bound chat until disk is ready", () => {
+		expect(
+			shouldOmitEmptyBoundTranscript({
+				focusedSessionId: "task-a",
+				memoryCount: 0,
+				persistedAvailable: false,
+			}),
+		).toBe(true)
+	})
+
+	it("does not omit once the persisted tail is available", () => {
+		expect(
+			shouldOmitEmptyBoundTranscript({
+				focusedSessionId: "task-a",
+				memoryCount: 0,
+				persistedAvailable: true,
+			}),
+		).toBe(false)
+	})
+
+	it("does not omit an intentional empty sibling", () => {
+		expect(
+			shouldOmitEmptyBoundTranscript({
+				pendingNewConversation: true,
+				focusedSessionId: "task-a",
+				memoryCount: 0,
+				persistedAvailable: false,
 			}),
 		).toBe(false)
 	})

@@ -4063,6 +4063,20 @@ ${protocolHint}
 		this.isInitialized = true
 
 		// kilocode_change start
+		// Paint the restored transcript BEFORE the blocking resume ask.
+		// focusTask awaits createTaskWithHistoryItem -> resumeTaskFromHistory ->
+		// ask(resume_task), so the postState after create never runs on the first
+		// rail click. The webview already switched currentTaskItem (and often
+		// cleared the previous chat); without this snapshot the first click stays
+		// blank until the user clicks again and takes the already-stacked path.
+		// Do not wait for shouldBroadcastTaskToChat: the first click can still
+		// have getFocusedChatTask() === undefined after setActiveConversation.
+		if (provider && !provider.pendingNewConversation) {
+			await provider.postStateToWebview({ force: true })
+		}
+		// kilocode_change end
+
+		// kilocode_change start
 		// Cancellation rehydration can already own the next user payload. Inject it
 		// into history restoration instead of starting resumeTaskFromHistory() and
 		// continueTaskFromUserMessage() concurrently on the new Task. The previous

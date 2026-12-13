@@ -37,3 +37,14 @@ A leftover same-PID live snapshot (hot reload) or `restoreSessionFromHistory` ma
 - A corrupt last `api_req_started` payload no longer throws on resume.
 
 Falsification: a second click still errors as occupied; a dead-PID leftover still blocks resume; a real other-window owner still resumes instead of hydrating.
+
+## First click into a history conversation is not blank
+
+The first rail click into a persisted conversation used to paint an empty chat. `focusTask` awaits `createTaskWithHistoryItem` → `resumeTaskFromHistory` → `ask(resume_task)`. That ask blocks until Resume/Terminate, so the `postStateToWebview` after create never ran on the first click. The webview had already switched `currentTaskItem` (and often cleared the previous transcript). A second click took the already-stacked path and finally posted state.
+
+9.5.1:
+
+- After hydrating `clineMessages`, `resumeTaskFromHistory` force-posts the transcript before the blocking resume ask.
+- The post does not wait for `shouldBroadcastTaskToChat`: the first click can still have `getFocusedChatTask() === undefined` after `setActiveConversation`.
+
+Falsification: the first rail click still shows an empty chat until the user clicks the same conversation again.

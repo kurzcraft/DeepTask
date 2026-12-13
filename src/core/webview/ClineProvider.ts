@@ -7,6 +7,7 @@ import {
 	clineMessagesSnapshotCursor,
 	extractTaskMessage,
 	shouldLoadPersistedTranscript,
+	shouldOmitEmptyBoundTranscript,
 	shouldPostClineMessages,
 	shouldPreserveTranscriptForMissingFocusedTask,
 } from "./helpers/clineMessagesSnapshot" // kilocode_change
@@ -3919,6 +3920,18 @@ export class ClineProvider
 			if (this.isViewLaunched) {
 				return {}
 			}
+		}
+		if (
+			shouldOmitEmptyBoundTranscript({
+				pendingNewConversation: Boolean(this.pendingNewConversation),
+				focusedSessionId: sessionId,
+				memoryCount: memory.length,
+				persistedAvailable: false,
+			})
+		) {
+			// Abort/cancel already cleared in-memory rows. An empty array would
+			// wipe the chat body and make the next send look like a new task.
+			return {}
 		}
 		return this.pageTranscriptSnapshot(memory, focusedTask?.taskId, focusedTask?.instanceId)
 	}

@@ -67,3 +67,23 @@ export function shouldLoadPersistedTranscript(input: {
 }): boolean {
 	return !input.pendingNewConversation && Boolean(input.focusedSessionId) && input.memoryCount <= 0
 }
+
+/**
+ * Cancel/abort clears in-memory rows and bumps epoch before the replacement
+ * Task finishes resume. Posting `clineMessages: []` in that window wipes the
+ * chat body, leaves the leftover rail, and makes the next send look like a
+ * new conversation. Omit the array so the webview keeps the resident page.
+ */
+export function shouldOmitEmptyBoundTranscript(input: {
+	pendingNewConversation?: boolean
+	focusedSessionId?: string
+	memoryCount: number
+	persistedAvailable: boolean
+}): boolean {
+	return (
+		!input.pendingNewConversation &&
+		Boolean(input.focusedSessionId) &&
+		input.memoryCount <= 0 &&
+		!input.persistedAvailable
+	)
+}

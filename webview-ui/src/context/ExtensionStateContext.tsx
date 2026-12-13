@@ -350,18 +350,30 @@ export const mergeExtensionState = (
 	const customModePrompts = { ...prevCustomModePrompts, ...newCustomModePrompts }
 	const experiments = { ...prevExperiments, ...newExperiments }
 	const rest = { ...prevRest, ...newRest }
-	const prevTaskId = (prevRest as { currentTaskItem?: { id?: string } }).currentTaskItem?.id
-	const newTaskId = newRest.currentTaskItem?.id
+	const prevTaskItem = (prevRest as ExtensionState).currentTaskItem
+	const prevTaskId = prevTaskItem?.id
+	const boundPageTaskId = (newRest as { transcriptPageTaskId?: string }).transcriptPageTaskId
 	// JSON drops `taskMessage: undefined` / `currentTaskItem: undefined`. An
 	// explicit empty transcript with no current task is the empty start page —
-	// do not keep the previous prompt or history item.
-	if (Array.isArray(_newClineMessages) && _newClineMessages.length === 0 && newRest.currentTaskItem == null) {
+	// do not keep the previous prompt or history item. A cancel/abort empty
+	// page still carries transcriptPageTaskId for the bound chat; keep the
+	// previous history item so the next send cannot look like a new task.
+	if (
+		Array.isArray(_newClineMessages) &&
+		_newClineMessages.length === 0 &&
+		newRest.currentTaskItem == null &&
+		!boundPageTaskId
+	) {
 		delete rest.taskMessage
 		delete rest.currentTaskItem
+	} else if (rest.currentTaskItem == null && boundPageTaskId && prevTaskItem?.id === boundPageTaskId) {
+		rest.currentTaskItem = prevTaskItem
 	}
 	// Incremental posts omit taskMessage. A leftover prompt from the previous
-	// conversation must not become the next chat's header.
-	if (newTaskId !== prevTaskId && newRest.taskMessage === undefined) {
+	// conversation must not become the next chat's header. Omitting
+	// currentTaskItem on a still-bound page is not a conversation change.
+	const effectiveTaskId = (rest as ExtensionState).currentTaskItem?.id
+	if (effectiveTaskId !== prevTaskId && newRest.taskMessage === undefined) {
 		delete rest.taskMessage
 	}
 
@@ -616,7 +628,12 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 						}
 						setTranscriptTaskInstance(taskInstance)
 						transcriptTaskInstanceRef.current = taskInstance
-						if (newState.clineMessages !== undefined) {
+						const emptyBoundSameChat =
+							Array.isArray(newState.clineMessages) &&
+							newState.clineMessages.length === 0 &&
+							!conversationChanged &&
+							clineMessagesRef.current.length > 0
+						if (newState.clineMessages !== undefined && !emptyBoundSameChat) {
 							const incoming: TranscriptWindow = {
 								startIndex: newState.transcriptPageStartIndex ?? 0,
 								messages: newState.clineMessages,
@@ -628,24 +645,51 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 							clineMessagesRef.current = projected
 							setClineMessages(projected)
 						}
-					} else if (newState.clineMessages !== undefined) {
-						activeTranscriptRequestRef.current = undefined
-						skippedLiveTailTsRef.current = undefined
-						transcriptTaskInstanceRef.current = undefined
-						setTranscriptTaskInstance(undefined)
-						const messages = boundTranscriptProjector.project(
-							newState.clineMessages,
-							newState.clineMessagesTombstoned,
-							false,
-						)
-						transcriptWindowRef.current = {
-							startIndex: Math.max(0, (newState.transcriptLength ?? messages.length) - messages.length),
-							messages,
-							hasPrevious: false,
-							hasNext: false,
+						if (emptyBoundSameChat) {
+							// Cancel/abort posts an empty page for the same chat before
+							// resume rehydrates. Applying it blanks the body and makes
+							// the next send look like a new conversation.
+							if (newState.userMessageRail !== undefined && newState.userMessageRail.length === 0) {
+								delete (newState as { userMessageRail?: unknown }).userMessageRail
+							}
+							if (newState.transcriptLength === 0) {
+								delete (newState as { transcriptLength?: unknown }).transcriptLength
+							}
 						}
-						clineMessagesRef.current = messages
-						setClineMessages(messages)
+					} else if (newState.clineMessages !== undefined) {
+						const incomingTaskId = newState.currentTaskItem?.id
+						const previousTaskId = transcriptTaskInstanceRef.current?.taskId
+						const emptyBoundSameChat =
+							newState.clineMessages.length === 0 &&
+							Boolean(incomingTaskId) &&
+							incomingTaskId === previousTaskId &&
+							clineMessagesRef.current.length > 0
+						if (emptyBoundSameChat) {
+							if (newState.userMessageRail !== undefined && newState.userMessageRail.length === 0) {
+								delete (newState as { userMessageRail?: unknown }).userMessageRail
+							}
+							if (newState.transcriptLength === 0) {
+								delete (newState as { transcriptLength?: unknown }).transcriptLength
+							}
+						} else {
+							activeTranscriptRequestRef.current = undefined
+							skippedLiveTailTsRef.current = undefined
+							transcriptTaskInstanceRef.current = undefined
+							setTranscriptTaskInstance(undefined)
+							const messages = boundTranscriptProjector.project(
+								newState.clineMessages,
+								newState.clineMessagesTombstoned,
+								false,
+							)
+							transcriptWindowRef.current = {
+								startIndex: Math.max(0, (newState.transcriptLength ?? messages.length) - messages.length),
+								messages,
+								hasPrevious: false,
+								hasNext: false,
+							}
+							clineMessagesRef.current = messages
+							setClineMessages(messages)
+						}
 					} else {
 						// Incremental posts omit clineMessages and transcript page
 						// identity when the host cursor looks unchanged. If
