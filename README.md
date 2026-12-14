@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.5.1</strong></a>
+  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.5.2</strong></a>
   ·
   <a href="#三分钟开始">快速开始</a>
   ·
@@ -35,7 +35,9 @@
   <a href="#架构与可信度">架构</a>
 </p>
 
-> **Deeptask 9.5.1** 点左轨用户消息刻度会停在该条，不再被 Virtuoso 过期/短列表的 `atBottom=true` 清 pin 拉回最新行。跳转后点下箭头会恢复 live tail 页并滚到对话真正末尾，不只滚当前聚焦窗。滚轮或点到底按钮才解除跟随。切对话不再把上一段 dispatch 等待的强制继续带到目标对话。二次切入不会被同 PID 残留 live 快照或 history restore 误标 running 挡住。首次切入历史对话立刻画出转录，不再空白等到第二次点击。暂停/取消不再把仍绑定的对话刷空，下一句仍是 `askResponse` 不是 `newTask`。证伪：点刻度仍立刻弹到最新行；跳转后下箭头仍停在历史页；解除 pin 后到底仍不恢复跟随；第一次切到写入对话仍显示强制继续；第二次点击仍报占用；第一次点历史对话仍空白；暂停后正文空且下一句变成新任务。
+> **Deeptask 9.5.2** 取消当前对话不会把上一轮用户消息注入 sibling 窗口 cwd。恢复始终清掉本实例继承的 abort；取消期间 restore 失败只把 continuation 重新停在被取消的 taskId，不再 `createTask` 绑到本窗口。灰屏/死文档回收跳过 30s heap cooldown，立刻丢掉 V8 arena，不再反复闪烁后仍空白。证伪：Scientist 取消后 RSI 仍收到同一句用户消息；灰屏后 30s 内面板仍空白不释放。
+>
+> **9.5.1** 点左轨用户消息刻度会停在该条，不再被 Virtuoso 过期/短列表的 `atBottom=true` 清 pin 拉回最新行。跳转后点下箭头会恢复 live tail 页并滚到对话真正末尾，不只滚当前聚焦窗。滚轮或点到底按钮才解除跟随。切对话不再把上一段 dispatch 等待的强制继续带到目标对话。二次切入不会被同 PID 残留 live 快照或 history restore 误标 running 挡住。首次切入历史对话立刻画出转录，不再空白等到第二次点击。暂停/取消不再把仍绑定的对话刷空，下一句仍是 `askResponse` 不是 `newTask`。证伪：点刻度仍立刻弹到最新行；跳转后下箭头仍停在历史页；解除 pin 后到底仍不恢复跟随；第一次切到写入对话仍显示强制继续；第二次点击仍报占用；第一次点历史对话仍空白；暂停后正文空且下一句变成新任务。
 >
 > **9.5.0** API 传输中断、首包失败、流中切断、空助手输出一律自动无限重试。只有明确取消/替换才停。不再用 `api_req_failed` 当主恢复路径，灰叉不是死停。循环已经停在取消或延迟 API 行时，Resume/Continue 才作兜底。证伪：传输 abort 仍只出灰叉不重试；倒计时仍抢走 Resume；已停的取消 `api_req_started` 仍只能打字没有 Continue。
 >
@@ -120,7 +122,7 @@ Deeptask 9.2.0 之后，**Agent 能自己创建新模式、自己改写提示词
 
 ### RSI：无人干预时在硬件容量内不间断递归自我进化
 
-Deeptask 的产品目标不是“多聊几轮”，而是 **RSI（Recursive Self-Improvement）基础设施**：Agent 在本机硬件容量内持续改代码、改提示词、改模式、跑验证，关窗或崩溃后仍能接上同一条工作流。压缩把开场请求收成 `Background context only`，活目标只留 host 任务状态与未完成 `EXTRA/task` 清单；可见面板到 90% 立刻硬回收文档，重水合只带 head+tail，不把 4.8 万行连续列表灌回渲染器。存储与模型 I/O 仍是全文。证伪：关窗后必须人手工开对话；90% 灰屏后任务身份丢失；压缩把历史提示词回注成新目标。
+Deeptask 的产品目标不是“多聊几轮”，而是 **RSI（Recursive Self-Improvement）基础设施**：Agent 在本机硬件容量内持续改代码、改提示词、改模式、跑验证，关窗或崩溃后仍能接上同一条工作流。Deeptask 的产品目标不是“多聊几轮”，而是 **RSI（Recursive Self-Improvement）基础设施**：Agent 在本机硬件容量内持续改代码、改提示词、改模式、跑验证，关窗或崩溃后仍能接上同一条工作流。压缩把开场请求收成 `Background context only`，活目标只留 host 任务状态与未完成 `EXTRA/task` 清单；取消当前对话不把上一轮注入 sibling cwd；可见面板到 90% 立刻硬回收文档，灰屏/死文档跳过 30s cooldown 真正释放 V8 arena，重水合只带 head+tail，不把 4.8 万行连续列表灌回渲染器。存储与模型 I/O 仍是全文。证伪：关窗后必须人手工开对话；Scientist 取消后 RSI 仍收到同一句；90% 灰屏后任务身份丢失或 30s 内仍空白；压缩把历史提示词回注成新目标。
 
 ### 任意触发都可以对话里做成 skill，并启停服务
 

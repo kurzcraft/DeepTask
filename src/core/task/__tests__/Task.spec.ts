@@ -3291,6 +3291,47 @@ describe("Queued message processing after condense", () => {
 		expect(initiateSpy).toHaveBeenCalledOnce()
 	})
 
+	it("clears inherited cancellation even when a sibling is stack-top", async () => {
+		const provider = createProvider()
+		const sibling = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "rsi sibling",
+			startTask: false,
+			context: provider.context,
+		})
+		const task = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "scientist restore",
+			startTask: false,
+			context: provider.context,
+		})
+		;(provider as any).clineStack = [task, sibling]
+		provider.getCurrentTask = vi.fn().mockReturnValue(sibling)
+		provider.getFocusedChatTask = vi.fn().mockReturnValue(sibling)
+		;(task as any).abort = true
+		;(task as any).abandoned = true
+		;(task as any).abortReason = "user_cancelled"
+		;(task as any).didFinishAbortingStream = true
+		vi.spyOn(task as any, "getSavedClineMessages").mockResolvedValue([])
+		vi.spyOn(task as any, "getSavedApiConversationHistory").mockResolvedValue([])
+		vi.spyOn(task as any, "ask").mockResolvedValue({
+			response: "messageResponse",
+			text: "continue after sibling cancel",
+			images: [],
+		})
+		vi.spyOn(task as any, "say").mockResolvedValue(undefined)
+		const initiateSpy = vi.spyOn(task as any, "initiateTaskLoop").mockResolvedValue(undefined)
+
+		await task.resumeTaskFromHistory()
+
+		expect(task.abort).toBe(false)
+		expect(task.abandoned).toBe(false)
+		expect(task.abortReason).toBeUndefined()
+		expect(initiateSpy).toHaveBeenCalledOnce()
+	})
+
 	it("resumes even when the last api_req_started payload is not JSON", async () => {
 		const provider = createProvider()
 		const task = new Task({

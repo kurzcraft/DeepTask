@@ -356,7 +356,7 @@ describe("ClineProvider flicker-free cancel", () => {
 		expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
 	})
 
-	it("delivers a parked human message when cancellation cannot read task history", async () => {
+	it("re-parks a human message when cancellation cannot read task history", async () => {
 		;(provider as any).clineStack = [mockTask1]
 		provider.getTaskWithId = vi.fn().mockRejectedValue(new Error("history unavailable"))
 		provider.postMessageToWebview = vi.fn().mockResolvedValue(undefined)
@@ -368,9 +368,10 @@ describe("ClineProvider flicker-free cancel", () => {
 
 		await expect(provider.cancelTask()).resolves.toBeUndefined()
 
-		expect(createTask).toHaveBeenCalledWith("message must reach the model", ["image-data"])
-		expect((provider as any).pendingCancelledTaskContinuation).toBeUndefined()
-		expect(provider.postMessageToWebview).toHaveBeenCalledWith({ type: "invoke", invoke: "newChat" })
+		expect(createTask).not.toHaveBeenCalled()
+		expect((provider as any).pendingCancelledTaskContinuation?.text).toBe("message must reach the model")
+		expect((provider as any).pendingCancelledTaskContinuation?.taskId).toBe("task-1")
+		expect(provider.postMessageToWebview).not.toHaveBeenCalledWith({ type: "invoke", invoke: "newChat" })
 	})
 
 	it("rolls back the exact half-created task when its owned startup promise rejects", async () => {
@@ -691,7 +692,7 @@ describe("ClineProvider flicker-free cancel", () => {
 	})
 	// kilocode_change end
 
-	it("delivers an edited resend through a fresh task when restoration fails", async () => {
+	it("re-parks an edited resend on the restored task when restoration fails", async () => {
 		;(provider as any).clineStack = [mockTask1]
 		;(provider as any).taskEventListeners = new WeakMap()
 		;(provider as any).taskEventListeners.set(mockTask1, [vi.fn()])
@@ -722,16 +723,20 @@ describe("ClineProvider flicker-free cancel", () => {
 			createdAt: expect.any(Number),
 			taskId: "task-1",
 		})
-		expect(createTask).toHaveBeenCalledWith("small prompt correction", undefined)
-		expect((provider as any).clineStack).toEqual([])
-		expect(provider.postMessageToWebview).toHaveBeenCalledWith({ type: "invoke", invoke: "newChat" })
+		expect(createTask).not.toHaveBeenCalled()
+		expect((provider as any).clineStack[0]).toBe(mockTask2)
+		expect((provider as any).pendingCancelledTaskContinuation?.text).toBe("small prompt correction")
+		expect((provider as any).pendingCancelledTaskContinuation?.taskId).toBe("task-1")
+		expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
 	})
 
-	it("delivers the latest human message through a fresh task when history restoration fails", async () => {
+	it("does not bind a restore-failure fallback to this window cwd", async () => {
 		;(provider as any).clineStack = [mockTask1]
 		;(provider as any).taskEventListeners = new WeakMap()
 		;(provider as any).taskEventListeners.set(mockTask1, [vi.fn()])
-		mockTask2.resumeTaskFromHistory.mockRejectedValueOnce(new Error("corrupt history"))
+		mockTask2.resumeTaskFromHistory.mockRejectedValueOnce(
+			new Error("[KiloCode#ask] task 01a26f81-967a-7683-b77d-ebe445f61abd.0e49a497 aborted"),
+		)
 		const createTask = vi.spyOn(provider, "createTask").mockResolvedValue(mockTask2 as any)
 		provider.setPendingCancelledTaskContinuation("latest human instruction", ["latest-image"])
 
@@ -743,14 +748,17 @@ describe("ClineProvider flicker-free cancel", () => {
 			tokensIn: 100,
 			tokensOut: 200,
 			totalCost: 0.001,
-			workspace: "/test/workspace",
+			workspace: "/media/kurz/aleber/vscode/Scientist",
 		}
 
 		await provider.createTaskWithHistoryItem(historyItem)
 
-		expect(createTask).toHaveBeenCalledWith("latest human instruction", ["latest-image"])
+		expect(createTask).not.toHaveBeenCalled()
 		expect(mockTask2.resumeTaskFromHistory).toHaveBeenCalledTimes(1)
-		expect((provider as any).clineStack).toEqual([])
+		expect((provider as any).clineStack[0]).toBe(mockTask2)
+		expect((provider as any).pendingCancelledTaskContinuation?.text).toBe("latest human instruction")
+		expect((provider as any).pendingCancelledTaskContinuation?.taskId).toBe("task-1")
+		expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
 	})
 
 	it("makes a checkpoint edit the only continuation consumed by the restored task", async () => {
@@ -848,16 +856,15 @@ describe("ClineProvider flicker-free cancel", () => {
 		expect((provider as any).clineStack[0]).toBe(mockTask2)
 	})
 
-	it("should remove task from stack when creating different task", async () => {
-		// Setup: Add a task to the stack first
+	it("does not pop an unrelated sibling when restoring a different task", async () => {
 		;(provider as any).clineStack = [mockTask1]
-
-		// Spy on removeClineFromStack to verify it IS called
 		const removeClineFromStackSpy = vi.spyOn(provider, "removeClineFromStack").mockResolvedValue(undefined)
+		const addClineToStackSpy = vi.spyOn(provider, "addClineToStack").mockImplementation(async (task: any) => {
+			;(provider as any).clineStack.push(task)
+		})
 
-		// Create history item with different taskId
 		const historyItem: HistoryItem = {
-			id: "task-2", // Different from mockTask1.taskId
+			id: "task-2",
 			number: 2,
 			task: "different task",
 			ts: Date.now(),
@@ -867,21 +874,20 @@ describe("ClineProvider flicker-free cancel", () => {
 			workspace: "/test/workspace",
 		}
 
-		// Act: Create task with different history item
 		await provider.createTaskWithHistoryItem(historyItem)
 
-		// Assert: removeClineFromStack should be called
-		expect(removeClineFromStackSpy).toHaveBeenCalled()
+		expect(removeClineFromStackSpy).not.toHaveBeenCalled()
+		expect(addClineToStackSpy).toHaveBeenCalled()
+		expect((provider as any).clineStack[0]).toBe(mockTask1)
 	})
 
-	it("should handle empty stack gracefully during rehydration attempt", async () => {
-		// Setup: Empty stack
+	it("pushes a restored task onto an empty stack without popping", async () => {
 		;(provider as any).clineStack = []
-
-		// Spy on removeClineFromStack
 		const removeClineFromStackSpy = vi.spyOn(provider, "removeClineFromStack").mockResolvedValue(undefined)
+		const addClineToStackSpy = vi.spyOn(provider, "addClineToStack").mockImplementation(async (task: any) => {
+			;(provider as any).clineStack.push(task)
+		})
 
-		// Create history item
 		const historyItem: HistoryItem = {
 			id: "task-1",
 			number: 1,
@@ -893,11 +899,11 @@ describe("ClineProvider flicker-free cancel", () => {
 			workspace: "/test/workspace",
 		}
 
-		// Act: Should not error and should call removeClineFromStack
 		await provider.createTaskWithHistoryItem(historyItem)
 
-		// Assert: removeClineFromStack should be called (no current task to rehydrate)
-		expect(removeClineFromStackSpy).toHaveBeenCalled()
+		expect(removeClineFromStackSpy).not.toHaveBeenCalled()
+		expect(addClineToStackSpy).toHaveBeenCalled()
+		expect((provider as any).clineStack[0]).toBe(mockTask2)
 	})
 
 	it("should maintain task stack integrity during flicker-free replacement", async () => {

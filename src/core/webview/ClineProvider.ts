@@ -322,7 +322,10 @@ export class ClineProvider
 		return this.view?.visible === true
 	}
 
-	public async recycleWebviewDocument(options?: { allowVisible?: boolean }): Promise<boolean> {
+	public async recycleWebviewDocument(options?: {
+		allowVisible?: boolean
+		skipCooldown?: boolean
+	}): Promise<boolean> {
 		const view = this.view
 		if (!view?.webview) {
 			return false
@@ -332,7 +335,9 @@ export class ClineProvider
 			return false
 		}
 		const now = Date.now()
-		if (this.webviewRecycleInFlight || now - this.lastWebviewRecycleAt < ClineProvider.WEBVIEW_RECYCLE_COOLDOWN_MS) {
+		const inCooldown =
+			!options?.skipCooldown && now - this.lastWebviewRecycleAt < ClineProvider.WEBVIEW_RECYCLE_COOLDOWN_MS
+		if (this.webviewRecycleInFlight || inCooldown) {
 			return false
 		}
 		this.webviewRecycleInFlight = true
@@ -1082,9 +1087,12 @@ export class ClineProvider
 		void this.runtimeSensor?.ingestWebview(values)
 		const panelVisible = this.isWebviewPanelVisible()
 		if (shouldRecycleWebviewFromSensor(values, panelVisible)) {
+			const deadDocument = shouldRecycleDeadDocumentFromSensor(values)
 			void this.recycleWebviewDocument({
-				allowVisible:
-					shouldRecycleDeadDocumentFromSensor(values) || shouldRecycleBannerHeapFromSensor(values),
+				allowVisible: deadDocument || shouldRecycleBannerHeapFromSensor(values),
+				// A gray/dead document must drop the V8 arena even inside the
+				// 30s heap-recycle cooldown; otherwise the panel stays blank.
+				skipCooldown: deadDocument,
 			})
 			return
 		}
@@ -2041,14 +2049,16 @@ export class ClineProvider
 		// conversation cannot leak that conversation's provider into the child.
 		this.inheritStickyProfileForHistoryChild(historyItem)
 
-		// Check if we're rehydrating the current task to avoid flicker
-		const currentTask = this.getCurrentTask()
-		const isRehydratingCurrentTask = currentTask && currentTask.taskId === historyItem.id
+		// Rehydrate the history item wherever it already lives on the stack.
+		// Using getCurrentTask() (stack top) here cancelled Scientist while RSI
+		// was on top, popped RSI, then bound the rebuilt task to this window's cwd.
+		const stackIndexForRehydration = this.clineStack.findIndex(
+			(stacked) => stacked.taskId === historyItem.id || stacked.subagent?.sessionId === historyItem.id,
+		)
+		const isRehydratingCurrentTask = stackIndexForRehydration !== -1
 		let oldTaskForRehydration: Task | undefined
-		let stackIndexForRehydration = -1
 
 		if (isRehydratingCurrentTask) {
-			stackIndexForRehydration = this.clineStack.length - 1
 			oldTaskForRehydration = this.clineStack[stackIndexForRehydration]
 
 			// kilocode_change start
@@ -2073,10 +2083,10 @@ export class ClineProvider
 				}
 			}
 			// kilocode_change end
-		} else if (!options?.keepRunningTask) {
-			// kilocode_change: parallel conversations keep the running task alive
-			await this.removeClineFromStack()
 		}
+		// kilocode_change: never pop an unrelated sibling. Cancelling Scientist
+		// while RSI is stack-top used to removeClineFromStack() RSI, then bind
+		// the rebuilt task to this window's cwd and resend the last user turn.
 
 		// If the history item has a saved mode, restore it and its associated API configuration.
 		if (historyItem.mode) {
@@ -2361,30 +2371,23 @@ export class ClineProvider
 			} catch (error) {
 				this.log(`[createTaskWithHistoryItem] Error restoring task history: ${error}`)
 
-				// Any captured human payload must have a live delivery path. A rehydrated
-				// task whose restoration failed has no reliable loop, so retaining it would
-				// consume the message while leaving the composer stuck on a dead instance.
+				// Cancellation/abort during restore is expected (Scientist cancel while
+				// RSI is stack-top). Never createTask() here: that binds a new chat to
+				// this window's cwd and resends the last user turn into RSI. Re-park
+				// the payload on the restored task so a later resume can consume it.
+				const message = error instanceof Error ? error.message : String(error)
+				const restoreAborted = /aborted/i.test(message)
 				if (pendingContinuation) {
-					const current = this.getCurrentTask()
-					if (current === task) {
-						task.abortReason = "streaming_failed"
-						task.abandoned = true
-						await this.removeClineFromStack()
-					}
-					try {
-						await this.createTask(pendingContinuation.text, pendingContinuation.images)
-						await this.postMessageToWebview({ type: "invoke", invoke: "newChat" })
-					} catch (fallbackError) {
-						this.log(
-							`[createTaskWithHistoryItem] Failed to deliver pending human message after restore failure: ${fallbackError instanceof Error ? fallbackError.message : String(fallbackError)}`,
-						)
-						await this.postStateToWebview()
-					}
-				} else {
-					await this.postStateToWebview()
-					vscode.window.showErrorMessage(
-						`Failed to restore task history: ${error instanceof Error ? error.message : String(error)}`,
+					this.setPendingCancelledTaskContinuation(
+						pendingContinuation.text,
+						pendingContinuation.images,
+						pendingContinuation.options,
+						pendingContinuation.taskId ?? task.taskId,
 					)
+				}
+				await this.postStateToWebview()
+				if (!restoreAborted && !pendingContinuation) {
+					vscode.window.showErrorMessage(`Failed to restore task history: ${message}`)
 				}
 			}
 		}
@@ -5537,23 +5540,26 @@ export class ClineProvider
 				`[cancelTask] Task ${task.taskId} could not be rehydrated after cancellation: ${error instanceof Error ? error.message : String(error)}`,
 			)
 
-			// Persistence failure must not turn a real human message into a no-op. The
-			// pending continuation is already the complete user payload, so deliver it
-			// through a fresh task when the old history cannot be restored.
+			// Persistence failure must not turn a real human message into a no-op,
+			// but createTask() here binds a new chat to this window's cwd (RSI)
+			// and resends the cancelled conversation's last turn. Re-park on the
+			// cancelled taskId and evict only that instance.
 			const pendingContinuation = this.consumePendingCancelledTaskContinuation(task.taskId)
-			await this.removeClineFromStack()
 			if (pendingContinuation) {
-				try {
-					await this.createTask(pendingContinuation.text, pendingContinuation.images)
-					await this.postMessageToWebview({ type: "invoke", invoke: "newChat" })
-				} catch (fallbackError) {
-					this.log(
-						`[cancelTask] Failed to deliver pending human message after persistence failure: ${fallbackError instanceof Error ? fallbackError.message : String(fallbackError)}`,
-					)
-					await this.postStateToWebview()
-				}
+				this.setPendingCancelledTaskContinuation(
+					pendingContinuation.text,
+					pendingContinuation.images,
+					pendingContinuation.options,
+					pendingContinuation.taskId ?? task.taskId,
+				)
+			}
+			if (this.getCurrentTask() === task) {
+				await this.removeClineFromStack()
 			} else {
-				await this.postStateToWebview()
+				this.removeBackgroundClineFromStack(task.taskId)
+			}
+			await this.postStateToWebview()
+			if (!pendingContinuation) {
 				await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
 			}
 			return

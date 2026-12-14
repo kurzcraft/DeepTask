@@ -3918,17 +3918,16 @@ ${protocolHint}
 	}) {
 		this.hasStartedInference = true
 		// kilocode_change start
-		// Restoring the active replacement instance starts a new transaction. Clear
-		// cancellation inherited before this entry even when the user answers the
-		// resume prompt instead of supplying an injected continuation; a later cancel
-		// still wins while asynchronous restoration proceeds.
+		// Restoration is a new transaction on THIS instance. Always clear inherited
+		// cancellation before ask()/say(). A sibling (RSI) as getCurrentTask(), or
+		// getFocusedChatTask() still pointing at the aborted predecessor, used to
+		// skip this clear; ask() then threw "aborted" and the host rebound the
+		// window cwd. A later cancel still sets abort on this instance.
+		this.abort = false
+		this.abandoned = false
+		this.abortReason = undefined
+		this.didFinishAbortingStream = false
 		const provider = this.providerRef.deref()
-		if (provider?.getCurrentTask?.() === this) {
-			this.abort = false
-			this.abandoned = false
-			this.abortReason = undefined
-			this.didFinishAbortingStream = false
-		}
 		// kilocode_change end
 
 		// kilocode_change start: subagent resume continuity — DEFERRED (DEFECT S

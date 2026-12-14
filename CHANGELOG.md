@@ -1,5 +1,12 @@
 # Deeptask
 
+## 9.5.2
+
+### Patch Changes
+
+- Cancelling the focused chat does not inject its last user turn into a sibling window cwd. Restoration always clears inherited abort on this instance even when a sibling is stack-top or `getFocusedChatTask()` still points at the aborted predecessor. An abort during restore re-parks the continuation on the cancelled taskId instead of `createTask()`, which used to bind a new chat to this window. Persistence-failure cancel also re-parks and evicts only that instance. Falsification: cancelling Scientist still posts the same user turn into RSI; resume still throws "aborted" because inherited cancel was skipped.
+- A gray/dead document recycle skips the 30s heap-recycle cooldown so the V8 arena actually drops. Heap-percent recycle still respects cooldown to avoid flicker. Falsification: a gray panel stays blank through the cooldown; a live 90% panel still rewrites every sensor tick.
+
 ## 9.5.1
 
 ### Patch Changes

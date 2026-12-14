@@ -757,7 +757,7 @@ describe("ClineProvider postStateToWebview coalesce", () => {
 			webview: { heapUsedMb: 800, heapPercent: 90 },
 		})
 
-		expect(recycle).toHaveBeenCalledWith({ allowVisible: true })
+		expect(recycle).toHaveBeenCalledWith({ allowVisible: true, skipCooldown: false })
 		expect(compact).not.toHaveBeenCalled()
 		await recycle.mock.results[0]!.value
 		expect(view.webview.html).toBe("<html>recycled</html>")
@@ -795,7 +795,19 @@ describe("ClineProvider postStateToWebview coalesce", () => {
 
 		provider.ingestRuntimeSensor({ kind: "blank" })
 
-		expect(recycle).toHaveBeenCalledWith({ allowVisible: true })
+		expect(recycle).toHaveBeenCalledWith({ allowVisible: true, skipCooldown: true })
+	})
+
+	it("rewrites a gray document even inside the heap-recycle cooldown", async () => {
+		vi.spyOn(provider as any, "getHtmlContent").mockResolvedValue("<html>recycled</html>")
+		const view = { webview: { html: "<html>stale</html>" }, visible: true }
+		;(provider as any).view = view
+		;(provider as any).lastWebviewRecycleAt = Date.now()
+
+		expect(await provider.recycleWebviewDocument()).toBe(false)
+		expect(view.webview.html).toBe("<html>stale</html>")
+		expect(await provider.recycleWebviewDocument({ allowVisible: true, skipCooldown: true })).toBe(true)
+		expect(view.webview.html).toBe("<html>recycled</html>")
 	})
 
 	it("compacts in place without rewriting html, posting a tail page, or omitting the middle", async () => {
