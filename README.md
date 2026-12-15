@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <strong>把跨小时、跨会话、持续变化的软件任务真正做完。</strong><br />
+  <strong>把跨月、跨会话、持续变化的软件任务真正做完。</strong><br />
   RSI 递归自我进化：无人干预时在本机硬件容量内不间断运行；随时补充意见不中断。
 </p>
 
@@ -124,7 +124,7 @@ Deeptask 9.2.0 之后，**Agent 能自己创建新模式、自己改写提示词
 
 ### RSI：无人干预时在硬件容量内不间断递归自我进化
 
-Deeptask 的产品目标不是“多聊几轮”，而是 **RSI（Recursive Self-Improvement）基础设施**：Agent 在本机硬件容量内持续改代码、改提示词、改模式、跑验证，关窗或崩溃后仍能接上同一条工作流。Deeptask 的产品目标不是“多聊几轮”，而是 **RSI（Recursive Self-Improvement）基础设施**：Agent 在本机硬件容量内持续改代码、改提示词、改模式、跑验证，关窗或崩溃后仍能接上同一条工作流。压缩把开场请求收成 `Background context only`，活目标只留 host 任务状态与未完成 `EXTRA/task` 清单；取消当前对话不把上一轮注入 sibling cwd；可见面板到 90% 立刻硬回收文档，灰屏/死文档跳过 30s cooldown 真正释放 V8 arena，重水合只带 head+tail，不把 4.8 万行连续列表灌回渲染器。存储与模型 I/O 仍是全文。证伪：关窗后必须人手工开对话；Scientist 取消后 RSI 仍收到同一句；90% 灰屏后任务身份丢失或 30s 内仍空白；压缩把历史提示词回注成新目标。
+Deeptask 的产品目标不是“多聊几轮”，而是 **RSI（Recursive Self-Improvement）基础设施**：Agent 在本机硬件容量内持续改代码、改提示词、改模式、跑验证，关窗或崩溃后仍能接上同一条工作流。压缩把开场请求收成 `Background context only`，活目标只留 host 任务状态与未完成 `EXTRA/task` 清单；取消当前对话不把上一轮注入 sibling cwd；可见面板到 90% 立刻硬回收文档，灰屏/死文档跳过 30s cooldown 真正释放 V8 arena，重水合只带 head+tail，不把 4.8 万行连续列表灌回渲染器。存储与模型 I/O 仍是全文。证伪：关窗后必须人手工开对话；Scientist 取消后 RSI 仍收到同一句；90% 灰屏后任务身份丢失或 30s 内仍空白；压缩把历史提示词回注成新目标。
 
 ### 任意触发都可以对话里做成 skill，并启停服务
 
@@ -220,17 +220,17 @@ Deeptask 选择寄生在 VSCodium 里而不是做成独立软件，是刻意为�
 
 ## 三分钟开始
 
-1. 从 [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest) 下载 `deeptask-9.4.8.vsix`。
+1. 从 [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest) 下载 `deeptask-9.5.3.vsix`。
 2. 安装到 VSCodium：
 
     ```bash
-    codium --install-extension ./deeptask-9.4.8.vsix --force
+    codium --install-extension ./deeptask-9.5.3.vsix --force
     ```
 
     或安装到 VS Code：
 
     ```bash
-    code --install-extension ./deeptask-9.4.8.vsix --force
+    code --install-extension ./deeptask-9.5.3.vsix --force
     ```
 
 3. 打开 Deeptask 设置，选择 **OpenAI Compatible**，填写 API Base URL、API Key 和模型 ID。

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <strong>Finish software work that runs for hours, spans sessions, and keeps changing.</strong><br />
+  <strong>Finish software work that runs for months, spans sessions, and keeps changing.</strong><br />
   RSI: unattended recursive self-improvement inside this machine's hardware budget; feedback never requires stopping the run.
 </p>
 
@@ -126,7 +126,7 @@ In theory, apart from "the model's own conversation handling that commands canno
 
 ### RSI: unattended recursive self-improvement inside this machine's hardware budget
 
-Deeptask is RSI infrastructure, not a longer chat. The agent keeps rewriting code, prompts, and modes, then verifying, without a human in the loop, as long as this machine still has heap, disk, and tokens. Deeptask is RSI infrastructure, not a longer chat. The agent keeps rewriting code, prompts, and modes, then verifying, without a human in the loop, as long as this machine still has heap, disk, and tokens. Condensation stubs the opening request as `Background context only`; live targets stay in host task state and unfinished `EXTRA/task` rows. Cancelling the focused chat does not inject its last turn into a sibling cwd. A visible panel at 90% recycles immediately; a gray/dead document skips the 30s cooldown so the V8 arena drops, then rehydrates head+tail, not a 48k continuous list. Storage and model I/O stay full. Falsification: a closed window requires a human to reopen the chat; cancelling Scientist still posts into RSI; a 90% gray panel loses task identity or stays blank through the cooldown; condensation recopies historical prompts as the new objective.
+Deeptask is RSI infrastructure, not a longer chat. The agent keeps rewriting code, prompts, and modes, then verifying, without a human in the loop, as long as this machine still has heap, disk, and tokens. Condensation stubs the opening request as `Background context only`; live targets stay in host task state and unfinished `EXTRA/task` rows. Cancelling the focused chat does not inject its last turn into a sibling cwd. A visible panel at 90% recycles immediately; a gray/dead document skips the 30s cooldown so the V8 arena drops, then rehydrates head+tail, not a 48k continuous list. Storage and model I/O stay full. Falsification: a closed window requires a human to reopen the chat; cancelling Scientist still posts into RSI; a 90% gray panel loses task identity or stays blank through the cooldown; condensation recopies historical prompts as the new objective.
 
 ### Any trigger can become a skill in chat, then start or stop the service
 
@@ -225,17 +225,17 @@ Apart from "the model's own conversation handling that commands cannot do" (work
 
 ## Start in three minutes
 
-1. Download `deeptask-9.4.8.vsix` from [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest).
+1. Download `deeptask-9.5.3.vsix` from [GitHub Releases](https://github.com/kurzcraft/DeepTask/releases/latest).
 2. Install in VSCodium:
 
     ```bash
-    codium --install-extension ./deeptask-9.4.8.vsix --force
+    codium --install-extension ./deeptask-9.5.3.vsix --force
     ```
 
     Or install in VS Code:
 
     ```bash
-    code --install-extension ./deeptask-9.4.8.vsix --force
+    code --install-extension ./deeptask-9.5.3.vsix --force
     ```
 
 3. Open Deeptask settings, select **OpenAI Compatible**, and enter the API base URL, API key, and model ID.
