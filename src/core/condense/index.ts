@@ -8,6 +8,7 @@ import { ApiHandler, SingleCompletionHandler } from "../../api"
 import { ApiMessage } from "../task-persistence/apiMessages"
 import { maybeRemoveImageBlocks } from "../../api/transform/image-cleaning"
 import { findLast } from "../../shared/array"
+import { looksLikeLeakedToolText } from "../assistant-message/leakedToolText"
 
 /**
  * Checks if a message contains tool_result blocks.
@@ -438,12 +439,7 @@ function quoteForContinuation(text: string): string {
 }
 
 function looksLikeToolDump(text: string): boolean {
-	const trimmed = text.trim()
-	return (
-		trimmed.startsWith("[Tool result:") ||
-		trimmed.startsWith("[Tool Use:") ||
-		/^\[Tool [^\]]+:/.test(trimmed)
-	)
+	return looksLikeLeakedToolText(text)
 }
 
 function assistantProse(message: ApiMessage): string {

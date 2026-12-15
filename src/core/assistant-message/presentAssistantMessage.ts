@@ -65,6 +65,7 @@ import { newRuleTool } from "../tools/kilocode/newRuleTool"
 import { reportBugTool } from "../tools/kilocode/reportBugTool"
 import { condenseTool } from "../tools/kilocode/condenseTool"
 import { captureAskApproval } from "./kilocode/captureAskApprovalEvent"
+import { looksLikeLeakedToolText } from "./leakedToolText"
 
 /**
  * Processes and presents assistant message content to the user interface.
@@ -344,6 +345,13 @@ export async function presentAssistantMessage(cline: Task) {
 				}
 
 				let content = block.content
+				// Gemini 4 copies the previous tool result into a chat text
+				// part (`[Tool result for edit_file]: {...}`). That string is
+				// model-authored, not host-formatted. Drop it from the chat
+				// window so the user does not see raw JSON dumps.
+				if (typeof content === "string" && looksLikeLeakedToolText(content)) {
+					break
+				}
 
 				if (content) {
 					// Have to do this for partial and complete since sending

@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.5.2</strong></a>
+  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.5.3</strong></a>
   ·
   <a href="#三分钟开始">快速开始</a>
   ·
@@ -35,7 +35,9 @@
   <a href="#架构与可信度">架构</a>
 </p>
 
-> **Deeptask 9.5.2** 设置页与聊天页自动批准开关立即持久化、两边同步，点击不再卡住。新增自动批准项「强制持续」（默认开）：开启时任意 EXTRA/task 未完成就拒绝结案；关闭时只拦本对话自己的根清单和 light 文件，sibling 文件不拦。子完成不等于父完成。同对话归档后新需求仍用当前 host task-id 当新文件标记。提示词禁止降标、阶段性放宽、偷懒结案。思考过程默认展开。取消当前对话不会把上一轮用户消息注入 sibling 窗口 cwd。恢复始终清掉本实例继承的 abort；取消期间 restore 失败只把 continuation 重新停在被取消的 taskId，不再 `createTask` 绑到本窗口。灰屏/死文档回收跳过 30s heap cooldown，立刻丢掉 V8 arena，不再反复闪烁后仍空白。证伪：设置页点 Write 聊天页仍旧；强制持续默认关或两边没有该项；开启时 sibling 未完成仍能结案；关闭时仍扫描全部 EXTRA/task；子项 `[x]` 后父清单仍能完成；归档后新需求另造 instance ID；思考过程默认折叠；Scientist 取消后 RSI 仍收到同一句用户消息；灰屏后 30s 内面板仍空白不释放。
+> **Deeptask 9.5.3** Gemini 4 等非官方 harness 模型有时把上一轮工具结果抄进聊天 `text`，而不是发下一次 native 工具调用。宿主从不格式化 `Tool result for <name>`，那是模型自己写的。聊天窗口和 15s 压缩兜底现在丢掉泄漏 dump（`[Tool result for write_to_file]: {...}`、`[Tool result:]`、`[Tool Use:]`、` ```tool_call `），不再把 JSON 画给用户，也不把它们提升成 continuity anchor。旧正则 `/^\[Tool [^\]]+:/` 在第一个 `]` 就停，所以 `[Tool result for write_to_file]: {...}` 曾变成下一轮指令。证伪：泄漏的 `[Tool result for write_to_file]: {...}` 仍出现在聊天；15s 压缩仍把该 dump 写进 Continuity anchor。
+>
+> **9.5.2** 设置页与聊天页自动批准开关立即持久化、两边同步，点击不再卡住。新增自动批准项「强制持续」（默认开）：开启时任意 EXTRA/task 未完成就拒绝结案；关闭时只拦本对话自己的根清单和 light 文件，sibling 文件不拦。子完成不等于父完成。同对话归档后新需求仍用当前 host task-id 当新文件标记。提示词禁止降标、阶段性放宽、偷懒结案。思考过程默认展开。取消当前对话不会把上一轮用户消息注入 sibling 窗口 cwd。恢复始终清掉本实例继承的 abort；取消期间 restore 失败只把 continuation 重新停在被取消的 taskId，不再 `createTask` 绑到本窗口。灰屏/死文档回收跳过 30s heap cooldown，立刻丢掉 V8 arena，不再反复闪烁后仍空白。证伪：设置页点 Write 聊天页仍旧；强制持续默认关或两边没有该项；开启时 sibling 未完成仍能结案；关闭时仍扫描全部 EXTRA/task；子项 `[x]` 后父清单仍能完成；归档后新需求另造 instance ID；思考过程默认折叠；Scientist 取消后 RSI 仍收到同一句用户消息；灰屏后 30s 内面板仍空白不释放。
 >
 > **9.5.1** 点左轨用户消息刻度会停在该条，不再被 Virtuoso 过期/短列表的 `atBottom=true` 清 pin 拉回最新行。跳转后点下箭头会恢复 live tail 页并滚到对话真正末尾，不只滚当前聚焦窗。滚轮或点到底按钮才解除跟随。切对话不再把上一段 dispatch 等待的强制继续带到目标对话。二次切入不会被同 PID 残留 live 快照或 history restore 误标 running 挡住。首次切入历史对话立刻画出转录，不再空白等到第二次点击。暂停/取消不再把仍绑定的对话刷空，下一句仍是 `askResponse` 不是 `newTask`。证伪：点刻度仍立刻弹到最新行；跳转后下箭头仍停在历史页；解除 pin 后到底仍不恢复跟随；第一次切到写入对话仍显示强制继续；第二次点击仍报占用；第一次点历史对话仍空白；暂停后正文空且下一句变成新任务。
 >

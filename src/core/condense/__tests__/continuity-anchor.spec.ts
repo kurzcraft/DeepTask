@@ -226,4 +226,26 @@ ${BANNER}`
 		expect(summary).not.toContain("deim_criterion.py")
 		expect(summary).not.toContain("No assistant statement survived")
 	})
+
+	it("does not promote Gemini 4 `[Tool result for name]:` chat echoes to the continuity anchor", () => {
+		const priorProse = "先核对模型真实通道，再重绘结构图。"
+		const leakedEcho: ApiMessage = {
+			role: "assistant",
+			content:
+				'[Tool result for write_to_file]: {"path":"EXTRA/output/g1_sync/change_plan.md","operation":"created","notice":"You do not need to re-read the file"}',
+			ts: 6,
+		}
+		const live: ApiMessage[] = [
+			{ role: "assistant", content: priorProse, ts: 4 },
+			leakedEcho,
+		]
+		const anchor = extractContinuityAnchor(live)
+		expect(anchor.text).toBe(priorProse)
+		expect(anchor.text).not.toContain("[Tool result for")
+
+		const summary = buildLocalFallbackSummary(live, "Automatic context condense exceeded its 15 second fast-path budget", live)
+		expect(summary).toContain(priorProse)
+		expect(summary).not.toContain("[Tool result for write_to_file]")
+		expect(summary).not.toContain("change_plan.md")
+	})
 })
