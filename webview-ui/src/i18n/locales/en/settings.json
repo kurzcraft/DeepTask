@@ -256,6 +256,10 @@
 			"description": "Automatically select the first suggested answer for follow-up questions after the configured timeout",
 			"timeoutLabel": "Time to wait before auto-selecting the first answer"
 		},
+		"forceContinue": {
+			"label": "Force Continue",
+			"description": "When enabled (default), refuse to finish while any EXTRA/task checklist is still open. When disabled, only block completing this conversation's own unfinished EXTRA/task files."
+		},
 		"execute": {
 			"label": "Execute",
 			"description": "Automatically execute allowed terminal commands without requiring approval",

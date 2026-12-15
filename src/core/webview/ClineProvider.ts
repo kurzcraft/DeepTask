@@ -185,6 +185,7 @@ const DEEPTASK_DEFAULT_GLOBAL_SETTINGS: Partial<GlobalState> = {
 	allowedCommands: ["git log", "git diff", "git show", "* "],
 	deniedCommands: [],
 	autoApprovalEnabled: true,
+	forceContinueEnabled: true, // kilocode_change: force-continue completion gate
 	alwaysAllowReadOnly: true,
 	alwaysAllowReadOnlyOutsideWorkspace: true,
 	alwaysAllowWrite: true,
@@ -207,7 +208,7 @@ const DEEPTASK_DEFAULT_GLOBAL_SETTINGS: Partial<GlobalState> = {
 	terminalCompressProgressBar: true,
 	browserToolEnabled: false,
 	enableCheckpoints: false,
-	reasoningBlockCollapsed: true,
+	reasoningBlockCollapsed: false,
 	autoCondenseContext: true,
 	autoCondenseContextPercent: 100,
 	followupAutoApproveTimeoutMs: 60000,
@@ -4002,6 +4003,7 @@ export class ClineProvider
 			commitMessageApiConfigId, // kilocode_change
 			terminalCommandApiConfigId, // kilocode_change
 			autoApprovalEnabled,
+			forceContinueEnabled, // kilocode_change: force-continue completion gate
 			customModes,
 			experiments,
 			maxOpenTabsContext,
@@ -4230,6 +4232,7 @@ export class ClineProvider
 			commitMessageApiConfigId, // kilocode_change
 			terminalCommandApiConfigId, // kilocode_change
 			autoApprovalEnabled: autoApprovalEnabled ?? true,
+			forceContinueEnabled: forceContinueEnabled ?? true, // kilocode_change: force-continue completion gate
 			// kilocode_change start: forward the parallel permission toggles to the
 			// webview (missing here = webview stuck on its local default true).
 			agentSubagentDispatchEnabled: agentSubagentDispatchEnabled ?? true,
@@ -4263,7 +4266,7 @@ export class ClineProvider
 			terminalCompressProgressBar: terminalCompressProgressBar ?? true,
 			hasSystemPromptOverride,
 			historyPreviewCollapsed: historyPreviewCollapsed ?? false,
-			reasoningBlockCollapsed: reasoningBlockCollapsed ?? true,
+			reasoningBlockCollapsed: reasoningBlockCollapsed ?? false,
 			enterBehavior: enterBehavior ?? "send",
 			cloudUserInfo,
 			cloudIsAuthenticated: cloudIsAuthenticated ?? false,
@@ -4572,6 +4575,7 @@ export class ClineProvider
 			// kilocode_change end
 			experiments: stateValues.experiments ?? experimentDefault,
 			autoApprovalEnabled: stateValues.autoApprovalEnabled ?? true,
+			forceContinueEnabled: stateValues.forceContinueEnabled ?? true, // kilocode_change: force-continue completion gate
 			customModes,
 			maxOpenTabsContext: stateValues.maxOpenTabsContext ?? 20,
 			maxWorkspaceFiles: stateValues.maxWorkspaceFiles ?? 200,
@@ -4595,7 +4599,7 @@ export class ClineProvider
 			fastApplyModel: stateValues.fastApplyModel ?? "auto", // kilocode_change: Fast Apply model selection
 			fastApplyApiProvider: stateValues.fastApplyApiProvider ?? "current", // kilocode_change: Fast Apply model api config id
 			historyPreviewCollapsed: stateValues.historyPreviewCollapsed ?? false,
-			reasoningBlockCollapsed: stateValues.reasoningBlockCollapsed ?? true,
+			reasoningBlockCollapsed: stateValues.reasoningBlockCollapsed ?? false,
 			enterBehavior: stateValues.enterBehavior ?? "send",
 			cloudUserInfo,
 			cloudIsAuthenticated,

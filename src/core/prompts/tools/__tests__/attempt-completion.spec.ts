@@ -24,6 +24,8 @@ describe("getAttemptCompletionDescription", () => {
 		expect(description).toContain("Strictly distinguish THIS host's task files")
 		expect(description).toContain("the root is unfinished until every item on it AND every still-active light file")
 		expect(description).toContain("Completing a child or light file does not complete the root")
+		expect(description).toContain("Do not lower the bar")
+		expect(description).toContain("Partial progress, a child/light-file finish, or a convenient summary is not completion")
 	})
 
 	it("should work when no args provided", () => {

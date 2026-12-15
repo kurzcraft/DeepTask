@@ -33,6 +33,7 @@ const AutoApproveMenu = ({ style }: AutoApproveMenuProps) => {
 		setAlwaysAllowModeSwitch,
 		setAlwaysAllowProviderProfileSwitch, // kilocode_change
 		setAlwaysAllowFollowupQuestions,
+		setForceContinueEnabled, // kilocode_change: force-continue completion gate
 		setAllowedMaxRequests, // kilocode_change
 		setAllowedMaxCost, // kilocode_change
 	} = useExtensionState()
@@ -77,6 +78,11 @@ const AutoApproveMenu = ({ style }: AutoApproveMenuProps) => {
 				case "alwaysAllowFollowupQuestions":
 					setAlwaysAllowFollowupQuestions(value)
 					break
+				// kilocode_change start: force-continue completion gate
+				case "forceContinueEnabled":
+					setForceContinueEnabled(value)
+					break
+				// kilocode_change end
 				// kilocode_change start: parallel toggles update via the settings
 				// round-trip (postStateToWebview) without dedicated local setters.
 				case "agentSubagentDispatchEnabled":
@@ -94,20 +100,18 @@ const AutoApproveMenu = ({ style }: AutoApproveMenuProps) => {
 
 			const willHaveEnabledOptions = Object.values(updatedToggles).some((v) => !!v)
 
-			// If enabling the first option, enable master auto-approval
-			if (value && !hasEnabledOptions && willHaveEnabledOptions) {
+			if (value && !autoApprovalEnabled) {
 				setAutoApprovalEnabled(true)
-				vscode.postMessage({ type: "updateSettings", updatedSettings: { autoApprovalEnabled: true } })
-			}
-			// If disabling the last option, disable master auto-approval
-			else if (!value && hasEnabledOptions && !willHaveEnabledOptions) {
+				vscode.postMessage({ type: "autoApprovalEnabled", bool: true })
+			} else if (!value && hasEnabledOptions && !willHaveEnabledOptions) {
 				setAutoApprovalEnabled(false)
-				vscode.postMessage({ type: "updateSettings", updatedSettings: { autoApprovalEnabled: false } })
+				vscode.postMessage({ type: "autoApprovalEnabled", bool: false })
 			}
 		},
 		[
 			toggles,
 			hasEnabledOptions,
+			autoApprovalEnabled,
 			setAlwaysAllowReadOnly,
 			setAlwaysAllowWrite,
 			setAlwaysAllowDelete, // kilocode_change
@@ -117,6 +121,7 @@ const AutoApproveMenu = ({ style }: AutoApproveMenuProps) => {
 			setAlwaysAllowModeSwitch,
 			setAlwaysAllowProviderProfileSwitch,
 			setAlwaysAllowFollowupQuestions,
+			setForceContinueEnabled, // kilocode_change: force-continue completion gate
 			setAutoApprovalEnabled,
 		],
 	)
@@ -207,16 +212,15 @@ const AutoApproveMenu = ({ style }: AutoApproveMenuProps) => {
 									? t("chat:autoApprove.toggleAriaLabel")
 									: t("chat:autoApprove.disabledAriaLabel")
 							}
-							onChange={() => {
+							onChange={(e: any) => {
 								if (hasEnabledOptions) {
-									const newValue = !(autoApprovalEnabled ?? false)
+									const newValue = Boolean(e.target?.checked)
 									setAutoApprovalEnabled(newValue)
 									vscode.postMessage({
-										type: "updateSettings",
-										updatedSettings: { autoApprovalEnabled: newValue },
+										type: "autoApprovalEnabled",
+										bool: newValue,
 									})
 								}
-								// If no options enabled, do nothing
 							}}
 						/>
 					</StandardTooltip>

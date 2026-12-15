@@ -11,6 +11,7 @@ import {
 	HelpCircle,
 	Network,
 	FolderGit2,
+	Infinity,
 } from "lucide-react"
 import type { GlobalSettings } from "@roo-code/types"
 
@@ -33,6 +34,7 @@ type AutoApproveToggles = Pick<
 	| "alwaysAllowProviderProfileSwitch" // kilocode_change
 	| "alwaysAllowExecute"
 	| "alwaysAllowFollowupQuestions"
+	| "forceContinueEnabled" // kilocode_change: force-continue completion gate
 	// kilocode_change start: parallel subagents & workspaces
 	| "agentSubagentDispatchEnabled"
 	| "agentWorkspaceManagementEnabled"
@@ -117,6 +119,15 @@ export const autoApproveSettingsConfig: Record<AutoApproveSetting, AutoApproveCo
 		icon: HelpCircle,
 		testId: "always-allow-followup-questions-toggle",
 	},
+	// kilocode_change start: force-continue completion gate
+	forceContinueEnabled: {
+		key: "forceContinueEnabled",
+		labelKey: "settings:autoApprove.forceContinue.label",
+		descriptionKey: "settings:autoApprove.forceContinue.description",
+		icon: Infinity,
+		testId: "force-continue-toggle",
+	},
+	// kilocode_change end
 	// kilocode_change start: parallel subagents & workspaces permission bar toggles
 	agentSubagentDispatchEnabled: {
 		key: "agentSubagentDispatchEnabled",

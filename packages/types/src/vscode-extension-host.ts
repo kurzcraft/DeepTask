@@ -506,6 +506,7 @@ export type ExtensionState = Pick<
 	| "taskProgressFileEnabled" // kilocode_change
 	| "dismissedUpsells"
 	| "autoApprovalEnabled"
+	| "forceContinueEnabled" // kilocode_change: force-continue completion gate
 	| "yoloMode" // kilocode_change
 	| "alwaysAllowReadOnly"
 	| "alwaysAllowReadOnlyOutsideWorkspace"

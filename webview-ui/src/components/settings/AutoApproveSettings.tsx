@@ -12,7 +12,7 @@ import { SetCachedStateField } from "./types"
 import { SectionHeader } from "./SectionHeader"
 import { Section } from "./Section"
 import { SearchableSetting } from "./SearchableSetting"
-import { AutoApproveToggle } from "./AutoApproveToggle"
+import { AutoApproveToggle, AutoApproveSetting } from "./AutoApproveToggle"
 import { MaxLimitInputs } from "./MaxLimitInputs"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useAutoApprovalState } from "@/hooks/useAutoApprovalState"
@@ -24,12 +24,14 @@ type AutoApproveSettingsProps = HTMLAttributes<HTMLDivElement> & {
 	alwaysAllowWrite?: boolean
 	alwaysAllowWriteOutsideWorkspace?: boolean
 	alwaysAllowWriteProtected?: boolean
+	alwaysAllowDelete?: boolean // kilocode_change
 	alwaysAllowBrowser?: boolean
 	alwaysAllowMcp?: boolean
 	alwaysAllowModeSwitch?: boolean
 	alwaysAllowProviderProfileSwitch?: boolean // kilocode_change
 	alwaysAllowExecute?: boolean
 	alwaysAllowFollowupQuestions?: boolean
+	forceContinueEnabled?: boolean // kilocode_change: force-continue completion gate
 	followupAutoApproveTimeoutMs?: number
 	allowedCommands?: string[]
 	allowedMaxRequests?: number | undefined
@@ -37,6 +39,8 @@ type AutoApproveSettingsProps = HTMLAttributes<HTMLDivElement> & {
 	showAutoApproveMenu?: boolean // kilocode_change
 	yoloMode?: boolean // kilocode_change
 	yoloGatekeeperApiConfigId?: string // kilocode_change: AI gatekeeper for YOLO mode
+	agentSubagentDispatchEnabled?: boolean // kilocode_change: parallel subagents
+	agentWorkspaceManagementEnabled?: boolean // kilocode_change: parallel workspaces
 	deniedCommands?: string[]
 	setCachedStateField: SetCachedStateField<
 		| "alwaysAllowReadOnly"
@@ -58,6 +62,7 @@ type AutoApproveSettingsProps = HTMLAttributes<HTMLDivElement> & {
 		| "showAutoApproveMenu" // kilocode_change
 		| "yoloMode" // kilocode_change
 		| "yoloGatekeeperApiConfigId" // kilocode_change: AI gatekeeper for YOLO mode
+		| "forceContinueEnabled" // kilocode_change: force-continue completion gate
 		| "agentSubagentDispatchEnabled" // kilocode_change: parallel subagents
 		| "agentWorkspaceManagementEnabled" // kilocode_change: parallel workspaces
 		| "deniedCommands"
@@ -65,17 +70,19 @@ type AutoApproveSettingsProps = HTMLAttributes<HTMLDivElement> & {
 }
 
 export const AutoApproveSettings = ({
-	alwaysAllowReadOnly,
+	alwaysAllowReadOnly: _alwaysAllowReadOnly,
 	alwaysAllowReadOnlyOutsideWorkspace,
-	alwaysAllowWrite,
+	alwaysAllowWrite: _alwaysAllowWrite,
 	alwaysAllowWriteOutsideWorkspace,
 	alwaysAllowWriteProtected,
-	alwaysAllowBrowser,
-	alwaysAllowMcp,
-	alwaysAllowModeSwitch,
-	alwaysAllowProviderProfileSwitch, // kilocode_change
-	alwaysAllowExecute,
-	alwaysAllowFollowupQuestions,
+	alwaysAllowDelete: _alwaysAllowDelete, // kilocode_change
+	alwaysAllowBrowser: _alwaysAllowBrowser,
+	alwaysAllowMcp: _alwaysAllowMcp,
+	alwaysAllowModeSwitch: _alwaysAllowModeSwitch,
+	alwaysAllowProviderProfileSwitch: _alwaysAllowProviderProfileSwitch, // kilocode_change
+	alwaysAllowExecute: _alwaysAllowExecute,
+	alwaysAllowFollowupQuestions: _alwaysAllowFollowupQuestions,
+	forceContinueEnabled: _forceContinueEnabled, // kilocode_change: force-continue completion gate
 	followupAutoApproveTimeoutMs = 60000,
 	allowedCommands,
 	allowedMaxRequests,
@@ -83,6 +90,8 @@ export const AutoApproveSettings = ({
 	showAutoApproveMenu, // kilocode_change
 	yoloMode, // kilocode_change
 	yoloGatekeeperApiConfigId, // kilocode_change: AI gatekeeper for YOLO mode
+	agentSubagentDispatchEnabled: _agentSubagentDispatchEnabled, // kilocode_change: parallel subagents
+	agentWorkspaceManagementEnabled: _agentWorkspaceManagementEnabled, // kilocode_change: parallel workspaces
 	deniedCommands,
 	setCachedStateField,
 	...props
@@ -90,11 +99,83 @@ export const AutoApproveSettings = ({
 	const { t } = useAppTranslation()
 	const [commandInput, setCommandInput] = useState("")
 	const [deniedCommandInput, setDeniedCommandInput] = useState("")
-	const { autoApprovalEnabled, setAutoApprovalEnabled, listApiConfigMeta } = useExtensionState() // kilocode_change: Add listApiConfigMeta for gatekeeper
+	const {
+		autoApprovalEnabled,
+		setAutoApprovalEnabled,
+		listApiConfigMeta,
+		setAlwaysAllowReadOnly,
+		setAlwaysAllowWrite,
+		setAlwaysAllowDelete,
+		setAlwaysAllowExecute,
+		setAlwaysAllowBrowser,
+		setAlwaysAllowMcp,
+		setAlwaysAllowModeSwitch,
+		setAlwaysAllowProviderProfileSwitch,
+		setAlwaysAllowFollowupQuestions,
+		setForceContinueEnabled,
+	} = useExtensionState() // kilocode_change: Add listApiConfigMeta for gatekeeper
 
 	const toggles = useAutoApprovalToggles()
 
-	const { effectiveAutoApprovalEnabled } = useAutoApprovalState(toggles, autoApprovalEnabled)
+	const { hasEnabledOptions, effectiveAutoApprovalEnabled } = useAutoApprovalState(toggles, autoApprovalEnabled)
+
+	// kilocode_change: persist auto-approve chips immediately (same path as chat)
+	// so the settings page cannot desync from AutoApproveMenu / freeze on click.
+	// Do not call setCachedStateField here — that marks the form dirty and
+	// freezes SettingsView's extensionState sync, which makes chips appear stuck.
+	const onAutoApproveToggle = (key: AutoApproveSetting, value: boolean) => {
+		vscode.postMessage({ type: "updateSettings", updatedSettings: { [key]: value } })
+
+		switch (key) {
+			case "alwaysAllowReadOnly":
+				setAlwaysAllowReadOnly(value)
+				break
+			case "alwaysAllowWrite":
+				setAlwaysAllowWrite(value)
+				break
+			case "alwaysAllowDelete":
+				setAlwaysAllowDelete(value)
+				break
+			case "alwaysAllowExecute":
+				setAlwaysAllowExecute(value)
+				break
+			case "alwaysAllowBrowser":
+				setAlwaysAllowBrowser(value)
+				break
+			case "alwaysAllowMcp":
+				setAlwaysAllowMcp(value)
+				break
+			case "alwaysAllowModeSwitch":
+				setAlwaysAllowModeSwitch(value)
+				break
+			case "alwaysAllowProviderProfileSwitch":
+				setAlwaysAllowProviderProfileSwitch(value)
+				break
+			case "alwaysAllowFollowupQuestions":
+				setAlwaysAllowFollowupQuestions(value)
+				break
+			case "forceContinueEnabled":
+				setForceContinueEnabled(value)
+				break
+			case "agentSubagentDispatchEnabled":
+			case "agentWorkspaceManagementEnabled":
+				break
+		}
+
+		const updatedToggles = {
+			...toggles,
+			[key]: value,
+		}
+		const willHaveEnabledOptions = Object.values(updatedToggles).some((v) => !!v)
+
+		if (value && !autoApprovalEnabled) {
+			setAutoApprovalEnabled(true)
+			vscode.postMessage({ type: "autoApprovalEnabled", bool: true })
+		} else if (!value && hasEnabledOptions && !willHaveEnabledOptions) {
+			setAutoApprovalEnabled(false)
+			vscode.postMessage({ type: "autoApprovalEnabled", bool: false })
+		}
+	}
 
 	const handleAddCommand = () => {
 		const currentCommands = allowedCommands ?? []
@@ -160,8 +241,8 @@ export const AutoApproveSettings = ({
 						<VSCodeCheckbox
 							checked={effectiveAutoApprovalEnabled}
 							aria-label={t("settings:autoApprove.toggleAriaLabel")}
-							onChange={() => {
-								const newValue = !(autoApprovalEnabled ?? false)
+							onChange={(e: any) => {
+								const newValue = Boolean(e.target?.checked)
 								setAutoApprovalEnabled(newValue)
 								vscode.postMessage({ type: "autoApprovalEnabled", bool: newValue })
 							}}>
@@ -193,17 +274,7 @@ export const AutoApproveSettings = ({
 						</div>
 					</SearchableSetting>
 
-					<AutoApproveToggle
-						alwaysAllowReadOnly={alwaysAllowReadOnly}
-						alwaysAllowWrite={alwaysAllowWrite}
-						alwaysAllowBrowser={alwaysAllowBrowser}
-						alwaysAllowMcp={alwaysAllowMcp}
-						alwaysAllowModeSwitch={alwaysAllowModeSwitch}
-						alwaysAllowProviderProfileSwitch={alwaysAllowProviderProfileSwitch}
-						alwaysAllowExecute={alwaysAllowExecute}
-						alwaysAllowFollowupQuestions={alwaysAllowFollowupQuestions}
-						onToggle={(key, value) => setCachedStateField(key, value)}
-					/>
+					<AutoApproveToggle {...toggles} onToggle={onAutoApproveToggle} />
 
 					<MaxLimitInputs
 						allowedMaxRequests={allowedMaxRequests}
@@ -215,7 +286,7 @@ export const AutoApproveSettings = ({
 
 				{/* ADDITIONAL SETTINGS */}
 
-				{alwaysAllowReadOnly && (
+				{toggles.alwaysAllowReadOnly && (
 					<div className="flex flex-col gap-3 pl-3 border-l-2 border-vscode-button-background">
 						<div className="flex items-center gap-4 font-bold">
 							<span className="codicon codicon-eye" />
@@ -242,7 +313,7 @@ export const AutoApproveSettings = ({
 					</div>
 				)}
 
-				{alwaysAllowWrite && (
+				{toggles.alwaysAllowWrite && (
 					<div className="flex flex-col gap-3 pl-3 border-l-2 border-vscode-button-background">
 						<div className="flex items-center gap-4 font-bold">
 							<span className="codicon codicon-edit" />
@@ -285,7 +356,7 @@ export const AutoApproveSettings = ({
 					</div>
 				)}
 
-				{alwaysAllowFollowupQuestions && (
+				{toggles.alwaysAllowFollowupQuestions && (
 					<div className="flex flex-col gap-3 pl-3 border-l-2 border-vscode-button-background">
 						<div className="flex items-center gap-4 font-bold">
 							<span className="codicon codicon-question" />
@@ -315,7 +386,7 @@ export const AutoApproveSettings = ({
 					</div>
 				)}
 
-				{alwaysAllowExecute && (
+				{toggles.alwaysAllowExecute && (
 					<div className="flex flex-col gap-3 pl-3 border-l-2 border-vscode-button-background">
 						<div className="flex items-center gap-4 font-bold">
 							<span className="codicon codicon-terminal" />

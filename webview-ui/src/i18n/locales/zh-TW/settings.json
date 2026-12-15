@@ -251,6 +251,10 @@
 			"description": "在設定的逾時時間過後，自動選擇後續問題的第一個建議答案",
 			"timeoutLabel": "自動選擇第一個答案前的等待時間"
 		},
+		"forceContinue": {
+			"label": "強制持續",
+			"description": "預設開啟。開啟後，任意 EXTRA/task 清單未完成時拒絕結案；關閉後，只攔截本對話自己未完成的 EXTRA/task 檔案。"
+		},
 		"execute": {
 			"label": "執行命令",
 			"description": "無需核准即可自動執行允許的終端機命令",

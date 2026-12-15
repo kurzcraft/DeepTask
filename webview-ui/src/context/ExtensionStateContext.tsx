@@ -230,6 +230,7 @@ export interface ExtensionStateContextType extends ExtensionState {
 	setGhostServiceSettings: (value: GhostServiceSettings) => void // kilocode_change
 	setExperimentEnabled: (id: ExperimentId, enabled: boolean) => void
 	setAutoApprovalEnabled: (value: boolean) => void
+	setForceContinueEnabled: (value: boolean) => void // kilocode_change: force-continue completion gate
 	customModes: ModeConfig[]
 	setCustomModes: (value: ModeConfig[]) => void
 	setMaxOpenTabsContext: (value: number) => void
@@ -447,6 +448,7 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 		hasOpenedModeSelector: false, // Default to false (not opened yet)
 		hasCompletedOnboarding: undefined, // kilocode_change: Leave unset until extension sends value
 		autoApprovalEnabled: true,
+		forceContinueEnabled: true, // kilocode_change: force-continue completion gate
 		customModes: [],
 		maxOpenTabsContext: 20,
 		maxWorkspaceFiles: 200,
@@ -473,7 +475,7 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 		showTimestamps: true, // kilocode_change
 		showDiffStats: true, // kilocode_change
 		kilocodeDefaultModel: openRouterDefaultModelId,
-		reasoningBlockCollapsed: true, // Default to collapsed
+		reasoningBlockCollapsed: false, // kilocode_change: default thinking expanded
 		enterBehavior: "send", // Default: Enter sends, Shift+Enter creates newline
 		cloudUserInfo: null,
 		cloudIsAuthenticated: false,
@@ -1131,7 +1133,7 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 	const contextValue = useMemo<ExtensionSettingsContextType>(
 		() => ({
 			...state,
-			reasoningBlockCollapsed: state.reasoningBlockCollapsed ?? true,
+			reasoningBlockCollapsed: state.reasoningBlockCollapsed ?? false,
 			didHydrateState,
 			showWelcome,
 			theme,
@@ -1261,6 +1263,8 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 			setYoloMode: (value) => setState((prevState) => ({ ...prevState, yoloMode: value })), // kilocode_change
 			// kilocode_change end
 			setAutoApprovalEnabled: (value) => setState((prevState) => ({ ...prevState, autoApprovalEnabled: value })),
+			setForceContinueEnabled: (value) =>
+				setState((prevState) => ({ ...prevState, forceContinueEnabled: value })),
 			setCustomModes: (value) => setState((prevState) => ({ ...prevState, customModes: value })),
 			setMaxOpenTabsContext: (value) => setState((prevState) => ({ ...prevState, maxOpenTabsContext: value })),
 			setMaxWorkspaceFiles: (value) => setState((prevState) => ({ ...prevState, maxWorkspaceFiles: value })),

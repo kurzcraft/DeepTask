@@ -26,6 +26,7 @@ describe("AutoApproveToggle", () => {
 		alwaysAllowProviderProfileSwitch: true, // kilocode_change
 		alwaysAllowExecute: true,
 		alwaysAllowFollowupQuestions: false,
+		forceContinueEnabled: true, // kilocode_change: force-continue completion gate
 		agentSubagentDispatchEnabled: true, // kilocode_change: parallel subagents
 		agentWorkspaceManagementEnabled: true, // kilocode_change: parallel workspaces
 		onToggle: mockOnToggle,

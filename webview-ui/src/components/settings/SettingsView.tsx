@@ -215,6 +215,10 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>((props, ref)
 		alwaysAllowWrite,
 		alwaysAllowWriteOutsideWorkspace,
 		alwaysAllowWriteProtected,
+		alwaysAllowDelete, // kilocode_change
+		alwaysAllowProviderProfileSwitch, // kilocode_change
+		agentSubagentDispatchEnabled, // kilocode_change: parallel subagents
+		agentWorkspaceManagementEnabled, // kilocode_change: parallel workspaces
 		autoCondenseContext,
 		autoCondenseContextPercent,
 		browserToolEnabled,
@@ -274,6 +278,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>((props, ref)
 		profileThresholds,
 		systemNotificationsEnabled, // kilocode_change
 		alwaysAllowFollowupQuestions,
+		forceContinueEnabled, // kilocode_change: force-continue completion gate
 		followupAutoApproveTimeoutMs,
 		ghostServiceSettings, // kilocode_change
 		// kilocode_change start - Auto-purge settings
@@ -590,15 +595,23 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>((props, ref)
 				type: "updateSettings",
 				updatedSettings: {
 					language,
-					alwaysAllowReadOnly: alwaysAllowReadOnly ?? undefined,
+					// kilocode_change: auto-approve chips persist immediately from
+					// the chat/settings toggles. Saving other settings must not
+					// overwrite them with a stale SettingsView cache snapshot.
+					alwaysAllowReadOnly: extensionState.alwaysAllowReadOnly ?? undefined,
 					alwaysAllowReadOnlyOutsideWorkspace: alwaysAllowReadOnlyOutsideWorkspace ?? undefined,
-					alwaysAllowWrite: alwaysAllowWrite ?? undefined,
+					alwaysAllowWrite: extensionState.alwaysAllowWrite ?? undefined,
 					alwaysAllowWriteOutsideWorkspace: alwaysAllowWriteOutsideWorkspace ?? undefined,
 					alwaysAllowWriteProtected: alwaysAllowWriteProtected ?? undefined,
-					alwaysAllowExecute: alwaysAllowExecute ?? undefined,
-					alwaysAllowBrowser: alwaysAllowBrowser ?? undefined,
-					alwaysAllowMcp,
-					alwaysAllowModeSwitch,
+					alwaysAllowDelete: extensionState.alwaysAllowDelete ?? undefined, // kilocode_change
+					alwaysAllowExecute: extensionState.alwaysAllowExecute ?? undefined,
+					alwaysAllowBrowser: extensionState.alwaysAllowBrowser ?? undefined,
+					alwaysAllowMcp: extensionState.alwaysAllowMcp,
+					alwaysAllowModeSwitch: extensionState.alwaysAllowModeSwitch,
+					alwaysAllowProviderProfileSwitch: extensionState.alwaysAllowProviderProfileSwitch ?? undefined, // kilocode_change
+					autoApprovalEnabled: extensionState.autoApprovalEnabled ?? true,
+					agentSubagentDispatchEnabled: extensionState.agentSubagentDispatchEnabled ?? true, // kilocode_change: parallel subagents
+					agentWorkspaceManagementEnabled: extensionState.agentWorkspaceManagementEnabled ?? true, // kilocode_change: parallel workspaces
 					allowedCommands: allowedCommands ?? [],
 					deniedCommands: deniedCommands ?? [],
 					// Note that we use `null` instead of `undefined` since `JSON.stringify`
@@ -648,11 +661,12 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>((props, ref)
 					includeDiagnosticMessages:
 						includeDiagnosticMessages !== undefined ? includeDiagnosticMessages : true,
 				maxDiagnosticMessages: maxDiagnosticMessages ?? 50,
-				alwaysAllowFollowupQuestions: alwaysAllowFollowupQuestions ?? false,
+				alwaysAllowFollowupQuestions: extensionState.alwaysAllowFollowupQuestions ?? false,
+					forceContinueEnabled: extensionState.forceContinueEnabled ?? true, // kilocode_change: force-continue completion gate
 					followupAutoApproveTimeoutMs,
 					condensingApiConfigId: condensingApiConfigId || "",
 					includeTaskHistoryInEnhance: includeTaskHistoryInEnhance ?? true,
-					reasoningBlockCollapsed: reasoningBlockCollapsed ?? true,
+					reasoningBlockCollapsed: reasoningBlockCollapsed ?? false,
 					enterBehavior: enterBehavior ?? "send",
 					includeCurrentTime: includeCurrentTime ?? true,
 					includeCurrentCost: includeCurrentCost ?? true,
@@ -679,7 +693,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>((props, ref)
 			vscode.postMessage({ type: "hideCostBelowThreshold", value: hideCostBelowThreshold }) // kilocode_change
 			vscode.postMessage({ type: "updateCondensingPrompt", text: customCondensingPrompt || "" })
 			vscode.postMessage({ type: "yoloGatekeeperApiConfigId", text: yoloGatekeeperApiConfigId || "" }) // kilocode_change: AI gatekeeper for YOLO mode
-			vscode.postMessage({ type: "setReasoningBlockCollapsed", bool: reasoningBlockCollapsed ?? true })
+			vscode.postMessage({ type: "setReasoningBlockCollapsed", bool: reasoningBlockCollapsed ?? false })
 			vscode.postMessage({ type: "upsertApiConfiguration", text: editingApiConfigName, apiConfiguration }) // kilocode_change: Save to editing profile instead of current active profile
 			// kilocode_change start: record the submitted fingerprint so streaming-era
 			// pre-save snapshots cannot overwrite the saved configuration until the
@@ -1176,11 +1190,16 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>((props, ref)
 								alwaysAllowWrite={alwaysAllowWrite}
 								alwaysAllowWriteOutsideWorkspace={alwaysAllowWriteOutsideWorkspace}
 								alwaysAllowWriteProtected={alwaysAllowWriteProtected}
+								alwaysAllowDelete={alwaysAllowDelete} // kilocode_change
 								alwaysAllowBrowser={alwaysAllowBrowser}
 								alwaysAllowMcp={alwaysAllowMcp}
 							alwaysAllowModeSwitch={alwaysAllowModeSwitch}
+							alwaysAllowProviderProfileSwitch={alwaysAllowProviderProfileSwitch} // kilocode_change
 							alwaysAllowExecute={alwaysAllowExecute}
 								alwaysAllowFollowupQuestions={alwaysAllowFollowupQuestions}
+								forceContinueEnabled={forceContinueEnabled} // kilocode_change: force-continue completion gate
+								agentSubagentDispatchEnabled={agentSubagentDispatchEnabled} // kilocode_change: parallel subagents
+								agentWorkspaceManagementEnabled={agentWorkspaceManagementEnabled} // kilocode_change: parallel workspaces
 								followupAutoApproveTimeoutMs={followupAutoApproveTimeoutMs}
 								allowedCommands={allowedCommands}
 								allowedMaxRequests={allowedMaxRequests ?? undefined}
@@ -1229,7 +1248,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>((props, ref)
 						{/* kilocode_change start display section */}
 						{activeTab === "display" && (
 							<DisplaySettings
-								reasoningBlockCollapsed={reasoningBlockCollapsed ?? true}
+								reasoningBlockCollapsed={reasoningBlockCollapsed ?? false}
 								showTaskTimeline={showTaskTimeline}
 								sendMessageOnEnter={sendMessageOnEnter}
 								showTimestamps={cachedState.showTimestamps} // kilocode_change
@@ -1328,7 +1347,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>((props, ref)
 						{/* UI Section */}
 						{renderTab === "ui" && (
 							<UISettings
-								reasoningBlockCollapsed={reasoningBlockCollapsed ?? true}
+								reasoningBlockCollapsed={reasoningBlockCollapsed ?? false}
 								enterBehavior={enterBehavior ?? "send"}
 								setCachedStateField={setCachedStateField}
 							/>

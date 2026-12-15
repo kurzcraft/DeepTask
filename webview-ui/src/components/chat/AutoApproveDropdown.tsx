@@ -33,15 +33,19 @@ export const AutoApproveDropdown = ({ disabled = false, triggerClassName = "" }:
 		setAutoApprovalEnabled,
 		setAlwaysAllowReadOnly,
 		setAlwaysAllowWrite,
+		setAlwaysAllowDelete, // kilocode_change
 		setAlwaysAllowExecute,
 		setAlwaysAllowBrowser,
 		setAlwaysAllowMcp,
 		setAlwaysAllowModeSwitch,
 		setAlwaysAllowProviderProfileSwitch, // kilocode_change
 		setAlwaysAllowFollowupQuestions,
+		setForceContinueEnabled, // kilocode_change: force-continue completion gate
 	} = useExtensionState()
 
 	const toggles = useAutoApprovalToggles()
+
+	const { hasEnabledOptions, effectiveAutoApprovalEnabled } = useAutoApprovalState(toggles, autoApprovalEnabled)
 
 	const onAutoApproveToggle = React.useCallback(
 		(key: AutoApproveSetting, value: boolean) => {
@@ -54,6 +58,11 @@ export const AutoApproveDropdown = ({ disabled = false, triggerClassName = "" }:
 				case "alwaysAllowWrite":
 					setAlwaysAllowWrite(value)
 					break
+				// kilocode_change start
+				case "alwaysAllowDelete":
+					setAlwaysAllowDelete(value)
+					break
+				// kilocode_change end
 				case "alwaysAllowExecute":
 					setAlwaysAllowExecute(value)
 					break
@@ -72,24 +81,47 @@ export const AutoApproveDropdown = ({ disabled = false, triggerClassName = "" }:
 				case "alwaysAllowFollowupQuestions":
 					setAlwaysAllowFollowupQuestions(value)
 					break
+				// kilocode_change start: force-continue completion gate
+				case "forceContinueEnabled":
+					setForceContinueEnabled(value)
+					break
+				// kilocode_change end
+				// kilocode_change start: parallel toggles update via the settings
+				// round-trip (postStateToWebview) without dedicated local setters.
+				case "agentSubagentDispatchEnabled":
+				case "agentWorkspaceManagementEnabled":
+					break
+				// kilocode_change end
 			}
 
-			// If enabling any option, ensure autoApprovalEnabled is true.
+			const updatedToggles = {
+				...toggles,
+				[key]: value,
+			}
+			const willHaveEnabledOptions = Object.values(updatedToggles).some((v) => !!v)
+
 			if (value && !autoApprovalEnabled) {
 				setAutoApprovalEnabled(true)
 				vscode.postMessage({ type: "autoApprovalEnabled", bool: true })
+			} else if (!value && hasEnabledOptions && !willHaveEnabledOptions) {
+				setAutoApprovalEnabled(false)
+				vscode.postMessage({ type: "autoApprovalEnabled", bool: false })
 			}
 		},
 		[
+			toggles,
+			hasEnabledOptions,
 			autoApprovalEnabled,
 			setAlwaysAllowReadOnly,
 			setAlwaysAllowWrite,
+			setAlwaysAllowDelete, // kilocode_change
 			setAlwaysAllowExecute,
 			setAlwaysAllowBrowser,
 			setAlwaysAllowMcp,
 			setAlwaysAllowModeSwitch,
 			setAlwaysAllowProviderProfileSwitch,
 			setAlwaysAllowFollowupQuestions,
+			setForceContinueEnabled, // kilocode_change: force-continue completion gate
 			setAutoApprovalEnabled,
 		],
 	)
@@ -107,11 +139,16 @@ export const AutoApproveDropdown = ({ disabled = false, triggerClassName = "" }:
 	}, [onAutoApproveToggle, autoApprovalEnabled, setAutoApprovalEnabled])
 
 	const handleSelectNone = React.useCallback(() => {
-		// Disable all options
+		// Disable all options. Each per-key toggle sees a stale `toggles`
+		// snapshot, so the last-option coupling cannot turn the master off.
 		Object.keys(autoApproveSettingsConfig).forEach((key) => {
 			onAutoApproveToggle(key as AutoApproveSetting, false)
 		})
-	}, [onAutoApproveToggle])
+		if (autoApprovalEnabled) {
+			setAutoApprovalEnabled(false)
+			vscode.postMessage({ type: "autoApprovalEnabled", bool: false })
+		}
+	}, [onAutoApproveToggle, autoApprovalEnabled, setAutoApprovalEnabled])
 
 	const handleOpenSettings = React.useCallback(
 		() =>
@@ -125,6 +162,8 @@ export const AutoApproveDropdown = ({ disabled = false, triggerClassName = "" }:
 		setAutoApprovalEnabled(newValue)
 		vscode.postMessage({ type: "autoApprovalEnabled", bool: newValue })
 	}, [autoApprovalEnabled, setAutoApprovalEnabled])
+	// kilocode_change: keep invert here — this handler is a dedicated button click,
+	// not a VSCodeCheckbox onChange that already carries the next checked value.
 
 	// Calculate enabled and total counts as separate properties
 	const settingsArray = Object.values(autoApproveSettingsConfig)
@@ -136,8 +175,6 @@ export const AutoApproveDropdown = ({ disabled = false, triggerClassName = "" }:
 	const totalCount = React.useMemo(() => {
 		return Object.keys(toggles).length
 	}, [toggles])
-
-	const { effectiveAutoApprovalEnabled } = useAutoApprovalState(toggles, autoApprovalEnabled)
 
 	const tooltipText =
 		!effectiveAutoApprovalEnabled || enabledCount === 0
@@ -220,11 +257,8 @@ export const AutoApproveDropdown = ({ disabled = false, triggerClassName = "" }:
 										className={cn(
 											"flex items-center gap-2 px-2 py-2 text-sm text-left justify-start h-auto",
 											"transition-all duration-150",
-											!effectiveAutoApprovalEnabled &&
-												"opacity-50 cursor-not-allowed hover:opacity-50",
 											!isEnabled && "bg-vscode-button-background/15",
 										)}
-										disabled={!effectiveAutoApprovalEnabled}
 									data-testid={`auto-approve-${key}`}>
 									<Icon className="size-3.5 flex-shrink-0" />
 									<span className="flex-1 truncate">{t(labelKey)}</span>
@@ -242,11 +276,7 @@ export const AutoApproveDropdown = ({ disabled = false, triggerClassName = "" }:
 								size="sm"
 								aria-label={t("chat:autoApprove.selectAll")}
 								onClick={handleSelectAll}
-								disabled={!effectiveAutoApprovalEnabled}
-								className={cn(
-									"gap-1 px-2 py-1 text-base font-bold h-auto",
-									!effectiveAutoApprovalEnabled && "opacity-50 hover:opacity-50 cursor-not-allowed",
-								)}>
+								className="gap-1 px-2 py-1 text-base font-bold h-auto">
 								<ListChecks className="w-3.5 h-3.5" />
 								<span>{t("chat:autoApprove.all")}</span>
 							</Button>
@@ -255,11 +285,7 @@ export const AutoApproveDropdown = ({ disabled = false, triggerClassName = "" }:
 								size="sm"
 								aria-label={t("chat:autoApprove.selectNone")}
 								onClick={handleSelectNone}
-								disabled={!effectiveAutoApprovalEnabled}
-								className={cn(
-									"gap-1 px-2 py-1 text-base font-bold h-auto",
-									!effectiveAutoApprovalEnabled && "opacity-50 hover:opacity-50 cursor-not-allowed",
-								)}>
+								className="gap-1 px-2 py-1 text-base font-bold h-auto">
 								<LayoutList className="w-3.5 h-3.5" />
 								<span>{t("chat:autoApprove.none")}</span>
 							</Button>

@@ -7795,16 +7795,19 @@ ${protocolHint}
 	}
 
 	/**
-	 * Returns unchecked checklist items owned by this host. Foreign EXTRA/task
-	 * files (other conversations sharing the folder) and the `finished` archive
-	 * must not block completion. Light files live under EXTRA/task/<stem>/ of
-	 * an owned root checklist.
+	 * Returns unchecked EXTRA/task checklist items that block completion.
+	 * `forceContinueEnabled` (default true) scans every active EXTRA/task
+	 * Markdown file in the workspace. When disabled, only this host's owned
+	 * root checklist and its light files block. The `finished` archive never
+	 * blocks. Light files live under EXTRA/task/<stem>/ of a root checklist.
 	 */
 	async getIncompleteTaskProgressItems(): Promise<string[]> {
 		const taskDirectory = path.join(this.cwd, "EXTRA", "task")
 		const finishedTaskDirectory = path.join(taskDirectory, "finished")
 		const incompleteItems: string[] = []
-		const ownedLightDirectories = new Set<string>()
+		const lightDirectories = new Set<string>()
+		const forceContinueEnabled =
+			((await this.providerRef?.deref?.()?.getState?.())?.forceContinueEnabled as boolean | undefined) ?? true
 
 		const collectIncompleteLines = (entryPath: string, content: string): void => {
 			for (const line of content.split(/\r?\n/)) {
@@ -7833,7 +7836,13 @@ ${protocolHint}
 				if (!entry.isFile() || !entry.name.endsWith(".md")) continue
 				const content = await fsp.readFile(entryPath, "utf8")
 				const identity = this.getTaskProgressIdentity(content)
-				if (identity && !this.isOwnedTaskProgressIdentity(identity)) continue
+				if (
+					!forceContinueEnabled &&
+					identity &&
+					!this.isOwnedTaskProgressIdentity(identity)
+				) {
+					continue
+				}
 				collectIncompleteLines(entryPath, content)
 			}
 		}
@@ -7848,16 +7857,21 @@ ${protocolHint}
 
 		for (const entry of rootEntries) {
 			const entryPath = path.join(taskDirectory, entry.name)
-			if (entry.isDirectory()) continue
+			if (entry.isDirectory()) {
+				if (forceContinueEnabled && entryPath !== finishedTaskDirectory) {
+					lightDirectories.add(entryPath)
+				}
+				continue
+			}
 			if (!entry.isFile() || !entry.name.endsWith(".md")) continue
 			const content = await fsp.readFile(entryPath, "utf8")
 			const identity = this.getTaskProgressIdentity(content)
-			if (!this.matchesHostTaskProgressIdentity(identity)) continue
+			if (!forceContinueEnabled && !this.matchesHostTaskProgressIdentity(identity)) continue
 			collectIncompleteLines(entryPath, content)
-			ownedLightDirectories.add(path.join(taskDirectory, path.parse(entry.name).name))
+			lightDirectories.add(path.join(taskDirectory, path.parse(entry.name).name))
 		}
 
-		for (const lightDirectory of ownedLightDirectories) {
+		for (const lightDirectory of lightDirectories) {
 			await collectLightDirectory(lightDirectory)
 		}
 		return incompleteItems

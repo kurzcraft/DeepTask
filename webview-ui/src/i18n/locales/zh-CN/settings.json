@@ -248,6 +248,10 @@
 			"description": "在配置的超时时间后自动选择后续问题的第一个建议答案",
 			"timeoutLabel": "自动选择第一个答案前的等待时间"
 		},
+		"forceContinue": {
+			"label": "强制持续",
+			"description": "默认开启。开启后，任意 EXTRA/task 清单未完成时拒绝结案；关闭后，只拦截本对话自己未完成的 EXTRA/task 文件。"
+		},
 		"execute": {
 			"label": "执行",
 			"description": "自动执行白名单中的命令而无需批准",

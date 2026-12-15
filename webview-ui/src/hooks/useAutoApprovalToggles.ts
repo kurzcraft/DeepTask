@@ -16,6 +16,7 @@ export function useAutoApprovalToggles() {
 		alwaysAllowModeSwitch,
 		alwaysAllowProviderProfileSwitch, // kilocode_change
 		alwaysAllowFollowupQuestions,
+		forceContinueEnabled, // kilocode_change: force-continue completion gate
 		agentSubagentDispatchEnabled, // kilocode_change: parallel subagents
 		agentWorkspaceManagementEnabled, // kilocode_change: parallel workspaces
 	} = useExtensionState()
@@ -33,6 +34,7 @@ export function useAutoApprovalToggles() {
 			alwaysAllowModeSwitch,
 			alwaysAllowProviderProfileSwitch, // kilocode_change
 			alwaysAllowFollowupQuestions,
+			forceContinueEnabled, // kilocode_change: force-continue completion gate
 			agentSubagentDispatchEnabled, // kilocode_change: parallel subagents
 			agentWorkspaceManagementEnabled, // kilocode_change: parallel workspaces
 		}),
@@ -46,6 +48,7 @@ export function useAutoApprovalToggles() {
 			alwaysAllowModeSwitch,
 			alwaysAllowProviderProfileSwitch, // kilocode_change
 			alwaysAllowFollowupQuestions,
+			forceContinueEnabled, // kilocode_change: force-continue completion gate
 			agentSubagentDispatchEnabled, // kilocode_change: parallel subagents
 			agentWorkspaceManagementEnabled, // kilocode_change: parallel workspaces
 		],

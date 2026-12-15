@@ -5263,10 +5263,52 @@ describe("task progress completion barrier", () => {
 		const task = Object.create(Task.prototype) as Task
 		Object.defineProperty(task, "workspacePath", { value: "/workspace" })
 		Object.defineProperty(task, "taskId", { value: "task-1" })
+		Object.defineProperty(task, "providerRef", {
+			value: { deref: () => ({ getState: async () => ({ forceContinueEnabled: false }) }) },
+		})
 
 		await expect(task.getIncompleteTaskProgressItems()).resolves.toEqual([
 			"release.md: publish release",
 			"release/validation.md: run VSCodium validation",
+		])
+	})
+
+	it("scans every active EXTRA/task file when force continue is enabled", async () => {
+		const taskDirectory = "/workspace/EXTRA/task"
+		vi.mocked(fs.readdir).mockImplementation(async (directory) => {
+			if (directory === taskDirectory) {
+				return [
+					{ name: "release.md", isDirectory: () => false, isFile: () => true },
+					{ name: "foreign.md", isDirectory: () => false, isFile: () => true },
+					{ name: "finished", isDirectory: () => true, isFile: () => false },
+				] as any
+			}
+			if (directory === path.join(taskDirectory, "finished")) {
+				throw new Error("The archive directory must not be scanned")
+			}
+			return [] as any
+		})
+		vi.mocked(fs.readFile).mockImplementation(async (filePath) => {
+			const target = String(filePath)
+			if (target === path.join(taskDirectory, "release.md")) {
+				return "<!-- deeptask-task-id:task-1 -->\n- [ ] publish release\n"
+			}
+			if (target === path.join(taskDirectory, "foreign.md")) {
+				return "<!-- deeptask-task-id:other-host -->\n- [ ] another conversation\n"
+			}
+			throw new Error(`unexpected read: ${target}`)
+		})
+
+		const task = Object.create(Task.prototype) as Task
+		Object.defineProperty(task, "workspacePath", { value: "/workspace" })
+		Object.defineProperty(task, "taskId", { value: "task-1" })
+		Object.defineProperty(task, "providerRef", {
+			value: { deref: () => ({ getState: async () => ({ forceContinueEnabled: true }) }) },
+		})
+
+		await expect(task.getIncompleteTaskProgressItems()).resolves.toEqual([
+			"release.md: publish release",
+			"foreign.md: another conversation",
 		])
 	})
 
@@ -5323,6 +5365,9 @@ describe("task progress completion barrier", () => {
 		const task = Object.create(Task.prototype) as Task
 		Object.defineProperty(task, "workspacePath", { value: "/workspace" })
 		Object.defineProperty(task, "taskId", { value: "task-1" })
+		Object.defineProperty(task, "providerRef", {
+			value: { deref: () => ({ getState: async () => ({ forceContinueEnabled: false }) }) },
+		})
 
 		await expect(task.getIncompleteTaskProgressItems()).resolves.toEqual([
 			"task-task-1.md: generated current work",
@@ -5515,6 +5560,9 @@ describe("task progress completion barrier", () => {
 		const task = Object.create(Task.prototype) as Task
 		Object.defineProperty(task, "workspacePath", { value: "/workspace" })
 		Object.defineProperty(task, "taskId", { value: "01a1906a-host" })
+		Object.defineProperty(task, "providerRef", {
+			value: { deref: () => ({ getState: async () => ({ forceContinueEnabled: false }) }) },
+		})
 
 		await expect(task.getIncompleteTaskProgressItems()).resolves.toEqual([
 			"OCCUPANCY_COMPLETION_CWD.md: completion gate",

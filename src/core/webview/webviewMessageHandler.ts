@@ -3118,7 +3118,7 @@ export const webviewMessageHandler = async (
 		// kilocode_change end
 
 		case "setReasoningBlockCollapsed":
-			await updateGlobalState("reasoningBlockCollapsed", message.bool ?? true)
+			await updateGlobalState("reasoningBlockCollapsed", message.bool ?? false)
 			// No need to call postStateToWebview here as the UI already updated optimistically
 			break
 		case "setHistoryPreviewCollapsed":

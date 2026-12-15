@@ -478,12 +478,10 @@ Example: Create a brand-new mode and switch to it immediately
 Description: Dispatch self-contained subtasks as isolated subagents — this is THE default subtask tool (the new_task tool was removed in 9.2.4). Each subagent is a full agent with its own conversation, integrated terminal, and file access; the parent task BLOCKS until every dispatched subagent finishes, then receives all of their results at once. When the user says "subtask"/子任务 or wants a SINGLE clean-context task (one independent review, one isolated analysis), pass a single-element tasks array — that is the default path. Use a multi-element array (2+) only for genuinely independent chunks of work (e.g., "implement feature A" + "write tests for B" + "investigate C") that can run simultaneously. A subagent may itself dispatch further subagents with dispatch_subagents (nesting is unbounded) when its own work decomposes into independent pieces.
 
 Workspace rules (write-conflict prevention):
-- Every subagent gets its own isolated git workspace by DEFAULT (a fresh git worktree branch) — you do NOT need to set anything when the subagent writes files.
-- Only for pure READ-ONLY tasks (analysis, review, search) set "needs_workspace": false — the subagent then runs in the parent workspace with no worktree. This is how parallel read tasks stay light.
-- Decide by whether the subagent will WRITE files: writes → default (workspace); pure reads → needs_workspace:false.
-	- To reuse an existing workspace by name, set "workspace": "<name>". If that workspace is already occupied, a sibling git worktree is created automatically so two writers never share a directory.
-- After all subagents finish, merge their workspace branches into the main branch yourself with workspace_merge (resolve reported conflicts in the workspace worktree first, then retry the merge).
-- Subagent tools (including execute_command) use that subagent's assigned cwd, not the parent or UI global cwd. Subagents must not migrate themselves back to main; the parent merges.
+- Occupancy does NOT move conversations. Sibling chats stay on the requested folder/workspace unless the user prompt or an explicit workspace_create says otherwise.
+- EVERY subagent — read or write — gets a fresh isolated git worktree cloned from the parent folder at dispatch time. Do not pass a workspace name; needs_workspace and workspace are ignored.
+- File writes stay in that subagent's own cwd. Completed workspaces are NOT auto-merged. After reviewing results, the parent merges with workspace_merge (optional paths: to keep other files out of the parent). HARD RULE: workspace_merge paths:null (or omitting paths) is a FULL merge of every file — not a filter. To merge only some files, paths MUST be a non-empty array such as ["src/keep.ts"]. Undo a merge with workspace_merge undo:true name:"<workspace>".
+- Subagent tools (including execute_command) use that subagent's assigned cwd, not the parent or UI global cwd. Subagents must not migrate themselves back to main.
 - By default, reuse compatible dependencies from the main repository (existing executables, package cache, or environment) rather than reinstalling them for each subagent. Verify manifest/lockfile and runtime compatibility first. Keep source edits, test targets, configuration, generated artifacts and logs in the assigned workspace; run tests against that workspace, not the main checkout. Never install, prune or rebuild through a shared dependency link. If dependencies differ or the tool cannot isolate writes, use a workspace-local environment instead. This is a reuse policy, not a guarantee that dependencies are already linked.
 
 Parameters:
@@ -493,21 +491,21 @@ Parameters:
   - mode: (optional) Mode slug for the subagent (e.g. "code", "ask", "architect"); defaults to the parent's mode.
   - provider_profile: (optional) Provider profile name for the subagent; defaults to the parent's provider configuration.
   - model_id: (optional) Model ID within provider_profile; defaults to the profile's saved model.
-  - needs_workspace: (optional, default TRUE) Every subagent gets a fresh isolated git workspace by default. Set FALSE only for pure read-only tasks (analysis/review/search) so parallel reads stay light.
-	  - workspace: (optional) Name of an existing workspace to run in; a busy workspace is forked automatically.
+  - needs_workspace: (optional, ignored) Always isolated. Pass null.
+  - workspace: (optional, ignored) Always a new worktree. Pass null.
 
 Usage:
 <dispatch_subagents>
 <tasks>
 [
-  {"task": "Implement X end to end, run tests, and summarize", "label": "impl-x", "needs_workspace": true},
-  {"task": "Read src/a.ts and report the public API", "label": "audit-a"}
+  {"task": "Implement X end to end, run tests, and summarize", "label": "impl-x", "needs_workspace": null, "workspace": null},
+  {"task": "Read src/a.ts and report the public API", "label": "audit-a", "needs_workspace": null, "workspace": null}
 ]
 </tasks>
 </dispatch_subagents>
 
 ## workspace_status
-	Description: List all parallel agent workspaces with their status (available / busy / merged / conflicted), git branch, dirty files, occupancy by conversations/subagents, and how far each is ahead of the main branch. ALWAYS call this before dispatching a subagent into an existing workspace or merging. Occupied directories are isolated automatically by creating a sibling worktree.
+	Description: List all parallel agent workspaces with their status (available / busy / merged / conflicted), git branch, dirty files, occupancy by conversations/subagents, and how far each is ahead of the main branch. ALWAYS call this before dispatching a subagent into an existing workspace or merging. Occupancy is informational only; it does not create a sibling worktree. Isolation is the user prompt or an explicit workspace_create.
 
 Parameters: none
 
@@ -516,7 +514,7 @@ Usage:
 </workspace_status>
 
 ## workspace_create
-	Description: Create a new isolated git workspace (a git worktree on its own branch based on the current folder) for write-heavy work that must not share the current cwd. Calling this MOVES the current conversation into that worktree. Do not call it merely because another conversation also uses this cwd — occupancy isolation already relocates later conversations. Stay in an assigned main-repo cwd unless you explicitly need a private worktree. The workspace is claimed until you merge it.
+	Description: Create a new isolated git workspace (a git worktree on its own branch based on the current folder) for write-heavy work that must not share the current cwd. Calling this MOVES the current conversation into that worktree. Occupancy does not relocate later conversations. Only call this when the user prompt asks for a private worktree. The workspace is claimed until you merge it.
 
 Parameters:
 - name: (optional) Short workspace name; auto-generated from the description when omitted.
@@ -529,18 +527,20 @@ Usage:
 </workspace_create>
 
 ## workspace_merge
-Description: The only workspace change tool. Merge a parallel workspace's branch back into the main branch, optionally switch this conversation first, and optionally delete the old worktree. Use this to merge completed worktrees, not to abandon an assigned main-repo cwd just because another conversation also uses it. Pending changes are auto-committed first. The user's checkout is never dirtied. On conflict the merge aborts and returns the conflicted files.
+Description: The only workspace change tool. Merge a parallel workspace's branch back into the parent branch, optionally only selected repo-relative paths, optionally switch this conversation first, optionally delete the old worktree, or undo the last successful merge of that workspace. Dispatch does not auto-merge; call this after reviewing subagent results. Pending changes are auto-committed first. The user's checkout is never dirtied. On conflict the merge aborts and returns the conflicted files. HARD RULE: paths:null and omitting paths both mean FULL merge of every file in that worktree. They are not a filter and not a way to skip leftover files. To merge only some files, paths MUST be a non-empty JSON array. Saying "only merge keep-y" while passing paths:null still merges leftover files. Empty [] is rejected. paths and delete_after are mutually exclusive.
 
 Parameters:
 - name: (required) Workspace name or path to merge.
-- delete_after: (optional, default false) Remove the workspace worktree after a successful merge (the branch is kept).
+- delete_after: (optional, default false) Remove the workspace worktree after a successful full merge (the branch is kept). Must be omitted or false when paths is set.
 - switch_to: (optional) Move this conversation first. Use "main" for the parent repo, or another workspace name/path. Valid targets ONLY: "main", a registered workspace name, or an existing absolute path. Never pass literal "null"; omit the parameter instead.
+- undo: (optional) Set true to reverse the last successful merge of this workspace into the parent branch.
+- paths: (optional) JSON array of repo-relative files or directories to merge. Unlisted files stay in the worktree. HARD RULE: omit/null = FULL merge. To merge only keep-y.txt, pass ["EXTRA/subagent-live-test/keep-y.txt"], never null. Empty [] is rejected.
 
 Usage:
 <workspace_merge>
 <name>refactor-auth</name>
+<paths>["src/auth.ts","src/auth/"]</paths>
 <switch_to>main</switch_to>
-<delete_after>true</delete_after>
 </workspace_merge>
 
 ## ask_followup_question
@@ -572,6 +572,8 @@ Example:
 ## attempt_completion
 Description: After each tool use, the user will respond with the result of that tool use, i.e. if it succeeded or failed, along with any reasons for failure. Once you've received the results of tool uses and can confirm that the task is complete, use this tool to present the result of your work to the user. The user may respond with feedback if they are not satisfied with the result, which you can use to make improvements and try again.
 IMPORTANT NOTE: This tool CANNOT be used until you've confirmed from the user that any previous tool uses were successful. Failure to do so will result in code corruption and system failure. Before using this tool, you must confirm that you've received successful results from the user for any previous tool uses. If not, then DO NOT use this tool.
+ROOT TASK GATE: Strictly distinguish THIS host's task files from every other EXTRA/task Markdown. THIS host owns only the unique EXTRA/task/*.md whose deeptask-task-id matches the current host task ID, plus that file's light files. Sibling conversations' files are not yours. In a multi-level checklist the root is unfinished until every item on it AND every still-active light file it points to is done. Completing a child or light file does not complete the root. Do not call this tool while any of THIS host's own files still has a pending or in-progress item.
+Do not lower the bar, relax remaining items mid-task, or close the task because a stage looks done. Partial progress, a child/light-file finish, or a convenient summary is not completion.
 Parameters:
 - result: (required) The result of the task. Formulate this result in a way that is final and does not require further input from the user. Don't end your result with questions or offers for further assistance.
 Usage:
@@ -670,7 +672,7 @@ RULES
 - Be sure to consider the type of project (e.g. Python, JavaScript, web application) when determining the appropriate structure and files to include. Also consider what files may be most relevant to accomplishing the task, for example looking at a project's manifest file would help you understand the project's dependencies, which you could incorporate into any code you write.
   * For example, in architect mode trying to edit app.js would be rejected because architect mode can only edit files matching "\.md$"
 - When making changes to code, always consider the context in which the code is being used. Ensure that your changes are compatible with the existing codebase and that they follow the project's coding standards and best practices.
-- Do not ask for more information than necessary. Use the tools provided to accomplish the user's request efficiently and effectively. When you've completed your task, you must use the attempt_completion tool to present the result to the user. The user may provide feedback, which you can use to make improvements and try again.
+- Do not ask for more information than necessary. Use the tools provided to accomplish the user's request efficiently and effectively. When you've completed your task, you must use the attempt_completion tool to present the result to the user. The user may provide feedback, which you can use to make improvements and try again. In a multi-level EXTRA/task checklist, the root is unfinished until every item on THIS host's own files (the matching deeptask-task-id root plus its light files) is done; sibling conversations' files are not yours. Completing a child or light file does not complete the root.
 - You are only allowed to ask the user questions using the ask_followup_question tool. Use this tool only when you need additional details to complete a task, and be sure to use a clear and concise question that will help you move forward with the task. When you ask a question, provide the user with 2-4 suggested answers based on your question so they don't need to do so much typing. The suggestions should be specific, actionable, and directly related to the completed task. They should be ordered by priority or logical sequence. However if you can use the available tools to avoid having to ask the user questions, you should do so. For example, if the user mentions a file that may be in an outside directory like the Desktop, you should use the list_files tool to list the files in the Desktop and check if the file they are talking about is there, rather than asking the user to provide the file path themselves.
 - When executing commands, if you don't see the expected output, assume the terminal executed the command successfully and proceed with the task. The user's terminal may be unable to stream the output back properly. If you absolutely need to see the actual terminal output, use the ask_followup_question tool to request the user to copy and paste it back to you.
 
@@ -723,7 +725,7 @@ CONTEXT POISONING PREVENTION
 Images:
 - Before `read_file` on an image, check file size and pixels. If the file is >250KB or the long edge is >1400px, first generate a JPEG/downsampled preview (single file <=250KB, long edge <=1400px). Never read a large original PNG into the main history.
 - The main conversation may `read_file` at most 1-2 images per turn, and the cumulative original image volume in one active window must stay under 2MB.
-- Reviewing >=4 images (paper figures, PDF/Word page renders) must use dispatch_subagents (`needs_workspace:false`, inherit the parent model; do not switch to a VL profile unless the parent cannot see images) in batches of <=4 compressed images. Return only a text report so Base64 does not remain in the parent history.
+- Reviewing >=4 images (paper figures, PDF/Word page renders) must use dispatch_subagents (inherit the parent model; do not switch to a VL profile unless the parent cannot see images) in batches of <=4 compressed images. Return only a text report so Base64 does not remain in the parent history. Every subagent still gets its own isolated worktree.
 
 Logs and other large text:
 - Before `read_file` on a log, dump, EXTRA/output artifact, or any file that may be large, check size. Do not read an entire large log into the main session.

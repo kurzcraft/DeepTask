@@ -1,5 +1,20 @@
 # Deeptask 9.5.2
 
+## Auto-approve chips stay in sync; Force Continue is default on
+
+Settings and Chat auto-approve chips persist immediately via `updateSettings`. Settings no longer marks the form dirty on a chip click, so the two pages stay in sync and a click cannot freeze.
+
+New auto-approve item Force Continue (强制持续), default on:
+
+- Enabled: refuse `attempt_completion` while any active EXTRA/task checklist is still open.
+- Disabled: only this host's owned root plus its light files can block; sibling conversations' files do not.
+- Completing a child or light file does not complete the root.
+- After the prior checklist is archived, a later request in the same conversation still uses the current host task ID as the new file's marker.
+- Prompts forbid lowering the bar, relaxing remaining items, or closing because a stage looks done.
+- Reasoning blocks default expanded (`reasoningBlockCollapsed=false`).
+
+Falsification: toggling Write in Settings still leaves Chat stale; Force Continue is missing or default off; enabled still lets a sibling unfinished file finish; disabled still scans every EXTRA/task file; a child `[x]` still lets the parent complete; an archived conversation invents a new instance ID; reasoning starts collapsed.
+
 ## Cancel does not inject into a sibling cwd
 
 Cancelling Scientist while RSI was stack-top used to skip clearing inherited `abort` on the restored instance (`getCurrentTask()` was the sibling, or `getFocusedChatTask()` still pointed at the aborted predecessor). `ask()` then threw "aborted", and the host rebound the window cwd / resent the last user turn into RSI.
