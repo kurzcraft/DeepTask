@@ -1817,6 +1817,42 @@ describe("summarizeConversation", () => {
 		expect(result.newContextTokens!).toBeGreaterThan(0)
 	})
 
+	it("does not skip condensation when reconstructed tiktoken is below the provider baseline", async () => {
+		const discardedBlob = "discarded ".repeat(20_000)
+		const messages: ApiMessage[] = [
+			{ role: "user", content: "Initial task", ts: 1 },
+			{ role: "assistant", content: discardedBlob, ts: 2 },
+			{ role: "user", content: "Continue", ts: 3 },
+			{ role: "assistant", content: "Working", ts: 4 },
+			{ role: "user", content: "Keep going", ts: 5 },
+			{ role: "assistant", content: "Keep tail", ts: 6 },
+			{ role: "user", content: "Newest instruction", ts: 7 },
+		]
+		const prevContextTokens = 255_150
+		mockApiHandler.countTokens = vi.fn().mockImplementation((content: Anthropic.Messages.ContentBlockParam[]) => {
+			const serialized = JSON.stringify(content ?? "")
+			return Promise.resolve(
+				serialized.includes("This is a summary") || serialized.includes("Background context only")
+					? 160_601
+					: 80_000,
+			)
+		}) as any
+
+		const result = await summarizeConversation(
+			messages,
+			mockApiHandler,
+			defaultSystemPrompt,
+			taskId,
+			prevContextTokens,
+		)
+
+		expect(result.error).toBeUndefined()
+		expect(result.summary).toBeTruthy()
+		expect(result.newContextTokens).toBeDefined()
+		expect(result.newContextTokens!).toBeLessThan(prevContextTokens)
+		expect(result.newContextTokens!).toBeGreaterThan(0)
+	})
+
 	it("should return error when not enough messages to summarize", async () => {
 		const messages: ApiMessage[] = [{ role: "user", content: "Hello", ts: 1 }]
 

@@ -1335,12 +1335,12 @@ export async function summarizeConversation(
 	newMessages.splice(storageInsertIndex, 0, summaryMessage)
 	// kilocode_change end
 
-	// Growth must be judged on one tokenizer. prevContextTokens is the last
-	// provider usage (tokensIn+tokensOut); tiktoken(system+keep)*1.5 is a
-	// different scale and false-skipped real condensations (field 2026-12-16:
-	// 274962 → 1440114). Count the pre-condense effective history and the
-	// post-reshape next request with the same counter, then scale the stored
-	// newContextTokens back onto the provider-reported baseline.
+	// Growth must be judged against the real last request, not an undersized
+	// reconstruction. prevContextTokens is provider usage (tokensIn+tokensOut);
+	// tiktoken of sanitized/reshaped history can be much smaller, so
+	// nextEstimate >= previousEstimate false-skipped a shrink (field 2026-12-16:
+	// 255150 → 160601). Use the larger of the two as the baseline, then scale
+	// stored newContextTokens onto that same denominator.
 	const previousRequestMessages = reshapeCondensedApiHistory(getMessagesSinceLastSummary(sourceMessages))
 	const nextRequestMessages = reshapeCondensedApiHistory(
 		getMessagesSinceLastSummary(getEffectiveApiHistory(newMessages, useNativeTools)),
@@ -1349,16 +1349,17 @@ export async function summarizeConversation(
 		countApiMessagesTokens(apiHandler, systemPrompt, previousRequestMessages),
 		countApiMessagesTokens(apiHandler, systemPrompt, nextRequestMessages),
 	])
-	if (previousEstimate > 0 && nextEstimate >= previousEstimate) {
+	const previousBaseline = Math.max(previousEstimate, prevContextTokens)
+	if (previousBaseline > 0 && nextEstimate >= previousBaseline) {
 		const error = t("common:errors.condense_context_grew", {
-			prevContextTokens,
+			prevContextTokens: previousBaseline,
 			newContextTokens: nextEstimate,
 		})
 		return { ...response, cost, error }
 	}
 	const newContextTokens =
-		previousEstimate > 0
-			? Math.max(1, Math.round((prevContextTokens * nextEstimate) / previousEstimate))
+		previousBaseline > 0
+			? Math.max(1, Math.round((prevContextTokens * nextEstimate) / previousBaseline))
 			: Math.max(1, nextEstimate)
 	return { messages: newMessages, summary, cost, newContextTokens, condenseId }
 }

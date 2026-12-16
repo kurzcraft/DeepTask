@@ -12,14 +12,14 @@ Gemini 4 and similar non-official-harness models sometimes copy the previous too
 
 Falsification: a leaked `[Tool result for write_to_file]: {...}` still paints in chat; a 15s condense still copies that dump into Continuity anchor.
 
-## Judge condensation growth on one tokenizer
+## Judge condensation growth against the real last request
 
-`prevContextTokens` is the last provider usage (`tokensIn+tokensOut`). Comparing it to `tiktoken(system+keep)*1.5` mixed two scales and false-skipped real condensations (field 2026-12-16: 274962 → 1440114).
+`prevContextTokens` is provider usage (`tokensIn+tokensOut`). A reconstructed tiktoken count of sanitized/reshaped history can be much smaller, so `nextEstimate >= previousEstimate` false-skipped a shrink (field 2026-12-16: 255150 → 160601).
 
 9.5.3:
 
-- Count the pre-condense effective history and the post-reshape next request with the same tokenizer.
-- Skip only when that next request is not smaller.
-- Scale stored `newContextTokens` onto the provider-reported baseline.
+- Use `max(previousEstimate, prevContextTokens)` as the growth baseline.
+- Skip only when the next request is not smaller than that baseline.
+- Scale stored `newContextTokens` onto the same denominator.
 
-Falsification: a keep-tail whose tiktoken estimate exceeds the provider baseline still skips condensation.
+Falsification: 160601 still skips against a 255150 provider baseline; a keep-tail whose tiktoken estimate exceeds the provider baseline still skips condensation.
