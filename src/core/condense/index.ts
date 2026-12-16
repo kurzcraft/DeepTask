@@ -64,6 +64,106 @@ function hasToolUseBlocks(message: ApiMessage): boolean {
 	return getToolUseBlocks(message).length > 0
 }
 
+// Enumerable so object-spread sanitizers keep the index. Never persisted:
+// summarizeConversation writes tags onto the original `messages` array, not
+// these local copies. A Symbol was dropped by `{...message}` after flatten.
+const CONDENSE_STORAGE_INDEX = "_dtCondenseStorageIndex"
+
+function getCondenseStorageIndex(message: ApiMessage): number {
+	const value = (message as ApiMessage & { [CONDENSE_STORAGE_INDEX]?: unknown })[CONDENSE_STORAGE_INDEX]
+	return typeof value === "number" && value >= 0 ? value : -1
+}
+
+function attachCondenseStorageIndex(message: ApiMessage, index: number): ApiMessage {
+	return Object.assign({}, message, { [CONDENSE_STORAGE_INDEX]: index })
+}
+
+function getToolResultContentText(block: Anthropic.ToolResultBlockParam): string {
+	if (typeof block.content === "string") {
+		return block.content
+	}
+	if (!Array.isArray(block.content)) {
+		return block.content == null ? "" : JSON.stringify(block.content)
+	}
+	return block.content.map((item) => (item.type === "text" ? item.text || "" : "")).join("\n")
+}
+
+function withToolResultContentText(
+	block: Anthropic.ToolResultBlockParam,
+	text: string,
+): Anthropic.ToolResultBlockParam {
+	if (typeof block.content === "string" || !Array.isArray(block.content)) {
+		return { ...block, content: text }
+	}
+	const otherBlocks = block.content.filter((item) => item.type !== "text")
+	return {
+		...block,
+		content: [{ type: "text" as const, text }, ...otherBlocks],
+	}
+}
+
+function truncateToolResultText(text: string, maxChars: number): string {
+	if (text.length <= maxChars) {
+		return text
+	}
+	return `${text.slice(0, maxChars)}\n[Truncated stale tool result]`
+}
+
+/** Keep the newest tool_result nearly intact; older dumps caused 32k→200k rebound. */
+export const KEEP_RECENT_TOOL_RESULTS = 2
+export const MOST_RECENT_TOOL_RESULT_MAX_CHARS = 24_000
+export const RECENT_TOOL_RESULT_MAX_CHARS = 8_000
+export const STALE_TOOL_RESULT_MAX_CHARS = 500
+
+/**
+ * Request-time compaction of tool_result bodies. Storage is unchanged.
+ * After a successful condense the next call is ~32k, then raw tool dumps
+ * restack to the 200k limit in ~30 turns (field 2026-12-16: 56 results /
+ * 416k chars since the last summary). Cap everything except the newest
+ * one or two results so later requests stay well under the window.
+ */
+export function compactStaleToolResults(messages: ApiMessage[]): ApiMessage[] {
+	const toolResultIndexes: number[] = []
+	for (let index = 0; index < messages.length; index++) {
+		if (hasToolResultBlocks(messages[index])) {
+			toolResultIndexes.push(index)
+		}
+	}
+	if (toolResultIndexes.length === 0) {
+		return messages
+	}
+
+	const mostRecentIndex = toolResultIndexes[toolResultIndexes.length - 1]
+	const recentIndex = toolResultIndexes.length >= KEEP_RECENT_TOOL_RESULTS
+		? toolResultIndexes[toolResultIndexes.length - 2]
+		: -1
+
+	return messages.map((message, index) => {
+		if (!hasToolResultBlocks(message) || !isContentBlockArray(message.content)) {
+			return message
+		}
+		const maxChars =
+			index === mostRecentIndex
+				? MOST_RECENT_TOOL_RESULT_MAX_CHARS
+				: index === recentIndex
+					? RECENT_TOOL_RESULT_MAX_CHARS
+					: STALE_TOOL_RESULT_MAX_CHARS
+		let changed = false
+		const content = message.content.map((block) => {
+			if (block.type !== "tool_result") {
+				return block
+			}
+			const text = getToolResultContentText(block)
+			if (text.length <= maxChars) {
+				return block
+			}
+			changed = true
+			return withToolResultContentText(block, truncateToolResultText(text, maxChars))
+		})
+		return changed ? { ...message, content } : message
+	})
+}
+
 export function sanitizeNativeToolHistory(messages: ApiMessage[]): ApiMessage[] {
 	const sanitized: ApiMessage[] = []
 
@@ -1090,21 +1190,17 @@ export async function summarizeConversation(
 	)
 
 	// Condensing must summarize the same effective history that the next model
-	// request will see. Preserve each effective turn's canonical storage index on
-	// a local symbol before request sanitizers clone or remove messages. This keeps
-	// provider projection and persistent storage independent without relying on
-	// object identity, timestamps, or provider-visible metadata.
+	// request will see. Stamp each stored turn's index onto a local enumerable
+	// copy BEFORE flatten/sanitize clone messages. A Symbol + post-flatten Map
+	// lookup missed flattened summaries (object identity changed) and then
+	// `{...message}` dropped the non-enumerable Symbol, so old summaries were
+	// never tagged (field 2026-12-16: 13 live summaries, 0 parents on them).
 	// kilocode_change start
-	const storageIndex = Symbol("condenseStorageIndex")
-	type IndexedApiMessage = ApiMessage & { [storageIndex]: number }
-	const storageIndices = new Map(messages.map((message, index) => [message, index]))
-	const effectiveSourceMessages = getEffectiveApiHistory(messages).map((message) => ({
-		...message,
-		[storageIndex]: storageIndices.get(message) ?? -1,
-	})) as IndexedApiMessage[]
+	const indexedMessages = messages.map((message, index) => attachCondenseStorageIndex(message, index))
+	const effectiveSourceMessages = getEffectiveApiHistory(indexedMessages)
 	const sourceMessages = sanitizeMessagesForCondensing(
 		useNativeTools ? sanitizeNativeToolHistory(effectiveSourceMessages) : effectiveSourceMessages,
-	) as IndexedApiMessage[]
+	)
 	// kilocode_change end
 	const response: SummarizeResponse = { messages, cost: 0, summary: "" }
 
@@ -1320,7 +1416,7 @@ export async function summarizeConversation(
 	const newlyCondensedStorageIndices = new Set(
 		sourceMessages
 			.slice(1, keepStartIndex)
-			.map((message) => message[storageIndex])
+			.map((message) => getCondenseStorageIndex(message))
 			.filter((index) => index >= 0),
 	)
 	const newMessages = messages.map((message, index) =>
@@ -1329,7 +1425,7 @@ export async function summarizeConversation(
 			: message,
 	)
 
-	const firstKeptStorageIndex = sourceMessages[keepStartIndex]?.[storageIndex]
+	const firstKeptStorageIndex = getCondenseStorageIndex(sourceMessages[keepStartIndex] ?? ({} as ApiMessage))
 	const storageInsertIndex =
 		firstKeptStorageIndex !== undefined && firstKeptStorageIndex >= 0 ? firstKeptStorageIndex : newMessages.length
 	newMessages.splice(storageInsertIndex, 0, summaryMessage)
@@ -1453,13 +1549,14 @@ function stripAbsorbedKeepWindowUserMessage(message: ApiMessage, hostState: stri
 }
 
 export function reshapeCondensedApiHistory(messages: ApiMessage[]): ApiMessage[] {
-	const summaryIndex = messages.findIndex((message) => message.isSummary)
+	const compacted = compactStaleToolResults(messages)
+	const summaryIndex = compacted.findIndex((message) => message.isSummary)
 	if (summaryIndex === -1) {
-		return messages
+		return compacted
 	}
 
 	let hostState = ""
-	for (const message of messages) {
+	for (const message of compacted) {
 		if (!message.isSummary) {
 			continue
 		}
@@ -1470,9 +1567,9 @@ export function reshapeCondensedApiHistory(messages: ApiMessage[]): ApiMessage[]
 	}
 
 	const originalFirstText =
-		messages[0]?.role === "user" && !messages[0].isSummary ? getApiMessageText(messages[0]) : ""
+		compacted[0]?.role === "user" && !compacted[0].isSummary ? getApiMessageText(compacted[0]) : ""
 
-	const next = messages.map((message, index) => {
+	const next = compacted.map((message, index) => {
 		if (index === 0 && message.role === "user" && !message.isSummary) {
 			return { ...message, content: CONDENSED_BACKGROUND_STUB }
 		}
