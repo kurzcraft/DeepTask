@@ -1027,6 +1027,28 @@ function flattenSummaryMessage(message: ApiMessage): ApiMessage {
 }
 // kilocode_change end
 
+function flattenApiMessagesForTokenCount(messages: ApiMessage[]): Anthropic.Messages.ContentBlockParam[] {
+	return messages.flatMap((message) =>
+		typeof message.content === "string"
+			? [{ text: message.content, type: "text" as const }]
+			: Array.isArray(message.content)
+				? message.content
+				: [],
+	)
+}
+
+async function countApiMessagesTokens(
+	apiHandler: ApiHandler,
+	systemPrompt: string,
+	messages: ApiMessage[],
+): Promise<number> {
+	const blocks = flattenApiMessagesForTokenCount([{ role: "user", content: systemPrompt }, ...messages])
+	if (blocks.length === 0) {
+		return 0
+	}
+	return apiHandler.countTokens(blocks)
+}
+
 function buildCondenseCompletionPrompt(systemPrompt: string, messages: Anthropic.Messages.MessageParam[]): string {
 	const conversation = messages
 		.map((message) => `${message.role.toUpperCase()}:\n${stringifyCondenseContent(message.content)}`)
@@ -1195,7 +1217,6 @@ export async function summarizeConversation(
 
 	let summary = ""
 	let cost = 0
-	let outputTokens = 0
 
 	try {
 		const collectProviderSummary = async () => {
@@ -1213,7 +1234,6 @@ export async function summarizeConversation(
 					streamedSummary += chunk.text
 				} else if (chunk.type === "usage") {
 					cost = chunk.totalCost ?? 0
-					outputTokens = chunk.outputTokens ?? 0
 				}
 			}
 			return streamedSummary
@@ -1315,24 +1335,31 @@ export async function summarizeConversation(
 	newMessages.splice(storageInsertIndex, 0, summaryMessage)
 	// kilocode_change end
 
-	// Count the tokens in the context for the next API request
-	// We only estimate the tokens in summaryMesage if outputTokens is 0, otherwise we use outputTokens
-	const systemPromptMessage: ApiMessage = { role: "user", content: systemPrompt }
-
-	const contextMessages = outputTokens
-		? [systemPromptMessage, ...keepMessages]
-		: [systemPromptMessage, summaryMessage, ...keepMessages]
-
-	const contextBlocks = contextMessages.flatMap((message) =>
-		typeof message.content === "string" ? [{ text: message.content, type: "text" as const }] : message.content,
+	// Growth must be judged on one tokenizer. prevContextTokens is the last
+	// provider usage (tokensIn+tokensOut); tiktoken(system+keep)*1.5 is a
+	// different scale and false-skipped real condensations (field 2026-12-16:
+	// 274962 → 1440114). Count the pre-condense effective history and the
+	// post-reshape next request with the same counter, then scale the stored
+	// newContextTokens back onto the provider-reported baseline.
+	const previousRequestMessages = reshapeCondensedApiHistory(getMessagesSinceLastSummary(sourceMessages))
+	const nextRequestMessages = reshapeCondensedApiHistory(
+		getMessagesSinceLastSummary(getEffectiveApiHistory(newMessages, useNativeTools)),
 	)
-
-	const newContextTokens = outputTokens + (await apiHandler.countTokens(contextBlocks))
-	if (newContextTokens >= prevContextTokens) {
-		// kilocode_change add numbers
-		const error = t("common:errors.condense_context_grew", { prevContextTokens, newContextTokens })
+	const [previousEstimate, nextEstimate] = await Promise.all([
+		countApiMessagesTokens(apiHandler, systemPrompt, previousRequestMessages),
+		countApiMessagesTokens(apiHandler, systemPrompt, nextRequestMessages),
+	])
+	if (previousEstimate > 0 && nextEstimate >= previousEstimate) {
+		const error = t("common:errors.condense_context_grew", {
+			prevContextTokens,
+			newContextTokens: nextEstimate,
+		})
 		return { ...response, cost, error }
 	}
+	const newContextTokens =
+		previousEstimate > 0
+			? Math.max(1, Math.round((prevContextTokens * nextEstimate) / previousEstimate))
+			: Math.max(1, nextEstimate)
 	return { messages: newMessages, summary, cost, newContextTokens, condenseId }
 }
 

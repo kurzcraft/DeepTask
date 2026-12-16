@@ -360,7 +360,8 @@ with ZipFile(vsix) as z:
     ), hero_url
     assert 'https://github.com/kurzcraft/DeepTask' in readme, 'Marketplace README missing current GitHub repository'
     assert 'style=for-the-badge&logo=github' in readme, 'Marketplace README missing prominent GitHub action'
-    assert '把跨小时、跨会话、持续变化的软件任务真正做完' in readme, 'Marketplace README missing long-task value proposition'
+    assert '把跨月、跨会话、持续变化的软件任务真正做完' in readme, 'Marketplace README missing long-task value proposition'
+    assert '把跨小时、跨会话、持续变化的软件任务真正做完' not in readme, 'Marketplace README still uses hour-scale copy'
     assert 'docs/deeptask/guides/USER_GUIDE.md' in readme, 'Marketplace README missing user guide link'
     assert 'verified 5.5.0 legacy source line' not in readme, 'Marketplace README reverted to legacy copy'
     assert '../logo.png' not in readme, 'Marketplace README reverted to legacy hero path'

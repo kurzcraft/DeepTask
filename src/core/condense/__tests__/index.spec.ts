@@ -1146,10 +1146,24 @@ describe("summarizeConversation", () => {
 			yield { type: "usage" as const, totalCost: 0.05, outputTokens: 150 }
 		})()
 
+		const countContentTokens = (content: Anthropic.Messages.ContentBlockParam[] | undefined): number => {
+			const text = (content ?? [])
+				.map((block) => {
+					if (block && typeof block === "object" && "text" in block && typeof block.text === "string") {
+						return block.text
+					}
+					return JSON.stringify(block ?? "")
+				})
+				.join("")
+			return Math.max(1, text.length)
+		}
+
 		// Setup mock API handler
 		mockApiHandler = {
 			createMessage: vi.fn().mockReturnValue(mockStream),
-			countTokens: vi.fn().mockImplementation(() => Promise.resolve(100)),
+			countTokens: vi.fn().mockImplementation((content: Anthropic.Messages.ContentBlockParam[]) =>
+				Promise.resolve(countContentTokens(content)),
+			),
 			getModel: vi.fn().mockReturnValue({
 				id: "test-model",
 				info: {
@@ -1168,6 +1182,7 @@ describe("summarizeConversation", () => {
 
 	// Default system prompt for tests
 	const defaultSystemPrompt = "You are a helpful assistant."
+	const discardedBlob = "discarded evidence ".repeat(400)
 
 	it("does not send hidden reasoning or provider metadata to the condensing provider", async () => {
 		const messages: ApiMessage[] = [
@@ -1325,7 +1340,7 @@ describe("summarizeConversation", () => {
 
 		const messages: ApiMessage[] = [
 			{ role: "user", content: "Hello", ts: 1 },
-			{ role: "assistant", content: "Hi there", ts: 2 },
+			{ role: "assistant", content: discardedBlob, ts: 2 },
 			{ role: "user", content: "How are you?", ts: 3 },
 			{ role: "assistant", content: "I'm good", ts: 4 },
 			{ role: "user", content: "What's new?", ts: 5 },
@@ -1354,7 +1369,7 @@ describe("summarizeConversation", () => {
 		;(mockApiHandler as ApiHandler & { completePrompt: typeof completePrompt }).completePrompt = completePrompt
 		const messages: ApiMessage[] = [
 			{ role: "user", content: "Initial task", ts: 1 },
-			{ role: "assistant", content: "Work one", ts: 2 },
+			{ role: "assistant", content: discardedBlob, ts: 2 },
 			{ role: "user", content: "Extension one", ts: 3 },
 			{ role: "assistant", content: "Work two", ts: 4 },
 			{ role: "user", content: "Newest focus", ts: 5 },
@@ -1482,7 +1497,7 @@ describe("summarizeConversation", () => {
 	it("should summarize conversation and insert summary message", async () => {
 		const messages: ApiMessage[] = [
 			{ role: "user", content: "Hello", ts: 1 },
-			{ role: "assistant", content: "Hi there", ts: 2 },
+			{ role: "assistant", content: discardedBlob, ts: 2 },
 			{ role: "user", content: "How are you?", ts: 3 },
 			{ role: "assistant", content: "I'm good", ts: 4 },
 			{ role: "user", content: "What's new?", ts: 5 },
@@ -1529,10 +1544,10 @@ describe("summarizeConversation", () => {
 		const condensedMessages = result.messages.filter((m) => m.condenseParent !== undefined)
 		expect(condensedMessages.length).toBeGreaterThan(0)
 
-		// Check the cost and token counts
 		expect(result.cost).toBe(0.05)
 		expect(result.summary).toBe("This is a summary")
-		expect(result.newContextTokens).toBe(250) // 150 output tokens + 100 from countTokens
+		expect(result.newContextTokens).toBeDefined()
+		expect(result.newContextTokens!).toBeLessThan(DEFAULT_PREV_CONTEXT_TOKENS)
 		expect(result.error).toBeUndefined()
 	})
 
@@ -1643,7 +1658,7 @@ describe("summarizeConversation", () => {
 	it("should calculate newContextTokens correctly with systemPrompt", async () => {
 		const messages: ApiMessage[] = [
 			{ role: "user", content: "Hello", ts: 1 },
-			{ role: "assistant", content: "Hi there", ts: 2 },
+			{ role: "assistant", content: discardedBlob, ts: 2 },
 			{ role: "user", content: "How are you?", ts: 3 },
 			{ role: "assistant", content: "I'm good", ts: 4 },
 			{ role: "user", content: "What's new?", ts: 5 },
@@ -1670,11 +1685,9 @@ describe("summarizeConversation", () => {
 			DEFAULT_PREV_CONTEXT_TOKENS,
 		)
 
-		// Verify that countTokens was called with the correct messages including system prompt
 		expect(mockApiHandler.countTokens).toHaveBeenCalled()
-
-		// Check the newContextTokens calculation includes system prompt
-		expect(result.newContextTokens).toBe(300) // 200 output tokens + 100 from countTokens
+		expect(result.newContextTokens).toBeDefined()
+		expect(result.newContextTokens!).toBeLessThan(DEFAULT_PREV_CONTEXT_TOKENS)
 		expect(result.cost).toBe(0.06)
 		expect(result.summary).toBe("This is a summary with system prompt")
 		expect(result.error).toBeUndefined()
@@ -1700,9 +1713,16 @@ describe("summarizeConversation", () => {
 		// Override the mock for this test
 		mockApiHandler.createMessage = vi.fn().mockReturnValue(streamWithLargeTokens) as any
 
-		// Mock countTokens to return a high value that when added to outputTokens (500)
-		// will be >= prevContextTokens (600)
-		mockApiHandler.countTokens = vi.fn().mockImplementation(() => Promise.resolve(200)) as any
+		// Same tokenizer, but the condensed next request is counted larger than
+		// the pre-condense history so growth detection still fires.
+		mockApiHandler.countTokens = vi.fn().mockImplementation((content: Anthropic.Messages.ContentBlockParam[]) => {
+			const serialized = JSON.stringify(content ?? "")
+			return Promise.resolve(
+				serialized.includes("very long summary") || serialized.includes("Background context only")
+					? 5_000
+					: 100,
+			)
+		}) as any
 
 		const prevContextTokens = 600
 		const result = await summarizeConversation(
@@ -1724,7 +1744,7 @@ describe("summarizeConversation", () => {
 	it("should successfully summarize when new context tokens < previous context tokens", async () => {
 		const messages: ApiMessage[] = [
 			{ role: "user", content: "Hello", ts: 1 },
-			{ role: "assistant", content: "Hi there", ts: 2 },
+			{ role: "assistant", content: discardedBlob, ts: 2 },
 			{ role: "user", content: "How are you?", ts: 3 },
 			{ role: "assistant", content: "I'm good", ts: 4 },
 			{ role: "user", content: "What's new?", ts: 5 },
@@ -1740,9 +1760,6 @@ describe("summarizeConversation", () => {
 
 		// Override the mock for this test
 		mockApiHandler.createMessage = vi.fn().mockReturnValue(streamWithSmallTokens) as any
-
-		// Mock countTokens to return a small value so total is < prevContextTokens
-		mockApiHandler.countTokens = vi.fn().mockImplementation(() => Promise.resolve(30)) as any
 
 		const prevContextTokens = 200
 		const result = await summarizeConversation(
@@ -1761,8 +1778,43 @@ describe("summarizeConversation", () => {
 		expect(result.cost).toBe(0.03)
 		expect(result.summary).toBe("Concise summary")
 		expect(result.error).toBeUndefined()
-		expect(result.newContextTokens).toBe(80) // 50 output tokens + 30 from countTokens
-		expect(result.newContextTokens).toBeLessThan(prevContextTokens)
+		expect(result.newContextTokens).toBeDefined()
+		expect(result.newContextTokens!).toBeLessThan(prevContextTokens)
+	})
+
+	it("does not skip condensation when tiktoken(keep) exceeds the provider-reported baseline", async () => {
+		const discardedBlob = "discarded ".repeat(20_000)
+		const keepBlob = "keep-tail ".repeat(20_000)
+		const messages: ApiMessage[] = [
+			{ role: "user", content: "Initial task", ts: 1 },
+			{ role: "assistant", content: discardedBlob, ts: 2 },
+			{ role: "user", content: "Continue", ts: 3 },
+			{ role: "assistant", content: "Working", ts: 4 },
+			{ role: "user", content: "Keep going", ts: 5 },
+			{ role: "assistant", content: keepBlob, ts: 6 },
+			{ role: "user", content: "Newest instruction", ts: 7 },
+		]
+		const prevContextTokens = 274_962
+		mockApiHandler.countTokens = vi.fn().mockImplementation((content: Anthropic.Messages.ContentBlockParam[]) => {
+			const text = (content ?? [])
+				.map((block) => ("text" in block && typeof block.text === "string" ? block.text : ""))
+				.join("")
+			return Promise.resolve(Math.ceil(text.length * 1.5))
+		}) as any
+
+		const result = await summarizeConversation(
+			messages,
+			mockApiHandler,
+			defaultSystemPrompt,
+			taskId,
+			prevContextTokens,
+		)
+
+		expect(result.error).toBeUndefined()
+		expect(result.summary).toBeTruthy()
+		expect(result.newContextTokens).toBeDefined()
+		expect(result.newContextTokens!).toBeLessThan(prevContextTokens)
+		expect(result.newContextTokens!).toBeGreaterThan(0)
 	})
 
 	it("should return error when not enough messages to summarize", async () => {
@@ -1884,7 +1936,7 @@ describe("summarizeConversation", () => {
 
 		const messages: ApiMessage[] = [
 			{ role: "user", content: "Hello", ts: 1 },
-			{ role: "assistant", content: "Let me read that file", ts: 2 },
+			{ role: "assistant", content: discardedBlob, ts: 2 },
 			{ role: "user", content: "Please continue", ts: 3 },
 			{
 				role: "assistant",
@@ -1907,7 +1959,6 @@ describe("summarizeConversation", () => {
 		})()
 
 		mockApiHandler.createMessage = vi.fn().mockReturnValue(streamWithUsage) as any
-		mockApiHandler.countTokens = vi.fn().mockImplementation(() => Promise.resolve(50)) as any
 
 		const result = await summarizeConversation(
 			messages,
@@ -1961,7 +2012,7 @@ describe("summarizeConversation", () => {
 
 		const messages: ApiMessage[] = [
 			{ role: "user", content: "Hello", ts: 1 },
-			{ role: "assistant", content: "Let me help", ts: 2 },
+			{ role: "assistant", content: discardedBlob, ts: 2 },
 			{
 				role: "assistant",
 				content: [{ type: "text" as const, text: "Running tool..." }, toolUseBlock],
@@ -2047,7 +2098,7 @@ describe("summarizeConversation", () => {
 
 		const messages: ApiMessage[] = [
 			{ role: "user", content: "Start", ts: 1 },
-			{ role: "assistant", content: "Working...", ts: 2 },
+			{ role: "assistant", content: discardedBlob, ts: 2 },
 			{
 				role: "assistant",
 				content: [{ type: "text" as const, text: "Launching parallel tools" }, toolUseBlockA, toolUseBlockB],
@@ -2112,7 +2163,7 @@ describe("summarizeConversation", () => {
 
 		const messages: ApiMessage[] = [
 			{ role: "user", content: "Hello", ts: 1 },
-			{ role: "assistant", content: "Let me help", ts: 2 },
+			{ role: "assistant", content: discardedBlob, ts: 2 },
 			{ role: "user", content: "Please read the file", ts: 3 },
 			{
 				role: "assistant",
@@ -2136,7 +2187,6 @@ describe("summarizeConversation", () => {
 		})()
 
 		mockApiHandler.createMessage = vi.fn().mockReturnValue(streamWithUsage) as any
-		mockApiHandler.countTokens = vi.fn().mockImplementation(() => Promise.resolve(50)) as any
 
 		const result = await summarizeConversation(
 			messages,
@@ -2173,7 +2223,7 @@ describe("summarizeConversation", () => {
 	it("should not synthesize reasoning blocks in summary messages without preserved tool_use blocks", async () => {
 		const messages: ApiMessage[] = [
 			{ role: "user", content: "Tell me a joke", ts: 1 },
-			{ role: "assistant", content: "Why did the programmer quit?", ts: 2 },
+			{ role: "assistant", content: discardedBlob, ts: 2 },
 			{ role: "user", content: "I don't know, why?", ts: 3 },
 			{ role: "assistant", content: "He didn't get arrays!", ts: 4 },
 			{ role: "user", content: "Another one please", ts: 5 },
@@ -2187,7 +2237,6 @@ describe("summarizeConversation", () => {
 		})()
 
 		mockApiHandler.createMessage = vi.fn().mockReturnValue(streamWithUsage) as any
-		mockApiHandler.countTokens = vi.fn().mockImplementation(() => Promise.resolve(50)) as any
 
 		const result = await summarizeConversation(
 			messages,
