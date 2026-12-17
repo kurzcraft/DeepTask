@@ -2463,6 +2463,45 @@ describe("Queued message processing after condense", () => {
 		expect(task.shouldRejectPrematureActiveContinuationCompletion()).toBe(false)
 	})
 
+	it("does not reject completion after a bound EXTRA/task checklist exists", () => {
+		const task = Object.create(Task.prototype) as Task
+		;(task as any).shouldKeepNextCompletionActive = true
+		;(task as any).requiresProgressListExpansion = true
+		;(task as any).activeContinuationWorkToolUsed = false
+		;(task as any).prematureCompletionRejectionCount = 0
+		;(task as any).taskProgressFilePath = "EXTRA/task/OWNED.md"
+		;(task as any).taskProgressInstanceId = "01a245e6-a78b-71a8-806b-5163a70ea368"
+		Object.defineProperty(task, "isChildAgent", { value: false })
+
+		expect(task.shouldRejectPrematureActiveContinuationCompletion()).toBe(false)
+	})
+
+	it("does not soft-complete after the bound EXTRA/task tree is empty", async () => {
+		const task = Object.create(Task.prototype) as Task
+		;(task as any).shouldKeepNextCompletionActive = true
+		;(task as any).activeContinuationWorkToolUsed = true
+		;(task as any).requiresProgressListExpansion = true
+		;(task as any).taskProgressFilePath = "EXTRA/task/OWNED.md"
+		;(task as any).taskProgressInstanceId = "01a245e6-a78b-71a8-806b-5163a70ea368"
+		;(task as any).getIncompleteTaskProgressItems = vi.fn().mockResolvedValue([])
+		Object.defineProperty(task, "isChildAgent", { value: false })
+
+		await expect(task.shouldDowngradeCompletionToActiveResponse()).resolves.toBe(false)
+	})
+
+	it("still soft-completes an unbound continuation with no EXTRA/task", async () => {
+		const task = Object.create(Task.prototype) as Task
+		;(task as any).shouldKeepNextCompletionActive = true
+		;(task as any).activeContinuationWorkToolUsed = true
+		;(task as any).requiresProgressListExpansion = true
+		;(task as any).taskProgressFilePath = undefined
+		;(task as any).taskProgressInstanceId = undefined
+		;(task as any).getIncompleteTaskProgressItems = vi.fn().mockResolvedValue([])
+		Object.defineProperty(task, "isChildAgent", { value: false })
+
+		await expect(task.shouldDowngradeCompletionToActiveResponse()).resolves.toBe(true)
+	})
+
 	it("clears stale queued message after condense completes", async () => {
 		const provider = createProvider()
 		const task = new Task({

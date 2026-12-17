@@ -529,6 +529,7 @@
 			"error": "Error"
 		},
 		"stop": "Stop subagent",
+		"resume": "Resume subagent",
 		"close": "Collapse panel",
 		"branch": "Branch",
 		"baseBranch": "Base branch",

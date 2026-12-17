@@ -756,9 +756,8 @@ describe("webviewMessageHandler - image mentions", () => {
 			undefined,
 			"test-task-id",
 		)
-		// Already cancelling: only park the message; do not re-enter cancelTask.
-		expect(mockCancelTask).not.toHaveBeenCalled()
-		expect(mockClineProvider.postStateToWebview).toHaveBeenCalled()
+		// After pause the first typed message must rebuild, not sit parked.
+		expect(mockCancelTask).toHaveBeenCalledTimes(1)
 	})
 
 	it("interrupts a live stream by parking the message and cancelling the task", async () => {

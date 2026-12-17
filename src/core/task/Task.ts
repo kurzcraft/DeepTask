@@ -2897,6 +2897,17 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// path (attempt_completion is rejected AND downgrade requires a tool), which
 		// dead-loops the conversation with no reply to the user. So: either real
 		// work happened, or the continuation was never actionable in the first place.
+		// A bound EXTRA/task tree that is fully done (or archived) must still emit a
+		// real completion. Soft-completing after work tools ran kept the task active
+		// and looped attempt_completion after the owned checklist was already empty.
+		// Unbound continuations with no EXTRA/task still soft-complete so the next
+		// human message stays in the same conversation.
+		if (this.taskProgressFilePath || this.taskProgressInstanceId) {
+			const incomplete = await this.getIncompleteTaskProgressItems()
+			if (incomplete.length === 0) {
+				return false
+			}
+		}
 		return (
 			this.shouldKeepNextCompletionActive &&
 			(this.activeContinuationWorkToolUsed || !this.requiresProgressListExpansion)
@@ -2924,6 +2935,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// inflate the count once per streamed block.
 		const MAX_PREMATURE_COMPLETION_REJECTIONS = 3
 		if (this.prematureCompletionRejectionCount >= MAX_PREMATURE_COMPLETION_REJECTIONS) {
+			return false
+		}
+		// Bound EXTRA/task is the completion gate. Checklist edits and
+		// bind_task_progress are not "work tools", so demanding one here looped
+		// attempt_completion after every owned item was already checked.
+		if (this.taskProgressFilePath || this.taskProgressInstanceId) {
 			return false
 		}
 		return (
@@ -3271,7 +3288,11 @@ ${protocolHint}
 	}
 
 	public isActivelyRunningTaskLoop(): boolean {
-		return this.isTaskLoopActive && !this.abandoned && this.abortReason !== "user_cancelled"
+		// Stay live until the request loop actually exits. Treating
+		// user_cancelled as idle while isTaskLoopActive is still true painted
+		// Resume/Terminate over Cancel and dropped the first typed message
+		// after pause as a resume ask.
+		return this.isTaskLoopActive && !this.abandoned
 	}
 
 	public async continueTaskFromUserMessage(

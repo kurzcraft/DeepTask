@@ -1013,6 +1013,28 @@ describe("ParallelManager conversations", () => {
 		expect(kept?.info.status).toBe("cancelled")
 		createSpy.mockRestore()
 	})
+
+	test("markSessionRunning flips a cancelled session back to running", () => {
+		const { manager } = setup()
+		manager.restoreSessionFromHistory({
+			taskId: "child-task",
+			parentTaskId: "parent-1",
+			label: "paused",
+			workspacePath: "/repo",
+		})
+		const session = manager.getSession("child-task")
+		expect(session).toBeTruthy()
+		session!.info.status = "cancelled"
+		session!.info.endedAt = Date.now()
+
+		const resumedTask = { taskId: "child-task" } as Task
+		manager.markSessionRunning("child-task", resumedTask)
+
+		const restored = manager.getSession("child-task")
+		expect(restored?.info.status).toBe("running")
+		expect(restored?.info.endedAt).toBeUndefined()
+		expect(restored?.task).toBe(resumedTask)
+	})
 	// kilocode_change end
 
 	// kilocode_change start: 9.2.8 — parent interrupt must NOT cancel children.

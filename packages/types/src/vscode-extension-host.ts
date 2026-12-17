@@ -888,6 +888,7 @@ export interface WebviewMessage {
 		| "humanRelayResponse" // kilocode_change
 		| "humanRelayCancel" // kilocode_change
 		| "parallelSession.stop" // kilocode_change: stop a parallel subagent
+		| "parallelSession.resume" // kilocode_change: resume a cancelled parallel subagent
 		| "parallel.openFolder" // kilocode_change: add a folder to the global sidebar list
 		| "parallel.switchWorkspace" // kilocode_change: switch the current task workspace
 		| "parallel.newConversation" // kilocode_change: start another conversation in a folder

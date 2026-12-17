@@ -826,6 +826,18 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							break
 						case "resume_task":
 							// kilocode_change start
+							// A live request loop owns this conversation. Historical resume_task
+							// rows must not paint Resume/Terminate over Cancel, or a first typed
+							// message after pause is answered as resume while the old loop is
+							// still aborting.
+							if (isActivelyRunning === true) {
+								setSendingDisabled(true)
+								setClineAsk(undefined)
+								setEnableButtons(false)
+								setPrimaryButtonText(undefined)
+								setSecondaryButtonText(undefined)
+								break
+							}
 							// Returning from settings (e.g. after fixing an API key) can leave the
 							// same resume_task row as lastMessage. Always re-light Resume even if
 							// the row was briefly marked answered during a failed click/save race.
@@ -1224,6 +1236,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			isLastAsk && clineAsk !== undefined && enableButtons && primaryButtonText !== undefined
 
 		if (isToolCurrentlyAsking) {
+			// A live request loop can still have a historical resume_task row as
+			// lastMessage. That must not hide Cancel behind Resume/Terminate.
+			if (
+				isActivelyRunning === true &&
+				(clineAsk === "resume_task" || clineAsk === "resume_completed_task")
+			) {
+				return true
+			}
 			return false
 		}
 
@@ -1818,7 +1838,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 			const trimmedInput = text?.trim()
 
-			if (isStreaming) {
+			if (isStreaming || isActivelyRunning === true) {
 				vscode.postMessage({ type: "cancelTask" })
 				setDidClickCancel(true)
 				// kilocode_change: cancel-click dead-letter guard. If the host never
@@ -1868,7 +1888,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			setClineAsk(undefined)
 			setEnableButtons(false)
 		},
-		[clineAsk, startNewTask, isStreaming, armDeadLetterWatchdog],
+		[clineAsk, startNewTask, isStreaming, isActivelyRunning, armDeadLetterWatchdog],
 	)
 
 	const handleTaskCloseButtonClick = useCallback(() => startNewTask(), [startNewTask]) // kilocode_change
@@ -2871,6 +2891,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	])
 	const watchdogControlsVisible =
 		!lastMessageIsSettledCompletion &&
+		isActivelyRunning !== true &&
 		// deadLetterForceControls is the watchdog's verdict that the host died:
 		// it must override hasVisibleControl, because a frozen isStreaming=true
 		// (cancel-click stuck) or a wiped-button row IS the dead state itself.

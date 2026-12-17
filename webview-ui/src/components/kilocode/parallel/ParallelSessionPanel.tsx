@@ -100,6 +100,15 @@ export const ParallelSessionPanel = ({ selectedId, onClose }: ParallelSessionPan
 						onClick={() => vscode.postMessage({ type: "parallelSession.stop", text: session.sessionId })}
 					/>
 				)}
+				{session?.status === "cancelled" && (
+					<button
+						aria-label={t("chat:parallel.resume")}
+						title={t("chat:parallel.resume")}
+						className="codicon codicon-debug-continue p-1 rounded hover:bg-vscode-list-hoverBackground"
+						data-testid="parallel-session-resume"
+						onClick={() => vscode.postMessage({ type: "parallelSession.resume", text: session.sessionId })}
+					/>
+				)}
 				<button
 					aria-label={t("chat:parallel.close")}
 					title={t("chat:parallel.close")}

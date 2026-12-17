@@ -538,6 +538,7 @@
 			"error": "错误"
 		},
 		"stop": "停止子代理",
+		"resume": "恢复子代理",
 		"close": "折叠面板",
 		"branch": "分支",
 		"baseBranch": "基准分支",

@@ -868,6 +868,29 @@ export class ClineProvider
 		return continuation
 	}
 
+	private async deliverParkedContinuationAfterSkippedRehydrate(task: Task): Promise<void> {
+		const parked = this.consumePendingCancelledTaskContinuation(task.taskId)
+		if (!parked) {
+			return
+		}
+		this.log(
+			`[cancelTask] Delivering parked continuation after skipped rehydrate on ${task.taskId}`,
+		)
+		try {
+			// continueTaskFromUserMessage parks+cancels if a loop is still live.
+			// Re-parking here without cancelTask left the first post-pause
+			// message sitting in pendingCancelledTaskContinuation forever.
+			await task.continueTaskFromUserMessage(parked.text, parked.images, parked.options)
+		} catch (error) {
+			this.log(
+				`[cancelTask] Failed to deliver parked continuation after skipped rehydrate: ${
+					error instanceof Error ? error.message : String(error)
+				}`,
+			)
+			this.setPendingCancelledTaskContinuation(parked.text, parked.images, parked.options, parked.taskId)
+		}
+	}
+
 	private async initializeDefaultProviderProfile() {
 		const providerSettings = await this.ensureDefaultProviderProfileInActiveState()
 
@@ -1392,7 +1415,7 @@ export class ClineProvider
 		isActivelyRunning: boolean
 	}> {
 		const local = this.clineStack
-			.filter((task) => !task.abort && !task.abandoned)
+			.filter((task) => !task.abandoned)
 			.map((task) => ({
 				taskId: task.taskId,
 				cwd: task.cwd,
@@ -5602,6 +5625,7 @@ export class ClineProvider
 			this.log(
 				`[cancelTask] Skipping rehydrate: stack instance ${stillInStack.instanceId} != original ${originalInstanceId}`,
 			)
+			await this.deliverParkedContinuationAfterSkippedRehydrate(stillInStack)
 			return
 		}
 
@@ -5612,6 +5636,7 @@ export class ClineProvider
 				this.log(
 					`[cancelTask] Skipping rehydrate after final check: stack instance ${stillInStackAfterCheck.instanceId} != original ${originalInstanceId}`,
 				)
+				await this.deliverParkedContinuationAfterSkippedRehydrate(stillInStackAfterCheck)
 				return
 			}
 		}

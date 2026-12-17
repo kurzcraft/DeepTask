@@ -1304,6 +1304,35 @@ export const webviewMessageHandler = async (
 			}
 			break
 		}
+		case "parallelSession.resume": {
+			const sessionId = message.text ?? ""
+			if (!sessionId) {
+				break
+			}
+			const manager = provider.parallelManager
+			const conversation = manager?.conversationForSession(sessionId)
+			if (conversation) {
+				await manager?.setActiveConversation(conversation.id)
+			}
+			await provider.focusTask(sessionId)
+			const focused = provider.getCurrentTask()
+			const focusedMatchesSession =
+				!!focused && (focused.taskId === sessionId || focused.subagent?.sessionId === sessionId)
+			// Flip cancelled/paused sessions back to running so the rail is
+			// clickable again. Only rebind a live Task that actually belongs to
+			// this session — a failed focus must not attach the previous chat.
+			manager?.markSessionRunning(sessionId, focusedMatchesSession ? focused : undefined)
+			if (focusedMatchesSession && focused) {
+				await provider.postMessageToWebview({ type: "parallelWorkspaceChanged", text: focused.cwd })
+			} else if (conversation?.workspacePath || conversation?.folderPath) {
+				await provider.postMessageToWebview({
+					type: "parallelWorkspaceChanged",
+					text: conversation.workspacePath ?? conversation.folderPath,
+				})
+			}
+			await manager?.broadcast()
+			break
+		}
 		// kilocode_change end
 		case "askResponse":
 			{
@@ -1456,9 +1485,10 @@ export const webviewMessageHandler = async (
 					)
 					await cancelTaskAndRestoreUi("live streaming user interrupt")
 				} else if (task && isCancelledStreamingContinuation) {
-					// A cancelled/abandoned task can still have a stale pending ask while
-					// cancelTask() is rehydrating history. Treat typed text as the next task
-					// continuation, not as a response to that dying ask.
+					// After pause/cancel the first typed message used to park and never
+					// rebuild, so the model never saw it. Treat it as the next
+					// continuation: park, then cancelTask() so rehydrate (or the
+					// skip-rehydrate delivery path) consumes the payload.
 					task.clearStaleWebviewAskResponse()
 					task.messageQueueService.clear()
 					provider.setPendingCancelledTaskContinuation?.(
@@ -1467,7 +1497,7 @@ export const webviewMessageHandler = async (
 						undefined,
 						task.taskId,
 					)
-					await provider.postStateToWebview()
+					await cancelTaskAndRestoreUi("cancelled streaming continuation")
 				} else if (task && isCompletionContinuation && completionMessage?.ts !== undefined) {
 					// A post-completion message is a resend from the final stable boundary. Use
 					// the exact strict edit/resend transaction: rewind the completion tail,

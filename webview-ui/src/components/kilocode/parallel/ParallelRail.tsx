@@ -197,20 +197,39 @@ export const ParallelRail = ({
 	const railWidthRef = useRef(railWidth)
 	railWidthRef.current = railWidth
 
+	const sessionMatchesConversation = (
+		session: { sessionId?: string; taskId?: string },
+		conversation: ParallelConversation,
+	) =>
+		session.sessionId === conversation.sessionId ||
+		session.taskId === conversation.sessionId ||
+		session.sessionId === conversation.id ||
+		session.taskId === conversation.id
+
 	const runningConversationIds = useMemo(() => {
 		const ids = new Set<string>()
 		for (const conversation of conversations) {
-			if (!conversation.sessionId) {
-				continue
-			}
 			// kilocode_change start: a running session wins over a stale
 			// completedAt marker left by an earlier green completion. The task
 			// was reopened and is streaming again, so the spinner must show.
+			// Root chats may have no sessionId; match by conversation.id too.
+			if (
+				sessions.some(
+					(session) => session.status === "running" && sessionMatchesConversation(session, conversation),
+				)
+			) {
+				ids.add(conversation.id)
+			}
+		}
+		return ids
+	}, [conversations, sessions])
+	const cancelledConversationIds = useMemo(() => {
+		const ids = new Set<string>()
+		for (const conversation of conversations) {
 			if (
 				sessions.some(
 					(session) =>
-						session.status === "running" &&
-						(session.sessionId === conversation.sessionId || session.taskId === conversation.sessionId),
+						session.status === "cancelled" && sessionMatchesConversation(session, conversation),
 				)
 			) {
 				ids.add(conversation.id)
@@ -473,8 +492,13 @@ export const ParallelRail = ({
 		openNewConversation(folderPath, workspacePath)
 	}
 
+	const resumeCancelledSession = (sessionId: string) => {
+		vscode.postMessage({ type: "parallelSession.resume", text: sessionId })
+	}
+
 	const renderSessionRow = (session: ParallelSession, nestedClass: string) => {
 		const label = session.label || session.task
+		const cancelled = session.status === "cancelled"
 		return (
 			<div key={session.sessionId} className="group relative flex items-center" data-testid="parallel-session-row">
 				<button
@@ -483,6 +507,7 @@ export const ParallelRail = ({
 					data-testid="parallel-rail-session"
 					data-session-id={session.sessionId}
 					data-running={session.status === "running" ? "true" : "false"}
+					data-cancelled={cancelled ? "true" : "false"}
 					className={cn(itemClass(selectedId === session.sessionId), nestedClass, "pr-14")}>
 					{session.status === "running" ? (
 						<RunningRadialSpinner />
@@ -494,6 +519,16 @@ export const ParallelRail = ({
 						<span className={cn("w-1.5 h-1.5 rounded-full shrink-0", sessionStatusColor[session.status])} />
 					)}
 				</button>
+				{cancelled && (
+					<div className="absolute right-1 flex items-center gap-0.5 rounded bg-vscode-sideBar-background px-0.5">
+						<RowAction
+							icon="codicon-debug-continue"
+							label={t("chat:parallel.resume")}
+							testId="parallel-session-resume"
+							onClick={() => resumeCancelledSession(session.sessionId)}
+						/>
+					</div>
+				)}
 			</div>
 		)
 	}
@@ -501,6 +536,8 @@ export const ParallelRail = ({
 	const renderConversationRow = (conversation: ParallelConversation, nestedClass: string) => {
 		const conversationId = `cv:${conversation.id}`
 		const conversationActive = activeConversationId === conversation.id
+		const cancelled = cancelledConversationIds.has(conversation.id)
+		const resumeSessionId = conversation.sessionId
 		const label = conversation.title || t("chat:parallel.newChat")
 		return (
 			<div
@@ -553,6 +590,7 @@ export const ParallelRail = ({
 								data-session-id={conversation.sessionId ?? ""}
 								data-active={conversationActive}
 								data-running={runningConversationIds.has(conversation.id) ? "true" : "false"}
+								data-cancelled={cancelled ? "true" : "false"}
 								data-unread={unreadConversationIds.has(conversation.id) ? "true" : "false"}
 								className={cn(itemClass(conversationActive), nestedClass, "pr-14")}>
 								{runningConversationIds.has(conversation.id) ? (
@@ -561,6 +599,11 @@ export const ParallelRail = ({
 									<span className="codicon codicon-comment-discussion shrink-0" />
 								)}
 								<span className="truncate flex-1">{label}</span>
+								{cancelled && (
+									<span
+										className={cn("w-1.5 h-1.5 rounded-full shrink-0", sessionStatusColor.cancelled)}
+									/>
+								)}
 								{unreadConversationIds.has(conversation.id) && (
 									<span
 										data-testid="parallel-conversation-unread"
@@ -569,7 +612,19 @@ export const ParallelRail = ({
 								)}
 							</button>
 						</StandardTooltip>
-						<div className="absolute right-1 hidden group-hover:flex items-center gap-0.5 rounded bg-vscode-sideBar-background px-0.5">
+						<div
+							className={cn(
+								"absolute right-1 items-center gap-0.5 rounded bg-vscode-sideBar-background px-0.5",
+								cancelled ? "flex" : "hidden group-hover:flex",
+							)}>
+							{cancelled && resumeSessionId && (
+								<RowAction
+									icon="codicon-debug-continue"
+									label={t("chat:parallel.resume")}
+									testId="parallel-conversation-resume"
+									onClick={() => resumeCancelledSession(resumeSessionId)}
+								/>
+							)}
 							<RowAction
 								icon="codicon-copy"
 								label={t("chat:parallel.fork")}

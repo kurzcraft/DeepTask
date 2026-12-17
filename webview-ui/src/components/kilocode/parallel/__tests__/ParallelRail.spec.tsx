@@ -133,6 +133,36 @@ describe("ParallelRail", () => {
 		expect(screen.queryByText("orphan-ws")).not.toBeInTheDocument()
 	})
 
+	test("shows a visible resume action on a cancelled conversation", () => {
+		render(
+			<ParallelRail
+				sessions={[makeSession({ sessionId: "sa-paused", taskId: "sa-paused", status: "cancelled" })]}
+				workspaces={[]}
+				folders={[makeFolder()]}
+				conversations={[makeConversation({ id: "cv-paused", sessionId: "sa-paused", title: "paused child" })]}
+				onSelect={onSelect}
+			/>,
+		)
+		const resume = screen.getByTestId("parallel-conversation-resume")
+		expect(resume).toBeInTheDocument()
+		expect(screen.getByTestId("parallel-rail-conversation")).toHaveAttribute("data-cancelled", "true")
+		fireEvent.click(resume)
+		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "parallelSession.resume", text: "sa-paused" })
+	})
+
+	test("shows a running icon when the live session matches conversation.id without sessionId", () => {
+		render(
+			<ParallelRail
+				sessions={[makeSession({ sessionId: "cv-root", taskId: "cv-root", status: "running" })]}
+				workspaces={[]}
+				folders={[makeFolder()]}
+				conversations={[makeConversation({ id: "cv-root", sessionId: undefined, title: "root chat" })]}
+				onSelect={onSelect}
+			/>,
+		)
+		expect(screen.getByTestId("parallel-rail-conversation")).toHaveAttribute("data-running", "true")
+	})
+
 	// kilocode_change start: the running→completed transition spans two
 	// broadcasts (sessions first, completedAt later). The green unread dot must
 	// still appear, and exactly once even if the completed frame re-arrives.
