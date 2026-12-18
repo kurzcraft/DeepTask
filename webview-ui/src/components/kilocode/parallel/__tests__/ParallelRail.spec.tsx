@@ -471,6 +471,30 @@ describe("ParallelRail", () => {
 		expect(screen.queryByTestId("parallel-conversation-waiting")).not.toBeInTheDocument()
 	})
 
+	test("a live root with stale parentTaskId equal to conversation.id stays running, not waiting", () => {
+		render(
+			<ParallelRail
+				sessions={[
+					makeSession({
+						sessionId: "task-abc",
+						taskId: "task-abc",
+						parentTaskId: "cv-1",
+						label: "root",
+					}),
+				]}
+				workspaces={[]}
+				folders={[makeFolder()]}
+				conversations={[makeConversation({ id: "cv-1", sessionId: "cv-1" })]}
+				onSelect={onSelect}
+			/>,
+		)
+		const row = screen.getByTestId("parallel-rail-conversation")
+		expect(row).toHaveAttribute("data-running", "true")
+		expect(row).toHaveAttribute("data-waiting", "false")
+		expect(screen.getByTestId("parallel-conversation-running")).toBeInTheDocument()
+		expect(screen.queryByTestId("parallel-conversation-waiting")).not.toBeInTheDocument()
+	})
+
 	test("indents workspaces under folders and conversations under workspaces", () => {
 		render(
 			<ParallelRail

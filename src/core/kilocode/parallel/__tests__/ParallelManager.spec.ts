@@ -407,6 +407,63 @@ describe("ParallelManager conversations", () => {
 		expect(session?.endedAt).toBeUndefined()
 	})
 
+	test("broadcast rewrites a stale live-root parentTaskId so the row stays running, not waiting", async () => {
+		const store = new Map<string, unknown>()
+		const posted: ExtensionMessage[] = []
+		const liveTasks = [
+			{
+				taskId: "task-abc",
+				cwd: "/repo",
+				abort: false,
+				abandoned: false,
+				isStreaming: false,
+				isActivelyRunning: true,
+			},
+		]
+		const provider = {
+			context: { globalState: makeStorage(store) },
+			postMessageToWebview: async (message: ExtensionMessage) => {
+				posted.push(message)
+			},
+			getLiveTasks: () => liveTasks,
+		} as unknown as ConstructorParameters<typeof ParallelManager>[0]
+		const manager = new ParallelManager(provider, new WorkspaceRegistry(makeStorage(store) as never))
+		const created = await manager.createConversation("/repo", { title: "root chat" })
+		;(
+			manager as unknown as { sessions: Map<string, { info: Record<string, unknown>; messages: unknown[] }> }
+		).sessions.set("task-abc", {
+			info: {
+				sessionId: "task-abc",
+				taskId: "task-abc",
+				parentTaskId: created.id,
+				label: "root chat",
+				task: "root chat",
+				status: "running",
+				startedAt: 1,
+			},
+			messages: [],
+		})
+		posted.length = 0
+		await manager.broadcast()
+		const first = posted.find((entry) => entry.type === "parallelSessionsUpdated")
+		const firstSession = first?.parallelSessions?.find((entry) => entry.taskId === "task-abc")
+		expect(firstSession?.parentTaskId).toBe("task-abc")
+		expect(firstSession?.status).toBe("running")
+		expect(
+			firstSession?.sessionId === created.id ||
+				firstSession?.sessionId === created.sessionId ||
+				firstSession?.taskId === created.id ||
+				firstSession?.taskId === created.sessionId,
+		).toBe(true)
+		posted.length = 0
+		await manager.broadcast()
+		const second = posted.find((entry) => entry.type === "parallelSessionsUpdated")
+		const secondSession = second?.parallelSessions?.find((entry) => entry.taskId === "task-abc")
+		expect(secondSession?.parentTaskId).toBe("task-abc")
+		expect(secondSession?.status).toBe("running")
+		expect(manager.getSession("task-abc")?.info.parentTaskId).toBe("task-abc")
+	})
+
 	test("broadcast downgrades a running session when the live task is idle", async () => {
 		const store = new Map<string, unknown>()
 		const posted: ExtensionMessage[] = []

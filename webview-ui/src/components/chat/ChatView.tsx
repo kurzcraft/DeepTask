@@ -394,6 +394,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	const [primaryButtonText, setPrimaryButtonText] = useState<string | undefined>(undefined)
 	const [secondaryButtonText, setSecondaryButtonText] = useState<string | undefined>(undefined)
 	const [didClickCancel, setDidClickCancel] = useState(false)
+	// Survives dropping didClickCancel. After settle, leftover partial text
+	// must still restore Resume/Terminate instead of wiping back to Cancel.
+	const cancelSettledThisConversationRef = useRef(false)
 	const virtuosoRef = useRef<VirtuosoHandle>(null)
 	const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({})
 	const prevExpandedRowsRef = useRef<Record<number, boolean>>()
@@ -692,6 +695,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		setDeadLetterForceControls(false)
 		setDeadLetterGeneration((generation) => generation + 1)
 		setDidClickCancel(false)
+		cancelSettledThisConversationRef.current = false
 		// kilocode_change: live-command IDs belong to the previous conversation.
 		// This effect MUST run before lastMessage restore in the same commit.
 		// Leaving the previous shell in the ref made restore paint Continue/
@@ -1064,7 +1068,34 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					break
 			}
 		}
-	}, [lastMessage, secondLastMessage, isActivelyRunning, didClickCancel, t])
+		// After Cancel, the last row is often leftover partial text / api_req
+		// / command_output, not resume_task. Restore Resume/Terminate once
+		// the host is idle. Do not key this only on didClickCancel: the latch
+		// drops on idle, then leftover text would wipe the restored actions.
+		if (isActivelyRunning !== true && activeCommandCount === 0) {
+			const cancelled =
+				didClickCancel ||
+				cancelSettledThisConversationRef.current ||
+				hasCancelledApiRequest(messages)
+			const pendingAsk = lastMessage?.type === "ask" && lastMessage.isAnswered !== true
+			const otherAskOwnsRow =
+				!!pendingAsk &&
+				lastMessage.ask !== "resume_task" &&
+				lastMessage.ask !== "resume_completed_task"
+			const liveApiReq =
+				lastMessage?.type === "say" &&
+				lastMessage.say === "api_req_started" &&
+				!isSettledApiInterrupt(lastMessage, isActivelyRunning)
+			if (cancelled && !otherAskOwnsRow && !liveApiReq) {
+				setSendingDisabled(false)
+				setClineAsk("resume_task")
+				currentAskTsRef.current = undefined
+				setEnableButtons(true)
+				setPrimaryButtonText(t("chat:resumeTask.title"))
+				setSecondaryButtonText(t("chat:terminate.title"))
+			}
+		}
+	}, [lastMessage, secondLastMessage, messages, isActivelyRunning, activeCommandCount, didClickCancel, t])
 
 	// Update button text when messages change (e.g., completion_result is added) for subtasks in resume_task state
 	useEffect(() => {
@@ -1355,7 +1386,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		// `undefined` isActivelyRunning is common right after a switch or cancel
 		// click, before the next state post; do not treat it as "still running"
 		// once this conversation already has a cancelled API row.
-		if ((hasCancelledApiRequest(modifiedMessages) || didClickCancel) && isActivelyRunning !== true) {
+		if (
+			(hasCancelledApiRequest(modifiedMessages) ||
+				didClickCancel ||
+				cancelSettledThisConversationRef.current) &&
+			isActivelyRunning !== true
+		) {
 			return false
 		}
 		// kilocode_change end
@@ -1970,6 +2006,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			if (isStreaming || isActivelyRunning === true || activeCommandCount > 0 || didClickCancel) {
 				vscode.postMessage({ type: "cancelTask" })
 				setDidClickCancel(true)
+				cancelSettledThisConversationRef.current = true
 				// kilocode_change: cancel-click dead-letter guard. If the host never
 				// ends the stream or broadcasts anything after this cancel, the
 				// still-true isStreaming must NOT count as progress — the watchdog
@@ -2030,6 +2067,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	const handleWatchdogCancel = useCallback(() => {
 		vscode.postMessage({ type: "cancelTask" })
 		setDidClickCancel(true)
+		cancelSettledThisConversationRef.current = true
 		// Keep sendingDisabled true so the composer stays consistent with a
 		// cancel-in-flight; the host's state broadcast will settle it.
 		// Re-arm the cancel dead-letter guard: if this repeat cancel is also
@@ -3054,15 +3092,15 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		liveLoopCancelOnly && !lastMessageIsSettledCompletion
 	// kilocode_change end
 
-	// kilocode_change: drop the cancel latch only after Resume/Terminate (or
-	// another restored action) is ready. didClickCancel short-circuits
-	// isStreaming, so "not streaming" is not a settle signal.
+	// kilocode_change: drop the cancel latch after the host is idle.
+	// Waiting for Resume text first deadlocked: didClickCancel pinned
+	// Cancel-only, and lastMessage was often leftover partial, not
+	// resume_task, so the restored actions never appeared.
 	useEffect(() => {
 		if (!didClickCancel) return
 		if (isActivelyRunning === true || activeCommandCount > 0) return
-		if (!(primaryButtonText || secondaryButtonText)) return
 		setDidClickCancel(false)
-	}, [didClickCancel, isActivelyRunning, activeCommandCount, primaryButtonText, secondaryButtonText])
+	}, [didClickCancel, isActivelyRunning, activeCommandCount])
 	const areButtonsVisible =
 		showScrollToBottom || primaryButtonText || secondaryButtonText || liveLoopCancelOnly
 

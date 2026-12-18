@@ -530,4 +530,36 @@ describe("ChatView - control watchdog fallback row", () => {
 		expect(labels.filter((text) => text === "chat:cancel.title")).toHaveLength(0)
 		expect(labels.filter((text) => text === "chat:proceedWhileRunning.title")).toHaveLength(0)
 	})
+
+	it("restores Resume/Terminate after cancel settle when last row is leftover partial, not resume_task", async () => {
+		renderChatView()
+		mockPostMessage({ clineMessages: streamingMessages, isActivelyRunning: true })
+		await waitForActionButtons()
+		fireEvent.click(getCancel())
+		await settle()
+		mockPostMessage({
+			isActivelyRunning: false,
+			clineMessages: [
+				{ type: "say", ts: 100, say: "task", text: "Run the script" },
+				{
+					type: "say",
+					ts: 200,
+					say: "api_req_started",
+					text: JSON.stringify({ request: "test", cancelReason: "user_cancelled" }),
+				},
+				{ type: "say", ts: 300, say: "text", text: "working", partial: true },
+			],
+		})
+		await waitFor(
+			() => {
+				const labels = Array.from(document.querySelectorAll("button")).map((button) => button.textContent)
+				expect(labels.filter((text) => text === "chat:resumeTask.title")).toHaveLength(1)
+				expect(labels.filter((text) => text === "chat:terminate.title")).toHaveLength(1)
+			},
+			{ timeout: 2000 },
+		)
+		const labels = Array.from(document.querySelectorAll("button")).map((button) => button.textContent)
+		expect(labels.filter((text) => text === "chat:cancel.title")).toHaveLength(0)
+		expect(document.querySelector('[data-testid="watchdog-controls"]')).toBeNull()
+	})
 })

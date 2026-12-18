@@ -219,7 +219,11 @@ export class ParallelManager {
 
 	private findByTaskId(taskId: string): SessionState | undefined {
 		for (const state of this.sessions.values()) {
-			if (state.task?.taskId === taskId) {
+			if (
+				state.task?.taskId === taskId ||
+				state.info.taskId === taskId ||
+				state.info.sessionId === taskId
+			) {
 				return state
 			}
 		}
@@ -1305,7 +1309,39 @@ export class ParallelManager {
 	}
 
 	conversationForSession(sessionId: string): ParallelConversation | undefined {
-		return (this.conversations ?? []).find((c) => c.sessionId === sessionId)
+		return (this.conversations ?? []).find((c) => c.sessionId === sessionId || c.id === sessionId)
+	}
+
+	private sessionMatchesConversation(
+		session: { sessionId?: string; taskId?: string },
+		conversation: ParallelConversation,
+	): boolean {
+		return (
+			session.sessionId === conversation.sessionId ||
+			session.taskId === conversation.sessionId ||
+			session.sessionId === conversation.id ||
+			session.taskId === conversation.id
+		)
+	}
+
+	/** Resolve the rail row for a live task, including stale self-parent synthesis. */
+	private conversationForLiveTask(
+		taskId: string,
+		existing?: { sessionId?: string; taskId?: string; parentTaskId?: string },
+	): ParallelConversation | undefined {
+		const list = this.conversations ?? []
+		return (
+			list.find((c) => c.sessionId === taskId || c.id === taskId) ??
+			(existing
+				? list.find(
+						(c) =>
+							this.sessionMatchesConversation(existing, c) ||
+							(existing.parentTaskId === c.id &&
+								existing.sessionId === existing.taskId &&
+								existing.taskId === taskId),
+					)
+				: undefined)
+		)
 	}
 
 	/**
@@ -1718,6 +1754,7 @@ export class ParallelManager {
 			const existing = sessions.find(
 				(session) => session.sessionId === task.taskId || session.taskId === task.taskId,
 			)
+			const conversation = this.conversationForLiveTask(task.taskId, existing)
 			if (existing) {
 				// kilocode_change: a live task (including a wait-command loop)
 				// must upgrade a stale completed/cancelled session. Skipping
@@ -1726,9 +1763,34 @@ export class ParallelManager {
 					existing.status = "running"
 					existing.endedAt = undefined
 				}
+				const state =
+					this.getSession(task.taskId) ??
+					(existing.sessionId ? this.getSession(existing.sessionId) : undefined)
+				if (state && state.info.status !== "running") {
+					state.info.status = "running"
+					state.info.endedAt = undefined
+				}
+				if (conversation) {
+					// Stale live-root synthesis used parentTaskId === conversation.id.
+					// Waiting then treated this row as blocked-on-child and stole
+					// the blue running spinner. Rewrite only that self-parent, and
+					// persist onto SessionState so the next broadcast still matches.
+					if (existing.parentTaskId === conversation.id) {
+						existing.parentTaskId = task.taskId
+						if (state && state.info.parentTaskId === conversation.id) {
+							state.info.parentTaskId = task.taskId
+						}
+					}
+					if (!this.sessionMatchesConversation(existing, conversation)) {
+						const rowKey = conversation.sessionId ?? conversation.id
+						existing.sessionId = rowKey
+						if (state && !this.sessionMatchesConversation(state.info, conversation)) {
+							state.info.sessionId = rowKey
+						}
+					}
+				}
 				continue
 			}
-			const conversation = this.conversationForSession(task.taskId)
 			if (!conversation) {
 				continue
 			}

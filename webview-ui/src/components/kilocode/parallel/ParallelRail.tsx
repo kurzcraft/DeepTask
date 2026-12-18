@@ -290,12 +290,6 @@ export const ParallelRail = ({
 					) {
 						return false
 					}
-					// The conversation's own live session is not a child.
-					// Stale synthesis used parentTaskId === conversation.id,
-					// which made this row look like it was waiting on itself.
-					if (sessionMatchesConversation(session, conversation)) {
-						return false
-					}
 					return (
 						parentKeys.has(session.parentTaskId) &&
 						!sessionMatchesConversation(session, conversation)
