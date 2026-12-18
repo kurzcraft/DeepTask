@@ -1739,9 +1739,12 @@ export class ParallelManager {
 			// write, so do not skip the backfill here.
 			// kilocode_change end
 			sessions.push({
-				sessionId: task.taskId,
+				sessionId: conversation.sessionId ?? conversation.id,
 				taskId: task.taskId,
-				parentTaskId: conversation.id,
+				// A root live task is not a subagent. Using conversation.id here
+				// made waitingConversationIds treat the row as blocked-on-child
+				// and stole the blue running spinner.
+				parentTaskId: task.taskId,
 				label: conversation.title ?? conversation.id,
 				task: conversation.title ?? conversation.id,
 				status: "running",

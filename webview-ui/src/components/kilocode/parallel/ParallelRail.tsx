@@ -213,13 +213,20 @@ export const ParallelRail = ({
 	railWidthRef.current = railWidth
 
 	const sessionMatchesConversation = (
-		session: { sessionId?: string; taskId?: string },
+		session: { sessionId?: string; taskId?: string; parentTaskId?: string },
 		conversation: ParallelConversation,
 	) =>
 		session.sessionId === conversation.sessionId ||
 		session.taskId === conversation.sessionId ||
 		session.sessionId === conversation.id ||
-		session.taskId === conversation.id
+		session.taskId === conversation.id ||
+		// Stale live-root synthesis used parentTaskId === conversation.id and
+		// may not share sessionId when the conversation was never bound.
+		// Real children use parentTaskId === parent.taskId, not conversation.id.
+		(!!session.parentTaskId &&
+			session.parentTaskId === conversation.id &&
+			!!session.sessionId &&
+			session.sessionId === session.taskId)
 
 	const runningConversationIds = useMemo(() => {
 		const ids = new Set<string>()
@@ -270,13 +277,30 @@ export const ParallelRail = ({
 				}
 			}
 			if (
-				sessions.some(
-					(session) =>
-						session.status === "running" &&
-						Boolean(session.parentTaskId) &&
+				sessions.some((session) => {
+					if (session.status !== "running" || !session.parentTaskId) {
+						return false
+					}
+					// A live root task is synthesized with parentTaskId === taskId.
+					// That is not a child dispatch; treating it as waiting stole
+					// the blue running spinner.
+					if (
+						session.parentTaskId === session.taskId ||
+						session.parentTaskId === session.sessionId
+					) {
+						return false
+					}
+					// The conversation's own live session is not a child.
+					// Stale synthesis used parentTaskId === conversation.id,
+					// which made this row look like it was waiting on itself.
+					if (sessionMatchesConversation(session, conversation)) {
+						return false
+					}
+					return (
 						parentKeys.has(session.parentTaskId) &&
-						!sessionMatchesConversation(session, conversation),
-				)
+						!sessionMatchesConversation(session, conversation)
+					)
+				})
 			) {
 				ids.add(conversation.id)
 			}

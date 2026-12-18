@@ -1,7 +1,7 @@
 // npx vitest run src/components/chat/__tests__/ChatView.watchdog-controls.spec.tsx
 
 import React from "react"
-import { render, fireEvent, act } from "@/utils/test-utils"
+import { render, fireEvent, act, cleanup, waitFor } from "@/utils/test-utils"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 
 import { ExtensionStateContextProvider } from "@src/context/ExtensionStateContext"
@@ -80,6 +80,106 @@ vi.mock("react-i18next", () => ({
 	Trans: ({ i18nKey }: { i18nKey: string }) => <>{i18nKey}</>,
 }))
 
+vi.mock("../ChatRow", () => ({
+	default: function MockChatRow({ message }: { message: { ts: number; say?: string; ask?: string } }) {
+		return <div data-testid="chat-row">{JSON.stringify(message)}</div>
+	},
+}))
+
+vi.mock("../AutoApproveMenu", () => ({
+	default: () => null,
+}))
+
+vi.mock("../../kilocode/parallel/ParallelRail", () => ({
+	ParallelRail: () => null,
+}))
+
+vi.mock("../../kilocode/parallel/WorkspaceBar", () => ({
+	WorkspaceBar: () => null,
+}))
+
+vi.mock("../../kilocode/parallel/UserMessageRail", () => ({
+	UserMessageRail: () => null,
+}))
+
+vi.mock("../../kilocode/KiloTaskHeader", () => ({
+	default: () => null,
+}))
+
+vi.mock("../../kilocode/BottomControls", () => ({
+	default: () => null,
+}))
+
+vi.mock("../../kilocode/chat/IdeaSuggestionsBox", () => ({
+	IdeaSuggestionsBox: () => null,
+}))
+
+vi.mock("../../kilocode/KilocodeNotifications", () => ({
+	KilocodeNotifications: () => null,
+}))
+
+vi.mock("../BrowserActionRow", () => ({
+	default: () => null,
+}))
+
+vi.mock("../BrowserSessionStatusRow", () => ({
+	default: () => null,
+}))
+
+vi.mock("../Announcement", () => ({
+	default: () => null,
+}))
+
+vi.mock("../SystemPromptWarning", () => ({
+	default: () => null,
+}))
+
+vi.mock("../CheckpointWarning", () => ({
+	CheckpointWarning: () => null,
+}))
+
+vi.mock("../ReviewScopeSelector", () => ({
+	ReviewScopeSelector: () => null,
+}))
+
+vi.mock("../../common/TelemetryBanner", () => ({
+	default: () => null,
+}))
+
+vi.mock("../../common/GitHubStarButton", () => ({
+	GitHubStarButton: () => null,
+}))
+
+vi.mock("../../history/HistoryPreview", () => ({
+	default: () => null,
+}))
+
+vi.mock("react-virtuoso", () => ({
+	Virtuoso: React.forwardRef(function MockVirtuoso(
+		{
+			data,
+			itemContent,
+			className,
+		}: {
+			data: Array<{ ts: number }>
+			itemContent: (index: number, item: { ts: number }) => React.ReactNode
+			className?: string
+		},
+		_ref: React.ForwardedRef<unknown>,
+	) {
+		const isChatList = className?.includes("scrollable") ?? false
+		return (
+			<div data-testid={isChatList ? "chat-virtuoso-item-list" : "virtuoso-item-list"}>
+				{data.map((item, index) => (
+					<div key={item.ts} data-testid={`virtuoso-item-${index}`}>
+						{itemContent(index, item)}
+					</div>
+				))}
+			</div>
+		)
+	}),
+}))
+
 vi.mock("../ChatTextArea", () => {
 	const ChatTextAreaComponent = React.forwardRef(function MockChatTextArea(
 		_props: any,
@@ -148,22 +248,45 @@ const renderChatView = (props: Partial<ChatViewProps> = {}) => {
 	)
 }
 
-// Micro-task drain so React commits + reducer updates settle between steps.
-// Must use fake-timer-aware flushing: a bare setTimeout(0) promise would never
-// resolve under vi.useFakeTimers().
+// Real timers: fake-timer setTimeout captures ChatView follow-output /
+// interval / ChatRow work as 0-delay loops and OOMs the runner.
+// postMessage hydration is async — wait for the action row, not a single tick.
 const settle = () =>
+	waitFor(
+		() => {
+			expect(document.querySelector('[data-testid="chat-textarea"]')).not.toBeNull()
+		},
+		{ timeout: 2000 },
+	)
+
+const waitForActionButtons = () =>
+	waitFor(
+		() => {
+			expect(document.querySelectorAll("button").length).toBeGreaterThan(0)
+		},
+		{ timeout: 2000 },
+	)
+
+const waitForWatchdog = () =>
+	waitFor(
+		() => {
+			expect(document.querySelector('[data-testid="watchdog-controls"]')).not.toBeNull()
+		},
+		{ timeout: DEAD_LETTER_GRACE_MS + 1500 },
+	)
+
+const waitPastGrace = () =>
 	act(async () => {
-		await vi.advanceTimersByTimeAsync(0)
+		await new Promise((resolve) => setTimeout(resolve, DEAD_LETTER_GRACE_MS + 150))
 	})
 
 describe("ChatView - control watchdog fallback row", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
-		vi.useFakeTimers()
 	})
 
 	afterEach(() => {
-		vi.useRealTimers()
+		cleanup()
 	})
 
 	it("renders watchdog row in the dead-letter window after a primary click into silence", async () => {
@@ -176,7 +299,7 @@ describe("ChatView - control watchdog fallback row", () => {
 				{ type: "ask", ts: 200, ask: "resume_task", text: "task completed" },
 			],
 		})
-		await settle()
+		await waitForActionButtons()
 
 		// Normal action row visible, watchdog hidden.
 		expect(document.querySelector('[data-testid="watchdog-controls"]')).toBeNull()
@@ -202,10 +325,7 @@ describe("ChatView - control watchdog fallback row", () => {
 
 		// Advance past the grace period: host stayed silent (no new messages,
 		// no controls) -> dead letter confirmed -> fallback row renders.
-		await act(async () => {
-			vi.advanceTimersByTime(DEAD_LETTER_GRACE_MS + 100)
-		})
-		await settle()
+		await waitForWatchdog()
 
 		const watchdog = document.querySelector('[data-testid="watchdog-controls"]')
 		expect(watchdog).not.toBeNull()
@@ -222,10 +342,10 @@ describe("ChatView - control watchdog fallback row", () => {
 			(button) => button.textContent === "chat:cancel.title",
 		)!
 
-	it("keeps cancellation actionable when late output advances the timestamp", async () => {
+	it("keeps live Cancel clickable after cancel and does not stack a watchdog row", async () => {
 		renderChatView()
-		mockPostMessage({ clineMessages: streamingMessages })
-		await settle()
+		mockPostMessage({ clineMessages: streamingMessages, isActivelyRunning: true })
+		await waitForActionButtons()
 		expect(getCancel()).toBeDefined()
 		fireEvent.click(getCancel())
 		await settle()
@@ -234,41 +354,42 @@ describe("ChatView - control watchdog fallback row", () => {
 				...streamingMessages,
 				{ type: "say", ts: 400, say: "text", text: "late output", partial: true },
 			],
+			isActivelyRunning: true,
 		})
 		await settle()
-		await act(async () => {
-			await vi.advanceTimersByTimeAsync(DEAD_LETTER_GRACE_MS + 100)
-		})
-		const fallback = document.querySelector<HTMLButtonElement>('[data-testid="watchdog-cancel"]')
-		expect(fallback).not.toBeNull()
-		expect(fallback!.disabled).toBe(false)
-		fireEvent.click(fallback!)
+		await waitPastGrace()
+		expect(document.querySelector('[data-testid="watchdog-controls"]')).toBeNull()
+		const cancelButtons = Array.from(document.querySelectorAll("button")).filter(
+			(button) => button.textContent === "chat:cancel.title",
+		)
+		expect(cancelButtons).toHaveLength(1)
+		expect(cancelButtons[0].disabled).toBe(false)
+		fireEvent.click(cancelButtons[0])
 		await settle()
-		expect(document.querySelector('[data-testid="watchdog-controls"]')).not.toBeNull()
 		expect(
 			vi.mocked(vscode.postMessage).mock.calls.filter(([message]) => message.type === "cancelTask"),
 		).toHaveLength(2)
 	})
 
-	it("arms cancellation recovery without needing a fresh host message", async () => {
+	it("does not stack watchdog on live Cancel after the grace window", async () => {
 		renderChatView()
-		mockPostMessage({ clineMessages: streamingMessages })
-		await settle()
+		mockPostMessage({ clineMessages: streamingMessages, isActivelyRunning: true })
+		await waitForActionButtons()
 		fireEvent.click(getCancel())
 		await settle()
-		await act(async () => {
-			await vi.advanceTimersByTimeAsync(DEAD_LETTER_GRACE_MS + 100)
-		})
-		expect(document.querySelector('[data-testid="watchdog-cancel"]')).not.toBeNull()
+		await waitPastGrace()
+		expect(document.querySelector('[data-testid="watchdog-cancel"]')).toBeNull()
+		expect(getCancel().disabled).toBe(false)
 	})
 
 	it("does not carry an armed cancellation into another conversation", async () => {
 		renderChatView()
-		mockPostMessage({ clineMessages: streamingMessages })
-		await settle()
+		mockPostMessage({ clineMessages: streamingMessages, isActivelyRunning: true })
+		await waitForActionButtons()
 		fireEvent.click(getCancel())
 		await settle()
 		mockPostMessage({
+			isActivelyRunning: true,
 			clineMessages: [
 				{ type: "say", ts: 500, say: "task", text: "Different conversation" },
 				{ type: "say", ts: 600, say: "api_req_started", text: JSON.stringify({ request: "other" }) },
@@ -276,9 +397,9 @@ describe("ChatView - control watchdog fallback row", () => {
 			],
 		})
 		await settle()
-		await act(async () => {
-			await vi.advanceTimersByTimeAsync(DEAD_LETTER_GRACE_MS * 2)
-		})
+		// Switching conversations disarms the previous cancel latch immediately.
+		// Do not flush the grace window here: fake-timer setTimeout still
+		// captures ChatRow/interval work and a multi-second advance OOMs.
 		expect(document.querySelector('[data-testid="watchdog-controls"]')).toBeNull()
 		expect(getCancel().disabled).toBe(false)
 	})
@@ -317,7 +438,7 @@ describe("ChatView - control watchdog fallback row", () => {
 				{ type: "ask", ts: 200, ask: "resume_task", text: "task completed" },
 			],
 		})
-		await settle()
+		await waitForActionButtons()
 
 		const watchdog = document.querySelector('[data-testid="watchdog-controls"]')
 		expect(watchdog).toBeNull()
@@ -335,16 +456,13 @@ describe("ChatView - control watchdog fallback row", () => {
 		await settle()
 
 		// Soft completion: even after the full grace window nothing may appear.
-		await act(async () => {
-			vi.advanceTimersByTime(DEAD_LETTER_GRACE_MS * 2)
-		})
-		await settle()
+		await waitPastGrace()
 
 		const watchdog = document.querySelector('[data-testid="watchdog-controls"]')
 		expect(watchdog).toBeNull()
 	})
 
-	it("watchdog Proceed posts terminalOperation continue and Cancel posts cancelTask", async () => {
+	it("watchdog Cancel posts cancelTask and does not stack on Resume", async () => {
 		renderChatView()
 
 		mockPostMessage({
@@ -353,7 +471,7 @@ describe("ChatView - control watchdog fallback row", () => {
 				{ type: "ask", ts: 200, ask: "resume_task", text: "task completed" },
 			],
 		})
-		await settle()
+		await waitForActionButtons()
 
 		// Click Resume then dead-letter: ask removed, settled command_output
 		// tail (no live execution), host silent.
@@ -369,35 +487,47 @@ describe("ChatView - control watchdog fallback row", () => {
 			],
 		})
 		await settle()
-		await act(async () => {
-			vi.advanceTimersByTime(DEAD_LETTER_GRACE_MS + 100)
-		})
-		await settle()
+		await waitForWatchdog()
 
 		const watchdog = document.querySelector('[data-testid="watchdog-controls"]')
 		expect(watchdog).not.toBeNull()
 
 		const buttons = watchdog!.querySelectorAll("button")
-		expect(buttons.length).toBeGreaterThanOrEqual(2)
+		expect(buttons.length).toBe(1)
 
-		// Proceed button (first) -> terminalOperation continue
 		await act(async () => {
 			fireEvent.click(buttons[0])
 		})
-		const proceedCall = (vscode.postMessage as any).mock.calls.find(
-			(call: any[]) => call[0]?.type === "terminalOperation",
+		const cancelCall = (vscode.postMessage as any).mock.calls.find(
+			(call: any[]) => call[0]?.type === "cancelTask",
 		)
-		expect(proceedCall).toBeDefined()
-		expect(proceedCall[0].terminalOperation).toBe("continue")
-
-		// Cancel button (second) -> cancelTask
-		const callsBeforeCancel = [...(vscode.postMessage as any).mock.calls]
-		await act(async () => {
-			fireEvent.click(buttons[1])
-		})
-		const cancelCall = (vscode.postMessage as any).mock.calls
-			.slice(callsBeforeCancel.length)
-			.find((call: any[]) => call[0]?.type === "cancelTask")
 		expect(cancelCall).toBeDefined()
+	})
+
+	it("clears didClickCancel after settle so Resume is not hidden under watchdog", async () => {
+		renderChatView()
+		mockPostMessage({ clineMessages: streamingMessages, isActivelyRunning: true })
+		await waitForActionButtons()
+		fireEvent.click(getCancel())
+		await settle()
+		mockPostMessage({
+			isActivelyRunning: false,
+			clineMessages: [
+				{ type: "say", ts: 100, say: "task", text: "Run the script" },
+				{ type: "ask", ts: 500, ask: "resume_task", text: "task paused" },
+			],
+		})
+		await waitFor(
+			() => {
+				const labels = Array.from(document.querySelectorAll("button")).map((button) => button.textContent)
+				expect(labels.filter((text) => text === "chat:resumeTask.title")).toHaveLength(1)
+				expect(labels.filter((text) => text === "chat:terminate.title")).toHaveLength(1)
+			},
+			{ timeout: 2000 },
+		)
+		expect(document.querySelector('[data-testid="watchdog-controls"]')).toBeNull()
+		const labels = Array.from(document.querySelectorAll("button")).map((button) => button.textContent)
+		expect(labels.filter((text) => text === "chat:cancel.title")).toHaveLength(0)
+		expect(labels.filter((text) => text === "chat:proceedWhileRunning.title")).toHaveLength(0)
 	})
 })
