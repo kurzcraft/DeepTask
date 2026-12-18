@@ -564,6 +564,8 @@
 		"toggleFolder": "展开或折叠文件夹",
 		"toggleWorkspace": "展开或折叠工作区",
 		"forkWorkspace": "分叉工作区",
+		"purgeNonMainWorkspaces": "删除全部非主工作区（归档对话）",
+		"archiveMainWorkspace": "从侧栏删除主工作区（归档，不删仓库、不丢历史）",
 		"deleteWorkspace": "删除工作区",
 		"deleteWorkspaceConfirm": "删除工作区 {{name}}？其中的对话会移回 main。",
 		"archived": "已归档"

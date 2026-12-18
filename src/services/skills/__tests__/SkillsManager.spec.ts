@@ -1,16 +1,25 @@
 import * as path from "path"
 
 // Use vi.hoisted to ensure mocks are available during hoisting
-const { mockStat, mockReadFile, mockReaddir, mockHomedir, mockDirectoryExists, mockFileExists, mockRealpath } =
-	vi.hoisted(() => ({
-		mockStat: vi.fn(),
-		mockReadFile: vi.fn(),
-		mockReaddir: vi.fn(),
-		mockHomedir: vi.fn(),
-		mockDirectoryExists: vi.fn(),
-		mockFileExists: vi.fn(),
-		mockRealpath: vi.fn(),
-	}))
+const {
+	mockStat,
+	mockReadFile,
+	mockReaddir,
+	mockHomedir,
+	mockDirectoryExists,
+	mockFileExists,
+	mockRealpath,
+	mockResolveBuiltinSkillsDir,
+} = vi.hoisted(() => ({
+	mockStat: vi.fn(),
+	mockReadFile: vi.fn(),
+	mockReaddir: vi.fn(),
+	mockHomedir: vi.fn(),
+	mockDirectoryExists: vi.fn(),
+	mockFileExists: vi.fn(),
+	mockRealpath: vi.fn(),
+	mockResolveBuiltinSkillsDir: vi.fn(),
+}))
 
 // Platform-agnostic test paths
 // Use forward slashes for consistency, then normalize with path.normalize
@@ -59,8 +68,14 @@ const GLOBAL_ROO_DIR = p(HOME_DIR, ".kilocode")
 // Mock roo-config
 vi.mock("../../roo-config", () => ({
 	getGlobalRooDirectory: () => GLOBAL_ROO_DIR,
+	getProjectRooDirectoryForCwd: (cwd: string) => p(cwd, ".kilocode"),
 	directoryExists: mockDirectoryExists,
 	fileExists: mockFileExists,
+}))
+
+vi.mock("../seedBuiltinSkills", () => ({
+	resolveBuiltinSkillsDir: mockResolveBuiltinSkillsDir,
+	seedBuiltinSkills: vi.fn(),
 }))
 
 import { SkillsManager } from "../SkillsManager"
@@ -77,13 +92,17 @@ describe("SkillsManager", () => {
 	const projectRooDir = p(PROJECT_DIR, ".kilocode")
 	const projectSkillsDir = p(projectRooDir, "skills")
 
+	const bundledSkillsDir = p("/ext", "defaults", "skills")
+
 	beforeEach(() => {
 		vi.clearAllMocks()
 		mockHomedir.mockReturnValue(HOME_DIR)
+		mockResolveBuiltinSkillsDir.mockResolvedValue(undefined)
 
 		// Create mock provider
 		mockProvider = {
 			cwd: PROJECT_DIR,
+			context: { extensionUri: { fsPath: "/ext" } } as any,
 			customModesManager: {
 				getCustomModes: vi.fn().mockResolvedValue([]),
 			} as any,
@@ -197,6 +216,86 @@ Instructions here...`
 			expect(skills).toHaveLength(1)
 			expect(skills[0].name).toBe("code-review")
 			expect(skills[0].source).toBe("project")
+		})
+
+		it("should discover bundled skills when the user copy is missing", async () => {
+			const universeDir = p(bundledSkillsDir, "universe-memory")
+			const universeMd = p(universeDir, "SKILL.md")
+			mockResolveBuiltinSkillsDir.mockResolvedValue(bundledSkillsDir)
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === bundledSkillsDir)
+			mockRealpath.mockImplementation(async (pathArg: string) => pathArg)
+			mockReaddir.mockImplementation(async (dir: string) => (dir === bundledSkillsDir ? ["universe-memory"] : []))
+			mockStat.mockImplementation(async (pathArg: string) => {
+				if (pathArg === universeDir) return { isDirectory: () => true }
+				throw new Error("Not found")
+			})
+			mockFileExists.mockImplementation(async (file: string) => file === universeMd)
+			mockReadFile.mockImplementation(async (file: string) => {
+				if (file === universeMd) {
+					return `---
+name: universe-memory
+description: Search and store reusable memories
+---
+
+# Universe Memory
+`
+				}
+				throw new Error("File not found")
+			})
+
+			await skillsManager.discoverSkills()
+
+			const skills = skillsManager.getSkillsForMode("code")
+			expect(skills).toHaveLength(1)
+			expect(skills[0].name).toBe("universe-memory")
+			expect(skills[0].source).toBe("bundled")
+			expect(skills[0].path).toBe(universeMd)
+		})
+
+		it("should let a global user copy override the bundled skill", async () => {
+			const bundledDir = p(bundledSkillsDir, "universe-memory")
+			const bundledMd = p(bundledDir, "SKILL.md")
+			const globalDir = p(globalSkillsDir, "universe-memory")
+			const globalMd = p(globalDir, "SKILL.md")
+			mockResolveBuiltinSkillsDir.mockResolvedValue(bundledSkillsDir)
+
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir === bundledSkillsDir || dir === globalSkillsDir)
+			mockRealpath.mockImplementation(async (pathArg: string) => pathArg)
+			mockReaddir.mockImplementation(async (dir: string) => {
+				if (dir === bundledSkillsDir || dir === globalSkillsDir) return ["universe-memory"]
+				return []
+			})
+			mockStat.mockImplementation(async (pathArg: string) => {
+				if (pathArg === bundledDir || pathArg === globalDir) return { isDirectory: () => true }
+				throw new Error("Not found")
+			})
+			mockFileExists.mockImplementation(async (file: string) => file === bundledMd || file === globalMd)
+			mockReadFile.mockImplementation(async (file: string) => {
+				if (file === bundledMd) {
+					return `---
+name: universe-memory
+description: Bundled copy
+---
+`
+				}
+				if (file === globalMd) {
+					return `---
+name: universe-memory
+description: User override
+---
+`
+				}
+				throw new Error("File not found")
+			})
+
+			await skillsManager.discoverSkills()
+
+			const skills = skillsManager.getSkillsForMode("code")
+			expect(skills).toHaveLength(1)
+			expect(skills[0].source).toBe("global")
+			expect(skills[0].description).toBe("User override")
+			expect(skills[0].path).toBe(globalMd)
 		})
 
 		it("should discover mode-specific skills", async () => {

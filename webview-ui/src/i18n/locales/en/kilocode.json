@@ -387,6 +387,7 @@
 	"skills": {
 		"description": "Skills provide specialized instructions for specific tasks. They are automatically applied when relevant to your request.",
 		"noSkills": "No skills installed",
+		"bundledSkills": "Built-in Skills",
 		"projectSkills": "Project Skills",
 		"globalSkills": "Global Skills",
 		"deleteDialog": {

@@ -19,7 +19,7 @@ interface SkillMetadata {
 	name: string
 	description: string
 	path: string
-	source: "global" | "project"
+	source: "global" | "project" | "bundled"
 	mode?: string
 }
 
@@ -46,11 +46,12 @@ const InstalledSkillsView = () => {
 	}, [])
 
 	const handleDelete = (skill: SkillMetadata) => {
+		if (skill.source === "bundled") return
 		setSkillToDelete(skill)
 	}
 
 	const confirmDelete = () => {
-		if (!skillToDelete) return
+		if (!skillToDelete || skillToDelete.source === "bundled") return
 
 		vscode.postMessage({
 			type: "removeInstalledMarketplaceItem",
@@ -70,6 +71,7 @@ const InstalledSkillsView = () => {
 		setSkillToDelete(null)
 	}
 
+	const bundledSkills = skills.filter((s) => s.source === "bundled")
 	const globalSkills = skills.filter((s) => s.source === "global")
 	const projectSkills = skills.filter((s) => s.source === "project")
 
@@ -94,6 +96,10 @@ const InstalledSkillsView = () => {
 				</div>
 			) : (
 				<>
+					{bundledSkills.length > 0 && (
+						<SkillsSection title={t("kilocode:skills.bundledSkills")} skills={bundledSkills} />
+					)}
+
 					{/* Project Skills */}
 					{projectSkills.length > 0 && (
 						<SkillsSection
@@ -140,7 +146,7 @@ const InstalledSkillsView = () => {
 interface SkillsSectionProps {
 	title: string
 	skills: SkillMetadata[]
-	onDelete: (skill: SkillMetadata) => void
+	onDelete?: (skill: SkillMetadata) => void
 }
 
 const SkillsSection = ({ title, skills, onDelete }: SkillsSectionProps) => {
@@ -158,7 +164,7 @@ const SkillsSection = ({ title, skills, onDelete }: SkillsSectionProps) => {
 
 interface SkillRowProps {
 	skill: SkillMetadata
-	onDelete: (skill: SkillMetadata) => void
+	onDelete?: (skill: SkillMetadata) => void
 }
 
 const SkillRow = ({ skill, onDelete }: SkillRowProps) => {
@@ -182,9 +188,11 @@ const SkillRow = ({ skill, onDelete }: SkillRowProps) => {
 				</div>
 				<div className="text-xs text-[var(--vscode-descriptionForeground)] truncate">{skill.description}</div>
 			</div>
-			<Button variant="ghost" size="icon" onClick={() => onDelete(skill)} style={{ marginLeft: "8px" }}>
-				<span className="codicon codicon-trash" style={{ fontSize: "14px" }}></span>
-			</Button>
+			{onDelete && (
+				<Button variant="ghost" size="icon" onClick={() => onDelete(skill)} style={{ marginLeft: "8px" }}>
+					<span className="codicon codicon-trash" style={{ fontSize: "14px" }}></span>
+				</Button>
+			)}
 		</div>
 	)
 }

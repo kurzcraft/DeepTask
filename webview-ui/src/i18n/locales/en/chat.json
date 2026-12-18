@@ -555,6 +555,8 @@
 		"toggleFolder": "Expand or collapse folder",
 		"toggleWorkspace": "Expand or collapse workspace",
 		"forkWorkspace": "Fork workspace",
+		"purgeNonMainWorkspaces": "Delete all non-main workspaces (archive chats)",
+		"archiveMainWorkspace": "Remove main workspace from the rail (archive; does not delete the repo or history)",
 		"deleteWorkspace": "Delete workspace",
 		"deleteWorkspaceConfirm": "Delete workspace {{name}}? Conversations move back to main.",
 		"archived": "Archived"

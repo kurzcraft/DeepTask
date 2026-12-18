@@ -170,6 +170,9 @@ describe("File-Based Custom System Prompt", () => {
 		expect(prompt).toContain("last 80-200 lines")
 		expect(prompt).toContain("HISTORY CONVERSATION LOOKUP")
 		expect(prompt).toContain("deeptask-history-view")
+		expect(prompt).toContain("UNIVERSE MEMORY")
+		expect(prompt).toContain("universe-memory")
+		expect(prompt).toContain("defaults/skills/universe-memory")
 		expect(prompt).toContain("PROGRESSIVE THINKING")
 		expect(prompt).toContain("Each thought must be strictly incremental")
 

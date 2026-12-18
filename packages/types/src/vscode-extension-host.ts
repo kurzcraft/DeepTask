@@ -423,7 +423,7 @@ export interface ExtensionMessage {
 		name: string
 		description: string
 		path: string
-		source: "global" | "project"
+		source: "global" | "project" | "bundled"
 		mode?: string
 	}>
 	queuedMessages?: QueuedMessage[]
@@ -900,6 +900,7 @@ export interface WebviewMessage {
 		| "parallel.forkConversation" // kilocode_change: fork a conversation with full context
 		| "parallel.forkWorkspace" // kilocode_change: fork a folder workspace into a new git worktree
 		| "parallel.deleteWorkspace" // kilocode_change: delete a git-worktree workspace
+		| "parallel.purgeNonMainWorkspaces" // kilocode_change: delete every non-main worktree; archive their chats
 		| "codebaseIndexEnabled"
 		| "telemetrySetting"
 		| "testBrowserConnection"

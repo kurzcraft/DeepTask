@@ -326,7 +326,9 @@ describe("ParallelRail", () => {
 				onSelect={onSelect}
 			/>,
 		)
-		fireEvent.click(screen.getAllByTestId("parallel-workspace-fork")[1])
+		const forks = screen.getAllByTestId("parallel-workspace-fork")
+		expect(forks).toHaveLength(2)
+		fireEvent.click(forks[1])
 		expect(vscode.postMessage).toHaveBeenCalledWith({
 			type: "parallel.forkWorkspace",
 			text: "refactor-auth",
@@ -339,6 +341,85 @@ describe("ParallelRail", () => {
 			text: "refactor-auth",
 			values: { folderPath: "/home/user/my-project" },
 		})
+	})
+
+	test("main workspace keeps fork, always-visible purge, and no trash", () => {
+		render(
+			<ParallelRail
+				sessions={[]}
+				workspaces={[makeWorkspace()]}
+				folders={[makeFolder()]}
+				conversations={[]}
+				onSelect={onSelect}
+			/>,
+		)
+		const forks = screen.getAllByTestId("parallel-workspace-fork")
+		expect(forks).toHaveLength(2)
+		fireEvent.click(forks[0])
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "parallel.forkWorkspace",
+			text: "main",
+			values: { folderPath: "/home/user/my-project" },
+		})
+		const purge = screen.getByTestId("parallel-workspace-purge-non-main")
+		expect(purge).toHaveAttribute("data-always-visible", "true")
+		expect(purge.className).toMatch(/codicon-clear-all/)
+		expect(purge.className).not.toMatch(/opacity-0/)
+		expect(purge.className).not.toMatch(/group-hover:opacity-100/)
+		expect(screen.queryByTestId("parallel-main-workspace-delete")).not.toBeInTheDocument()
+		const mainRow = screen.getAllByTestId("parallel-rail-workspace")[0]
+		expect(mainRow.parentElement?.querySelector(".codicon-trash")).toBeNull()
+		fireEvent.click(purge)
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "parallel.purgeNonMainWorkspaces",
+			values: { folderPath: "/home/user/my-project" },
+		})
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(
+			expect.objectContaining({ type: "parallel.archiveFolder", text: "/home/user/my-project" }),
+		)
+		expect(screen.getAllByTestId("parallel-workspace-delete")).toHaveLength(1)
+	})
+
+	test("waiting parent uses a distinct marker from a running child", () => {
+		render(
+			<ParallelRail
+				sessions={[makeSession({ parentTaskId: "task-1" })]}
+				workspaces={[]}
+				folders={[makeFolder()]}
+				conversations={[makeConversation()]}
+				onSelect={onSelect}
+			/>,
+		)
+		const parent = screen.getByTestId("parallel-rail-conversation")
+		expect(parent).toHaveAttribute("data-waiting", "true")
+		expect(parent).toHaveAttribute("data-running", "false")
+		expect(screen.getByTestId("parallel-conversation-waiting")).toBeInTheDocument()
+		expect(screen.queryByTestId("parallel-conversation-running")).not.toBeInTheDocument()
+	})
+
+	test("waiting parent is not data-running even when its own session is still running", () => {
+		render(
+			<ParallelRail
+				sessions={[
+					makeSession({
+						sessionId: "task-1",
+						taskId: "task-1",
+						parentTaskId: "root",
+						label: "parent",
+					}),
+					makeSession({ parentTaskId: "task-1" }),
+				]}
+				workspaces={[]}
+				folders={[makeFolder()]}
+				conversations={[makeConversation()]}
+				onSelect={onSelect}
+			/>,
+		)
+		const parent = screen.getByTestId("parallel-rail-conversation")
+		expect(parent).toHaveAttribute("data-waiting", "true")
+		expect(parent).toHaveAttribute("data-running", "false")
+		expect(screen.getByTestId("parallel-conversation-waiting")).toBeInTheDocument()
+		expect(screen.queryByTestId("parallel-conversation-running")).not.toBeInTheDocument()
 	})
 
 	test("indents workspaces under folders and conversations under workspaces", () => {

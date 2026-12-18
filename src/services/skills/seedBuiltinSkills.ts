@@ -5,6 +5,21 @@ import * as vscode from "vscode"
 import { getGlobalRooDirectory } from "../roo-config"
 
 /**
+ * Resolve bundled skills shipped in the VSIX.
+ * Packaged builds use dist/defaults/skills; unpacked/dev uses defaults/skills.
+ */
+export async function resolveBuiltinSkillsDir(context: vscode.ExtensionContext): Promise<string | undefined> {
+	const extRoot = context.extensionUri.fsPath
+	const candidates = [path.join(extRoot, "dist", "defaults", "skills"), path.join(extRoot, "defaults", "skills")]
+	for (const candidate of candidates) {
+		if (await exists(candidate)) {
+			return candidate
+		}
+	}
+	return undefined
+}
+
+/**
  * Seed bundled skills from the VSIX into ~/.deeptask/skills on first run.
  * Never overwrite a skill directory the user already has.
  */
@@ -13,18 +28,7 @@ export async function seedBuiltinSkills(context: vscode.ExtensionContext): Promi
 		const globalSkillsDir = path.join(getGlobalRooDirectory(), "skills")
 		await fs.mkdir(globalSkillsDir, { recursive: true })
 
-		const extRoot = context.extensionUri.fsPath
-		const candidates = [
-			path.join(extRoot, "dist", "defaults", "skills"),
-			path.join(extRoot, "defaults", "skills"),
-		]
-		let builtinDir: string | undefined
-		for (const candidate of candidates) {
-			if (await exists(candidate)) {
-				builtinDir = candidate
-				break
-			}
-		}
+		const builtinDir = await resolveBuiltinSkillsDir(context)
 		if (!builtinDir) {
 			return
 		}

@@ -141,6 +141,23 @@ When the user asks to view, search, or recall a previous conversation:
 Default storage root: VS Code/VSCodium \`globalStorage/deeptask.deeptask/\` (or \`deeptask.customStoragePath\` if set). \`api_conversation_history.json\` is model I/O and must never be read.`
 }
 
+function getUniverseMemoryInstructions(): string {
+	return `====
+
+UNIVERSE MEMORY
+
+Long-term reusable lessons live in the Obsidian vault \`宇宙\` notes, not in chat history. Markdown is the source of truth; SQLite is a disposable derived cache.
+
+When a non-trivial task starts, read the bundled \`universe-memory\` skill (\`~/.deeptask/skills/universe-memory/\`; source: extension \`defaults/skills/universe-memory/\`) and search related memories before inventing a new approach. Before \`attempt_completion\`, use the same skill again: keep only a verified reusable principle, skip one-off incident logs.
+
+Do not \`read_file\` the whole vault into the main session. Run the skill script through EXTRA/bash and return only capped stdout:
+
+1. \`universe_memory.py search --query "<topic>"\`
+2. \`universe_memory.py show --id <id>\` for a single note, or a bounded line range
+
+A user copy in \`~/.deeptask/skills/universe-memory/\` may override the bundled files; absence of that copy is not absence of the skill. First launch seeds the user directory and never overwrites an existing copy.`
+}
+
 function getProgressiveThinkingInstructions(): string {
 	return `====
 
@@ -285,6 +302,8 @@ ${getContextPoisoningPreventionInstructions()}
 
 ${getHistoryConversationLookupInstructions()}
 
+${getUniverseMemoryInstructions()}
+
 ${getProgressiveThinkingInstructions()}
 
 ${getObjectiveSection()}
@@ -393,6 +412,7 @@ ${customInstructions}`
 		}
 		prompt += `\n\n${getContextPoisoningPreventionInstructions()}`
 		prompt += `\n\n${getHistoryConversationLookupInstructions()}`
+		prompt += `\n\n${getUniverseMemoryInstructions()}`
 		prompt += `\n\n${getProgressiveThinkingInstructions()}`
 		if (isNativeProtocol(getEffectiveProtocol(settings?.toolProtocol))) {
 			prompt += `\n\n${getNativeToolCallPolicyInstructions()}`

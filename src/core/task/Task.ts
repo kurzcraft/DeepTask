@@ -4506,6 +4506,22 @@ ${protocolHint}
 		}
 
 		this.abort = true
+		this.abortReason = this.abortReason ?? "user_cancelled"
+
+		// Persist cancel evidence on the last API row before the snapshot is
+		// saved. After pause the last visible row is often an answered
+		// dispatch_subagents ask, so Resume must key off this stamp rather
+		// than treating every idle answered-tool transcript as cancelled.
+		const lastApiReqIndex = findLastIndex(this.clineMessages, (message) => message.say === "api_req_started")
+		if (lastApiReqIndex >= 0 && this.clineMessages[lastApiReqIndex]) {
+			const existingData = safeJsonParse<ClineApiReqInfo>(this.clineMessages[lastApiReqIndex].text || "{}") ?? {}
+			if (existingData.cancelReason === undefined) {
+				this.clineMessages[lastApiReqIndex].text = JSON.stringify({
+					...existingData,
+					cancelReason: this.abortReason,
+				})
+			}
+		}
 
 		// Reset consecutive error counters on abort (manual intervention)
 		this.consecutiveNoToolUseCount = 0

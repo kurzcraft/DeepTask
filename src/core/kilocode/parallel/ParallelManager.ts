@@ -1495,12 +1495,60 @@ export class ParallelManager {
 			await this.loadConversations()
 			this.conversations = (this.conversations ?? []).map((c) =>
 				(c.workspacePath ?? c.folderPath) === fromWorkspacePath
-					? { ...c, workspacePath: toWorkspacePath, lastActiveAt: Date.now() }
+					? {
+							...c,
+							workspacePath: toWorkspacePath,
+							// Archived rows keep lastActiveAt so a later merge cannot
+							// prefer this path rewrite over the archived snapshot.
+							lastActiveAt: c.archivedAt ? c.lastActiveAt : Date.now(),
+						}
 					: c,
 			)
 			this.conversationsDirty = true
 			await this.persistConversations()
 			void this.broadcast()
+		})
+	}
+
+	/**
+	 * Archive every conversation bound to a workspace and rebind it to another
+	 * workspace in one write. A follow-up move() would bump lastActiveAt and can
+	 * let persistConversations' lastActiveAt merge resurrect the row without
+	 * archivedAt under the destination (usually the folder's main workspace).
+	 */
+	async archiveAndMoveConversationsToWorkspace(
+		fromWorkspacePath: string,
+		toWorkspacePath: string,
+	): Promise<ParallelConversation[]> {
+		return this.enqueueConversationWrite(async () => {
+			await this.loadConversations()
+			const now = Date.now()
+			const archived: ParallelConversation[] = []
+			this.conversations = (this.conversations ?? []).map((conversation) => {
+				if ((conversation.workspacePath ?? conversation.folderPath) !== fromWorkspacePath) {
+					return conversation
+				}
+				const next: ParallelConversation = {
+					...conversation,
+					workspacePath: toWorkspacePath,
+					archivedAt: conversation.archivedAt ?? now,
+					lastActiveAt: now,
+				}
+				archived.push(next)
+				return next
+			})
+			if (archived.length === 0) {
+				return archived
+			}
+			this.conversationsDirty = true
+			const archivedIds = new Set(archived.map((conversation) => conversation.id))
+			if (this.activeConversationId && archivedIds.has(this.activeConversationId)) {
+				const visible = this.conversations.filter((conversation) => !conversation.archivedAt)
+				await this.setActiveConversation(visible[0]?.id)
+			}
+			await this.persistConversations("replace")
+			void this.broadcast()
+			return archived
 		})
 	}
 
@@ -1542,6 +1590,38 @@ export class ParallelManager {
 			await this.persistConversations("replace")
 			void this.broadcast()
 			return removed
+		})
+	}
+
+	/** Hide every conversation bound to a workspace without deleting history. */
+	async archiveConversationsInWorkspace(workspacePath: string): Promise<ParallelConversation[]> {
+		return this.enqueueConversationWrite(async () => {
+			await this.loadConversations()
+			const now = Date.now()
+			const archived: ParallelConversation[] = []
+			this.conversations = (this.conversations ?? []).map((conversation) => {
+				if ((conversation.workspacePath ?? conversation.folderPath) !== workspacePath) {
+					return conversation
+				}
+				if (conversation.archivedAt) {
+					return conversation
+				}
+				const next = { ...conversation, archivedAt: now, lastActiveAt: now }
+				archived.push(next)
+				return next
+			})
+			if (archived.length === 0) {
+				return archived
+			}
+			this.conversationsDirty = true
+			const archivedIds = new Set(archived.map((conversation) => conversation.id))
+			if (this.activeConversationId && archivedIds.has(this.activeConversationId)) {
+				const visible = this.conversations.filter((conversation) => !conversation.archivedAt)
+				await this.setActiveConversation(visible[0]?.id)
+			}
+			await this.persistConversations()
+			void this.broadcast()
+			return archived
 		})
 	}
 

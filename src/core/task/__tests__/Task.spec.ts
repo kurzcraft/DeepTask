@@ -3246,8 +3246,8 @@ describe("Queued message processing after condense", () => {
 		]
 		vi.spyOn(task as any, "getSavedClineMessages").mockResolvedValue(uiMessages)
 		vi.spyOn(task as any, "getSavedApiConversationHistory").mockResolvedValue([])
-		vi.spyOn(task as any, "overwriteClineMessages").mockImplementation(async (messages: unknown[]) => {
-			;(task as any).clineMessages = messages
+		vi.spyOn(task as any, "overwriteClineMessages").mockImplementation(async (...args: unknown[]) => {
+			;(task as any).clineMessages = args[0]
 		})
 		let postedBeforeAsk = false
 		provider.postStateToWebview = vi.fn().mockImplementation(async () => {

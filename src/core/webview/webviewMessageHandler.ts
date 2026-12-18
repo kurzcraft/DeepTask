@@ -1243,6 +1243,63 @@ export const webviewMessageHandler = async (
 			}
 			break
 		}
+		case "parallel.purgeNonMainWorkspaces": {
+			const folderPath = String(message.values?.folderPath ?? message.text ?? "").trim()
+			const manager = provider.parallelManager
+			await manager.getFolders()
+			await provider.workspaceRegistry.load()
+			const targets = provider.workspaceRegistry
+				.list()
+				.filter((workspace) => workspace.name !== "main" && (!folderPath || workspace.folderPath === folderPath))
+			if (targets.length === 0) {
+				break
+			}
+			let occupied = false
+			for (const workspace of targets) {
+				if (await manager.isWorkspaceOccupied(workspace.path)) {
+					occupied = true
+					break
+				}
+			}
+			if (occupied) {
+				const yes = t("common:answers.yes")
+				const confirmed = await vscode.window.showWarningMessage(
+					t("common:confirmation.purge_non_main_workspaces_running", { count: targets.length }),
+					{ modal: true },
+					yes,
+				)
+				if (confirmed !== yes) {
+					break
+				}
+			}
+			for (const entry of targets) {
+				const dest = manager.folderPathForWorkspace(entry) ?? manager.folderPathForPath(entry.path)
+				try {
+					await manager.archiveAndMoveConversationsToWorkspace(entry.path, dest)
+					await provider.getWorkspaceService(dest).deleteWorkspace(entry.name)
+					if (provider.pendingNewConversation?.workspacePath === entry.path) {
+						provider.pendingNewConversation = {
+							...provider.pendingNewConversation,
+							folderPath: dest,
+							workspacePath: dest,
+						}
+					}
+					const currentTask = provider.getCurrentTask()
+					if (currentTask?.cwd === entry.path) {
+						await currentTask.switchWorkspace(dest)
+					}
+				} catch (error) {
+					const detail = error instanceof Error ? error.message : String(error)
+					vscode.window.showErrorMessage(`Failed to delete workspace "${entry.name}": ${detail}`)
+				}
+			}
+			await provider.postMessageToWebview({
+				type: "parallelWorkspaceChanged",
+				text: folderPath || undefined,
+			})
+			await manager.broadcast()
+			break
+		}
 		case "parallel.archiveFolder": {
 			if (!message.text) {
 				break

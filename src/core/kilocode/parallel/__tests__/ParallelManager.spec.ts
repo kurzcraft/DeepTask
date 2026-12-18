@@ -1228,4 +1228,36 @@ describe("ParallelManager conversations", () => {
 		).toBe(true)
 		expect(targets[0].watchBase.endsWith("/.kilocode/worktrees")).toBe(true)
 	})
+
+	test("archiveAndMoveConversationsToWorkspace hides chats under dest without a follow-up move", async () => {
+		const { manager } = setup()
+		const worktree = "/repo/.kilocode/worktrees/feature"
+		const created = await manager.createConversation("/repo", {
+			workspacePath: worktree,
+			title: "feature chat",
+		})
+
+		const archived = await manager.archiveAndMoveConversationsToWorkspace(worktree, "/repo")
+		expect(archived).toHaveLength(1)
+		expect(archived[0].id).toBe(created.id)
+		expect(archived[0].workspacePath).toBe("/repo")
+		expect(archived[0].archivedAt).toEqual(expect.any(Number))
+
+		const visible = await manager.listConversations()
+		expect(visible.map((conversation) => conversation.id)).not.toContain(created.id)
+
+		const hidden = await manager.listConversations(true)
+		const moved = hidden.find((conversation) => conversation.id === created.id)
+		expect(moved?.workspacePath).toBe("/repo")
+		expect(moved?.archivedAt).toEqual(expect.any(Number))
+
+		const lastActiveAt = moved?.lastActiveAt
+		await manager.moveConversationsToWorkspace("/repo", "/repo")
+		const afterMove = (await manager.listConversations(true)).find(
+			(conversation) => conversation.id === created.id,
+		)
+		expect(afterMove?.archivedAt).toBe(moved?.archivedAt)
+		expect(afterMove?.lastActiveAt).toBe(lastActiveAt)
+		expect((await manager.listConversations()).map((conversation) => conversation.id)).not.toContain(created.id)
+	})
 })

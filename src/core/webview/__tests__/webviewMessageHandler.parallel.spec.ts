@@ -38,7 +38,7 @@ vi.mock("../../../i18n", () => ({
 
 import * as vscode from "vscode"
 
-const makeWorkspace = (): ParallelWorkspace => ({
+const makeWorkspace = (overrides: Partial<ParallelWorkspace> = {}): ParallelWorkspace => ({
 	name: "feature",
 	path: "/repo/.kilocode/worktrees/feature",
 	branch: "deeptask/feature",
@@ -47,6 +47,7 @@ const makeWorkspace = (): ParallelWorkspace => ({
 	folderPath: "/repo",
 	createdAt: 1,
 	updatedAt: 1,
+	...overrides,
 })
 
 describe("webviewMessageHandler - parallel.deleteWorkspace", () => {
@@ -151,6 +152,121 @@ describe("webviewMessageHandler - parallel.deleteWorkspace", () => {
 
 		expect(deleteWorkspace).not.toHaveBeenCalled()
 		expect(broadcast).not.toHaveBeenCalled()
+	})
+})
+
+describe("webviewMessageHandler - parallel.purgeNonMainWorkspaces", () => {
+	const deleteWorkspace = vi.fn().mockResolvedValue(undefined)
+	const archiveAndMoveConversationsToWorkspace = vi.fn().mockResolvedValue([])
+	const broadcast = vi.fn().mockResolvedValue(undefined)
+	const isWorkspaceOccupied = vi.fn().mockResolvedValue(false)
+	const switchWorkspace = vi.fn().mockResolvedValue(undefined)
+	const feature = makeWorkspace()
+	const main = makeWorkspace({ name: "main", path: "/repo" })
+
+	const provider = {
+		parallelManager: {
+			getFolders: vi.fn().mockResolvedValue([]),
+			folderPathForWorkspace: vi.fn().mockReturnValue("/repo"),
+			folderPathForPath: vi.fn().mockReturnValue("/repo"),
+			archiveAndMoveConversationsToWorkspace,
+			isWorkspaceOccupied,
+			broadcast,
+		},
+		workspaceRegistry: {
+			load: vi.fn().mockResolvedValue(undefined),
+			list: vi.fn().mockReturnValue([main, feature]),
+		},
+		getWorkspaceService: vi.fn().mockReturnValue({ deleteWorkspace }),
+		getCurrentTask: vi.fn().mockReturnValue({ cwd: "/repo", switchWorkspace }),
+		postMessageToWebview: vi.fn().mockResolvedValue(undefined),
+		pendingNewConversation: undefined as { id: string; folderPath: string; workspacePath?: string } | undefined,
+	} as unknown as ClineProvider
+
+	beforeEach(() => {
+		vi.clearAllMocks()
+		provider.pendingNewConversation = undefined
+		vi.mocked(provider.workspaceRegistry.list).mockReturnValue([main, feature])
+		vi.mocked(provider.getWorkspaceService).mockReturnValue({ deleteWorkspace } as never)
+		isWorkspaceOccupied.mockResolvedValue(false)
+	})
+
+	test("archives chats and deletes every non-main worktree without touching main", async () => {
+		await webviewMessageHandler(provider, {
+			type: "parallel.purgeNonMainWorkspaces",
+			values: { folderPath: "/repo" },
+		})
+
+		expect(vscode.window.showWarningMessage).not.toHaveBeenCalled()
+		expect(archiveAndMoveConversationsToWorkspace).toHaveBeenCalledWith(feature.path, "/repo")
+		expect(deleteWorkspace).toHaveBeenCalledWith("feature")
+		expect(deleteWorkspace).not.toHaveBeenCalledWith("main")
+		expect(broadcast).toHaveBeenCalled()
+	})
+
+	test("asks before deleting when a subagent occupies a non-main workspace", async () => {
+		isWorkspaceOccupied.mockResolvedValue(true)
+		vi.mocked(vscode.window.showWarningMessage).mockResolvedValue(undefined as never)
+
+		await webviewMessageHandler(provider, {
+			type: "parallel.purgeNonMainWorkspaces",
+			values: { folderPath: "/repo" },
+		})
+
+		expect(vscode.window.showWarningMessage).toHaveBeenCalled()
+		expect(deleteWorkspace).not.toHaveBeenCalled()
+		expect(archiveAndMoveConversationsToWorkspace).not.toHaveBeenCalled()
+	})
+
+	test("continues purge after confirming occupied workspaces", async () => {
+		isWorkspaceOccupied.mockResolvedValue(true)
+		vi.mocked(vscode.window.showWarningMessage).mockResolvedValue("Yes" as never)
+
+		await webviewMessageHandler(provider, {
+			type: "parallel.purgeNonMainWorkspaces",
+			values: { folderPath: "/repo" },
+		})
+
+		expect(vscode.window.showWarningMessage).toHaveBeenCalled()
+		expect(archiveAndMoveConversationsToWorkspace).toHaveBeenCalledWith(feature.path, "/repo")
+		expect(deleteWorkspace).toHaveBeenCalledWith("feature")
+		expect(deleteWorkspace).not.toHaveBeenCalledWith("main")
+	})
+})
+
+describe("webviewMessageHandler - parallel.archiveFolder", () => {
+	const setFolderArchived = vi.fn().mockResolvedValue(undefined)
+	const broadcast = vi.fn().mockResolvedValue(undefined)
+	const deleteWorkspace = vi.fn().mockResolvedValue(undefined)
+	const deleteConversationsInWorkspace = vi.fn().mockResolvedValue([])
+	const deleteTaskWithId = vi.fn().mockResolvedValue(undefined)
+
+	const provider = {
+		parallelManager: {
+			setFolderArchived,
+			broadcast,
+			deleteConversationsInWorkspace,
+		},
+		getWorkspaceService: vi.fn().mockReturnValue({ deleteWorkspace }),
+		deleteTaskWithId,
+	} as unknown as ClineProvider
+
+	beforeEach(() => {
+		vi.clearAllMocks()
+	})
+
+	test("archives the folder without deleting the repo or conversations", async () => {
+		await webviewMessageHandler(provider, {
+			type: "parallel.archiveFolder",
+			text: "/repo",
+			archived: true,
+		})
+
+		expect(setFolderArchived).toHaveBeenCalledWith("/repo", true)
+		expect(broadcast).toHaveBeenCalled()
+		expect(deleteWorkspace).not.toHaveBeenCalled()
+		expect(deleteConversationsInWorkspace).not.toHaveBeenCalled()
+		expect(deleteTaskWithId).not.toHaveBeenCalled()
 	})
 })
 

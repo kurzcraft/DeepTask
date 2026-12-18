@@ -5643,25 +5643,17 @@ export class ClineProvider
 		// kilocode_change end
 
 		// kilocode_change start: never rehydrate a cancelled SUBAGENT task.
-		// Cancelling a focused subagent used to fall through to the generic
-		// createTaskWithHistoryItem rehydrate path below, which rebuilt the
-		// subagent as the new "current task" — the cancelled agent came back
-		// to life as a ghost conversation the user could not close. A
-		// cancelled subagent should simply be gone: evict it from the stack
-		// and refresh the UI.
-		// DEFECT S round 2 (9.2.7): the manager must also learn about the
-		// cancellation. The old flow only evicted the stack instance; the
-		// parallel session stayed "running" (folder rail spinners forever) and
-		// the parent's dispatch_subagents allSettled waited indefinitely when
-		// the child's runPromise never settled. parallelManager.cancel()
-		// aborts (already done above, no-op if aborted), arms the
-		// force-settle watchdog, flips status to cancelled, and broadcasts.
+		// createTaskWithHistoryItem used to rebuild the cancelled child as the
+		// focused "current task" (ghost conversation). Keep the aborted
+		// instance on the stack instead: the transcript stays, Resume can
+		// appear, and a parked first message after pause is delivered here.
+		// parallelManager.cancel() marks the session cancelled and settles
+		// the parent's dispatch_subagents wait.
 		if (task.subagent) {
 			this.parallelManager?.cancel(task.subagent.sessionId)
-			this.removeBackgroundClineFromStack(task.taskId)
 			await this.parallelManager?.broadcast().catch(() => undefined)
+			await this.deliverParkedContinuationAfterSkippedRehydrate(task)
 			await this.postStateToWebview()
-			await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
 			return
 		}
 		// kilocode_change end

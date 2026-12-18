@@ -55,13 +55,24 @@ const samePath = (left: string | undefined, right: string | undefined) =>
 const conversationWorkspacePath = (conversation: ParallelConversation) =>
 	conversation.workspacePath ?? conversation.folderPath
 
-const RunningRadialSpinner = () => (
+const RunningRadialSpinner = ({ testId = "parallel-conversation-running" }: { testId?: string }) => (
 	<span
-		data-testid="parallel-conversation-running"
+		data-testid={testId}
 		aria-hidden="true"
 		className="relative w-3 h-3 shrink-0">
 		<span className="absolute inset-0 rounded-full border border-vscode-descriptionForeground/30" />
 		<span className="absolute inset-0 rounded-full border-2 border-transparent border-t-vscode-charts-blue animate-spin" />
+	</span>
+)
+
+/** Parent blocked on dispatch_subagents: pulse, not the child-task spin. */
+const WaitingRadialSpinner = ({ testId = "parallel-conversation-waiting" }: { testId?: string }) => (
+	<span
+		data-testid={testId}
+		aria-hidden="true"
+		className="relative w-3 h-3 shrink-0">
+		<span className="absolute inset-0 rounded-full border border-vscode-charts-yellow/40" />
+		<span className="absolute inset-[2px] rounded-full bg-vscode-charts-yellow/85 animate-pulse" />
 	</span>
 )
 
@@ -120,25 +131,29 @@ const parentFolderForWorkspace = (workspace: ParallelWorkspace, folders: Paralle
 	return folders.find((folder) => folder.path === workspace.path)?.path
 }
 
-/** Hover-revealed row action (kilocode_change). */
+/** Row action. Hover-revealed by default; `alwaysVisible` stays on the row. */
 const RowAction = ({
 	icon,
 	label,
 	testId,
 	onClick,
+	alwaysVisible = false,
 }: {
 	icon: string
 	label: string
 	testId: string
 	onClick: () => void
+	alwaysVisible?: boolean
 }) => (
 	<StandardTooltip content={label}>
 		<button
 			aria-label={label}
 			data-testid={testId}
+			data-always-visible={alwaysVisible ? "true" : "false"}
 			className={cn(
 				"codicon p-0.5 rounded text-vscode-descriptionForeground hover:text-vscode-foreground",
 				"hover:bg-vscode-list-hoverBackground",
+				!alwaysVisible && "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
 				icon,
 			)}
 			onClick={(e) => {
@@ -237,7 +252,31 @@ export const ParallelRail = ({
 		}
 		return ids
 	}, [conversations, sessions])
-	const runningConversationKey = [...runningConversationIds].sort().join("|")
+	const waitingConversationIds = useMemo(() => {
+		const ids = new Set<string>()
+		for (const conversation of conversations) {
+			const parentKeys = [conversation.id, conversation.sessionId].filter(Boolean) as string[]
+			if (
+				sessions.some(
+					(session) =>
+						session.status === "running" &&
+						Boolean(session.parentTaskId) &&
+						parentKeys.includes(session.parentTaskId),
+				)
+			) {
+				ids.add(conversation.id)
+			}
+		}
+		return ids
+	}, [conversations, sessions])
+	const executingConversationIds = useMemo(() => {
+		const ids = new Set(runningConversationIds)
+		for (const id of waitingConversationIds) {
+			ids.delete(id)
+		}
+		return ids
+	}, [runningConversationIds, waitingConversationIds])
+	const runningConversationKey = [...executingConversationIds, ...waitingConversationIds].sort().join("|")
 
 	useEffect(() => {
 		if (didStartupCollapse.current) {
@@ -287,15 +326,20 @@ export const ParallelRail = ({
 	}, [activeConversationId, conversations, currentFolderPath, folders, workspaces])
 
 	useEffect(() => {
-		const runningFolders = new Set(
-			conversations.filter((conversation) => runningConversationIds.has(conversation.id)).map((c) => c.folderPath),
+		const liveFolders = new Set(
+			conversations
+				.filter(
+					(conversation) =>
+						executingConversationIds.has(conversation.id) || waitingConversationIds.has(conversation.id),
+				)
+				.map((c) => c.folderPath),
 		)
-		if (runningFolders.size === 0) {
+		if (liveFolders.size === 0) {
 			return
 		}
 		setCollapsedFolders((prev) => {
 			const next = new Set(prev)
-			for (const folderPath of runningFolders) {
+			for (const folderPath of liveFolders) {
 				next.delete(folderPath)
 			}
 			return next
@@ -303,7 +347,10 @@ export const ParallelRail = ({
 		setCollapsedWorkspaces((prev) => {
 			const next = new Set(prev)
 			for (const conversation of conversations) {
-				if (!runningConversationIds.has(conversation.id)) {
+				if (
+					!executingConversationIds.has(conversation.id) &&
+					!waitingConversationIds.has(conversation.id)
+				) {
 					continue
 				}
 				next.delete(`${conversation.folderPath}::${conversationWorkspacePath(conversation)}`)
@@ -510,7 +557,7 @@ export const ParallelRail = ({
 					data-cancelled={cancelled ? "true" : "false"}
 					className={cn(itemClass(selectedId === session.sessionId), nestedClass, "pr-14")}>
 					{session.status === "running" ? (
-						<RunningRadialSpinner />
+						<RunningRadialSpinner testId="parallel-session-running" />
 					) : (
 						<span className="codicon codicon-comment-discussion shrink-0" />
 					)}
@@ -589,11 +636,14 @@ export const ParallelRail = ({
 								data-conversation-id={conversation.id}
 								data-session-id={conversation.sessionId ?? ""}
 								data-active={conversationActive}
-								data-running={runningConversationIds.has(conversation.id) ? "true" : "false"}
+								data-running={executingConversationIds.has(conversation.id) ? "true" : "false"}
+								data-waiting={waitingConversationIds.has(conversation.id) ? "true" : "false"}
 								data-cancelled={cancelled ? "true" : "false"}
 								data-unread={unreadConversationIds.has(conversation.id) ? "true" : "false"}
 								className={cn(itemClass(conversationActive), nestedClass, "pr-14")}>
-								{runningConversationIds.has(conversation.id) ? (
+								{waitingConversationIds.has(conversation.id) ? (
+									<WaitingRadialSpinner />
+								) : executingConversationIds.has(conversation.id) ? (
 									<RunningRadialSpinner />
 								) : (
 									<span className="codicon codicon-comment-discussion shrink-0" />
@@ -731,7 +781,20 @@ export const ParallelRail = ({
 								})
 							}
 						/>
-						{!isMain && (
+						{isMain ? (
+							<RowAction
+								icon="codicon-clear-all"
+								label={t("chat:parallel.purgeNonMainWorkspaces")}
+								testId="parallel-workspace-purge-non-main"
+								alwaysVisible
+								onClick={() =>
+									vscode.postMessage({
+										type: "parallel.purgeNonMainWorkspaces",
+										values: { folderPath: folder.path },
+									})
+								}
+							/>
+						) : (
 							<RowAction
 								icon="codicon-trash"
 								label={t("chat:parallel.deleteWorkspace")}

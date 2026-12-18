@@ -553,6 +553,7 @@
 		"toggleFolder": "展開或摺疊資料夾",
 		"toggleWorkspace": "展開或摺疊工作區",
 		"forkWorkspace": "分岔工作區",
+		"purgeNonMainWorkspaces": "刪除全部非主工作區（封存對話）",
 		"deleteWorkspace": "刪除工作區",
 		"deleteWorkspaceConfirm": "刪除工作區 {{name}}？其中的對話會移回 main。",
 		"archived": "已歸檔"

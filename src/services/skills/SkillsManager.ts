@@ -6,10 +6,10 @@ import matter from "gray-matter"
 import type { ClineProvider } from "../../core/webview/ClineProvider"
 import { getGlobalRooDirectory, getProjectRooDirectoryForCwd } from "../roo-config"
 import { directoryExists, fileExists } from "../roo-config"
-import { SkillMetadata, SkillContent } from "../../shared/skills"
+import { SkillMetadata, SkillContent, SkillSource } from "../../shared/skills"
 import { modes, getAllModes } from "../../shared/modes"
 import { ConfigChangeNotifier } from "../config/ConfigChangeNotifier" // kilocode_change
-import { seedBuiltinSkills } from "./seedBuiltinSkills" // kilocode_change
+import { resolveBuiltinSkillsDir, seedBuiltinSkills } from "./seedBuiltinSkills" // kilocode_change
 
 // Re-export for convenience
 export type { SkillMetadata, SkillContent }
@@ -39,7 +39,7 @@ export class SkillsManager {
 	}
 
 	/**
-	 * Discover all skills from global and project directories.
+	 * Discover all skills from bundled, global, and project directories.
 	 * Supports both generic skills (skills/) and mode-specific skills (skills-{mode}/).
 	 * Also supports symlinks:
 	 * - .kilocode/skills can be a symlink to a directory containing skill subdirectories
@@ -54,7 +54,17 @@ export class SkillsManager {
 		}
 
 		const currentSkills = Array.from(this.skills.values()) // kilocode_change
-		await this.configChangeNotifier.notifyIfChanged("skill", currentSkills) // kilocode_change
+		await this.configChangeNotifier.notifyIfChanged(
+			"skill",
+			currentSkills
+				.filter((skill): skill is SkillMetadata & { source: "global" | "project" } => skill.source !== "bundled")
+				.map((skill) => ({
+					name: skill.name,
+					source: skill.source,
+					mode: skill.mode,
+					path: skill.path,
+				})),
+		) // kilocode_change
 	}
 
 	/**
@@ -63,7 +73,7 @@ export class SkillsManager {
 	 * 1. The skills directory itself is a symlink (resolved by directoryExists using realpath)
 	 * 2. Individual skill subdirectories are symlinks
 	 */
-	private async scanSkillsDirectory(dirPath: string, source: "global" | "project", mode?: string): Promise<void> {
+	private async scanSkillsDirectory(dirPath: string, source: SkillSource, mode?: string): Promise<void> {
 		if (!(await directoryExists(dirPath))) {
 			return
 		}
@@ -93,15 +103,15 @@ export class SkillsManager {
 	/**
 	 * Load skill metadata from a skill directory.
 	 * @param skillDir - The resolved path to the skill directory (target of symlink if symlinked)
-	 * @param source - Whether this is a global or project skill
+	 * @param source - bundled VSIX, global user dir, or project skill
 	 * @param mode - The mode this skill is specific to (undefined for generic skills)
 	 * @param skillName - The skill name (from symlink name if symlinked, otherwise from directory name)
 	 */
 	private async loadSkillMetadata(
-		skillDir: string,
-		source: "global" | "project",
-		mode?: string,
-		skillName?: string,
+	 skillDir: string,
+	 source: SkillSource,
+	 mode?: string,
+	 skillName?: string,
 	): Promise<void> {
 		const skillMdPath = path.join(skillDir, "SKILL.md")
 		if (!(await fileExists(skillMdPath))) return
@@ -208,12 +218,13 @@ export class SkillsManager {
 
 	/**
 	 * Determine if newSkill should override existingSkill based on priority rules.
-	 * Priority: project > global, mode-specific > generic
+	 * Priority: project > global > bundled, mode-specific > generic
 	 */
 	private shouldOverrideSkill(existing: SkillMetadata, newSkill: SkillMetadata): boolean {
-		// Project always overrides global
-		if (newSkill.source === "project" && existing.source === "global") return true
-		if (newSkill.source === "global" && existing.source === "project") return false
+		const sourceRank: Record<SkillSource, number> = { bundled: 0, global: 1, project: 2 }
+		if (sourceRank[newSkill.source] !== sourceRank[existing.source]) {
+			return sourceRank[newSkill.source] > sourceRank[existing.source]
+		}
 
 		// Same source: mode-specific overrides generic
 		if (newSkill.mode && !existing.mode) return true
@@ -259,11 +270,11 @@ export class SkillsManager {
 	private async getSkillsDirectories(): Promise<
 		Array<{
 			dir: string
-			source: "global" | "project"
+			source: SkillSource
 			mode?: string
 		}>
 	> {
-		const dirs: Array<{ dir: string; source: "global" | "project"; mode?: string }> = []
+		const dirs: Array<{ dir: string; source: SkillSource; mode?: string }> = []
 		const globalRooDir = getGlobalRooDirectory()
 		const provider = this.providerRef.deref()
 		// kilocode_change: unified config dir resolver (.deeptask > .kilocode > .roo)
@@ -271,6 +282,14 @@ export class SkillsManager {
 
 		// Get list of modes to check for mode-specific skills
 		const modesList = await this.getAvailableModes()
+
+		// Bundled VSIX skills first so ~/.deeptask and project copies can override.
+		if (provider?.context) {
+			const builtinDir = await resolveBuiltinSkillsDir(provider.context)
+			if (builtinDir) {
+				dirs.push({ dir: builtinDir, source: "bundled" })
+			}
+		}
 
 		// Global directories
 		dirs.push({ dir: path.join(globalRooDir, "skills"), source: "global" })

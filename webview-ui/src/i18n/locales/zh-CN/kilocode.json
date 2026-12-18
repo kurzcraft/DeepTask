@@ -389,6 +389,7 @@
 	"skills": {
 		"description": "技能为特定任务提供专业指导。当与你的请求相关时，它们会自动应用。",
 		"noSkills": "未安装技能",
+		"bundledSkills": "内置技能",
 		"projectSkills": "项目技能",
 		"globalSkills": "全局技能",
 		"deleteDialog": {

@@ -353,6 +353,30 @@ describe("SYSTEM_PROMPT", () => {
 		expect(prompt).toContain("api_conversation_history.json")
 	})
 
+	it("requires bundled universe-memory instead of treating the user copy as the only source", async () => {
+		const prompt = await SYSTEM_PROMPT(
+			mockContext,
+			"/test/path",
+			false,
+			undefined,
+			undefined,
+			undefined,
+			defaultModeSlug,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			experiments,
+			true,
+		)
+
+		expect(prompt).toContain("UNIVERSE MEMORY")
+		expect(prompt).toContain("universe-memory")
+		expect(prompt).toContain("defaults/skills/universe-memory")
+		expect(prompt).toContain("universe_memory.py search")
+		expect(prompt).toContain("absence of that copy is not absence of the skill")
+	})
+
 	it("should include browser actions when supportsImages is true", async () => {
 		const prompt = await SYSTEM_PROMPT(
 			mockContext,
