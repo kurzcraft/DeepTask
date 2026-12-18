@@ -240,6 +240,7 @@ interface ChatTextAreaProps {
 	inputValue?: string
 	setInputValue?: (value: string) => void
 	sendingDisabled?: boolean
+	selectApiConfigDisabled?: boolean
 	placeholderText?: string
 	selectedImages?: string[]
 	shouldDisableImages?: boolean
@@ -281,6 +282,7 @@ vi.mock("../ChatTextArea", () => {
 						}
 					}}
 					data-sending-disabled={props.sendingDisabled}
+					data-select-api-config-disabled={props.selectApiConfigDisabled}
 				/>
 			</div>
 		)
@@ -1211,6 +1213,105 @@ describe("ChatView - Sound Playing Tests", () => {
 		// Wait for sound to be played
 		await waitFor(() => {
 			expect(mockPlayFunction).toHaveBeenCalled()
+		})
+	})
+
+	it("unlocks the API config selector on api_req_failed", async () => {
+		const { getByTestId } = renderChatView()
+		const taskTs = Date.now() - 2000
+
+		mockPostMessage({
+			currentTaskItem: { id: "focused-task", number: 1, ts: taskTs },
+			clineMessages: [
+				{
+					type: "say",
+					say: "task",
+					ts: taskTs,
+					text: "Initial task",
+				},
+				{
+					type: "say",
+					say: "api_req_started",
+					ts: Date.now() - 1000,
+					text: JSON.stringify({ request: "req" }),
+				},
+				{
+					type: "ask",
+					ask: "api_req_failed",
+					ts: Date.now(),
+					text: "API request failed",
+					partial: false,
+				},
+			],
+		})
+
+		await waitFor(() => {
+			const input = getByTestId("chat-textarea").querySelector("input")!
+			expect(input.getAttribute("data-select-api-config-disabled")).toBe("false")
+		})
+	})
+
+	it("unlocks the API config selector while a connection retry is delayed", async () => {
+		const { getByTestId } = renderChatView()
+		const taskTs = Date.now() - 2000
+
+		mockPostMessage({
+			currentTaskItem: { id: "focused-task", number: 1, ts: taskTs },
+			isActivelyRunning: true,
+			clineMessages: [
+				{
+					type: "say",
+					say: "task",
+					ts: taskTs,
+					text: "Initial task",
+				},
+				{
+					type: "say",
+					say: "api_req_started",
+					ts: Date.now() - 1000,
+					text: JSON.stringify({ request: "req" }),
+				},
+				{
+					type: "say",
+					say: "api_req_retry_delayed",
+					ts: Date.now(),
+					text: "Retrying in 5 seconds...",
+				},
+			],
+		})
+
+		await waitFor(() => {
+			const input = getByTestId("chat-textarea").querySelector("input")!
+			expect(input.getAttribute("data-select-api-config-disabled")).toBe("false")
+		})
+	})
+
+	it("keeps the API config selector locked during a live successful request", async () => {
+		const { getByTestId } = renderChatView()
+		const taskTs = Date.now() - 2000
+
+		mockPostMessage({
+			currentTaskItem: { id: "focused-task", number: 1, ts: taskTs },
+			isActivelyRunning: true,
+			clineMessages: [
+				{
+					type: "say",
+					say: "task",
+					ts: taskTs,
+					text: "Initial task",
+				},
+				{
+					type: "say",
+					say: "api_req_started",
+					ts: Date.now(),
+					text: JSON.stringify({ request: "req" }),
+				},
+			],
+		})
+
+		await waitFor(() => {
+			const input = getByTestId("chat-textarea").querySelector("input")!
+			expect(input.getAttribute("data-select-api-config-disabled")).toBe("true")
 		})
 	})
 
@@ -2519,10 +2620,13 @@ describe("ChatView - Command Execution Status", () => {
 
 		await waitFor(() => {
 			expect(getByText("chat:cancel.title")).toBeInTheDocument()
+			expect(queryByText("chat:proceedWhileRunning.title")).not.toBeInTheDocument()
 		})
 
-		// The new API turn must not stay stuck without a pause/cancel control.
+		// The new API turn must not stay stuck without a pause/cancel control,
+		// and 执行时继续 must not follow into that turn.
 		expect(queryByText("chat:cancel.title")).toBeInTheDocument()
+		expect(queryByText("chat:proceedWhileRunning.title")).not.toBeInTheDocument()
 	})
 
 	it("keeps recovery controls after a tool/model error instead of freezing the chat", async () => {

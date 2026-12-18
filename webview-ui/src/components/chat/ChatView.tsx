@@ -127,6 +127,44 @@ function hasCancelledApiRequest(messages: ClineMessage[]): boolean {
 		getApiReqCancelReason(findLast(messages, (message) => message.say === "api_req_started")) !== undefined
 	)
 }
+
+function hasApiStartedAfterLastCommandAsk(messages: ClineMessage[]): boolean {
+	const lastApiReqStarted = findLast(messages, (message) => message.say === "api_req_started")
+	if (!lastApiReqStarted) {
+		return false
+	}
+	const lastCommandAsk = findLast(messages, (message) => message.ask === "command")
+	return lastCommandAsk === undefined || lastApiReqStarted.ts > lastCommandAsk.ts
+}
+
+function apiReqStartedHasError(message: ClineMessage | undefined): boolean {
+	if (message?.say !== "api_req_started" || !message.text) {
+		return false
+	}
+	try {
+		const info = JSON.parse(message.text) as { error?: unknown }
+		return Boolean(info.error)
+	} catch {
+		return false
+	}
+}
+
+function shouldUnlockApiConfig(clineAsk: string | undefined, messages: ClineMessage[]): boolean {
+	if (clineAsk === "api_req_failed") {
+		return true
+	}
+	const last = messages.at(-1)
+	if (!last) {
+		return false
+	}
+	return (
+		last.ask === "api_req_failed" ||
+		last.say === "api_req_retry_delayed" ||
+		last.say === "api_req_rate_limit_wait" ||
+		last.say === "error" ||
+		apiReqStartedHasError(last)
+	)
+}
 // kilocode_change end
 
 const platform = navigator.platform.toUpperCase()
@@ -414,6 +452,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			commandExitBarrierRef.current = false
 			activeCommandExecutionIdsRef.current.add(executionId)
 			setActiveCommandCount(activeCommandExecutionIdsRef.current.size)
+			// A later api_req_started means the user already proceeded. Keep
+			// the live-shell set for Cancel, but do not resurrect 执行时继续.
+			if (hasApiStartedAfterLastCommandAsk(messagesRef.current)) {
+				return
+			}
 			setSendingDisabled(false)
 			setClineAsk("command_output")
 			setEnableButtons(true)
@@ -427,6 +470,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			}
 			activeCommandExecutionIdsRef.current.add(executionId)
 			setActiveCommandCount(activeCommandExecutionIdsRef.current.size)
+			if (hasApiStartedAfterLastCommandAsk(messagesRef.current)) {
+				return
+			}
 			setSendingDisabled(false)
 			setClineAsk("command_output")
 			setEnableButtons(true)
@@ -787,11 +833,19 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							// An answered command ask alone is not evidence that a shell is
 							// still live — only the live set may keep the controls.
 							if (activeCommandExecutionIdsRef.current.size > 0) {
-								setSendingDisabled(false)
-								setClineAsk("command_output")
-								setEnableButtons(true)
-								setPrimaryButtonText(t("chat:proceedWhileRunning.title"))
-								setSecondaryButtonText(undefined)
+								if (hasApiStartedAfterLastCommandAsk(messagesRef.current)) {
+									setSendingDisabled(false)
+									setClineAsk(undefined)
+									setEnableButtons(false)
+									setPrimaryButtonText(undefined)
+									setSecondaryButtonText(undefined)
+								} else {
+									setSendingDisabled(false)
+									setClineAsk("command_output")
+									setEnableButtons(true)
+									setPrimaryButtonText(t("chat:proceedWhileRunning.title"))
+									setSecondaryButtonText(undefined)
+								}
 								break
 							}
 							if (lastMessage.isAnswered) {
@@ -813,11 +867,20 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							// kilocode_change start
 							// A live shell keeps "执行时继续". Historical unanswered
 							// command_output after exited must not resurrect controls.
-							if (activeCommandExecutionIdsRef.current.size > 0) {
+							if (
+								activeCommandExecutionIdsRef.current.size > 0 &&
+								!hasApiStartedAfterLastCommandAsk(messagesRef.current)
+							) {
 								setSendingDisabled(false)
 								setClineAsk("command_output")
 								setEnableButtons(true)
 								setPrimaryButtonText(t("chat:proceedWhileRunning.title"))
+								setSecondaryButtonText(undefined)
+							} else if (activeCommandExecutionIdsRef.current.size > 0) {
+								setSendingDisabled(false)
+								setClineAsk(undefined)
+								setEnableButtons(false)
+								setPrimaryButtonText(undefined)
 								setSecondaryButtonText(undefined)
 							} else {
 								setClineAsk(undefined)
@@ -941,21 +1004,15 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 								setDidClickCancel(false)
 								break
 							}
-							// A live shell keeps "执行时继续" even after the next API
-							// round-trip starts. Other primary actions still clear.
+							// A new API round-trip is no longer a command wait.
+							// Live-shell IDs may remain for Cancel, but 执行时继续
+							// must not follow into the next model turn.
 							setSendingDisabled(true)
 							setSelectedImages([])
-							if (activeCommandExecutionIdsRef.current.size > 0) {
-								setClineAsk("command_output")
-								setEnableButtons(true)
-								setPrimaryButtonText(t("chat:proceedWhileRunning.title"))
-								setSecondaryButtonText(undefined)
-							} else {
-								setClineAsk(undefined)
-								setEnableButtons(false)
-								setPrimaryButtonText(undefined)
-								setSecondaryButtonText(undefined)
-							}
+							setClineAsk(undefined)
+							setEnableButtons(false)
+							setPrimaryButtonText(undefined)
+							setSecondaryButtonText(undefined)
 							// kilocode_change: a new API round-trip must also reset the
 							// cancel-click flag. Without this, a Cancel clicked during a
 							// previous round (e.g. while a dispatched subagent ran) keeps
@@ -968,7 +1025,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							// kilocode_change start
 							// A live shell keeps "执行时继续". Historical output after
 							// exited must not resurrect command controls.
-							if (!lastMessage.partial && activeCommandExecutionIdsRef.current.size > 0) {
+							if (
+								!lastMessage.partial &&
+								activeCommandExecutionIdsRef.current.size > 0 &&
+								!hasApiStartedAfterLastCommandAsk(messagesRef.current)
+							) {
 								setSendingDisabled(false)
 								setClineAsk("command_output")
 								setEnableButtons(true)
@@ -1284,6 +1345,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 		prevExpandedRowsRef.current = expandedRows // Store current state for next comparison
 	}, [expandedRows])
+
+	const hasFreshApiRequestAfterCommand = useMemo(
+		() => hasApiStartedAfterLastCommandAsk(modifiedMessages),
+		[modifiedMessages],
+	)
 
 	const isStreaming = useMemo(() => {
 		// Checking clineAsk isn't enough since messages effect may be called
@@ -3261,11 +3327,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 								{!showScrollToBottom && (
 									<>
 										{/* kilocode_change: Cancel while the focused loop is live.
-										    Keep "执行时继续" visible for a live shell; hide other
-										    primary actions so they cannot leak across switches. */}
+										    Keep "执行时继续" only for this conversation's live
+										    command wait. A later api_req_started hides it. */}
 											{primaryButtonText &&
 												(!isStreaming ||
 													(activeCommandCount > 0 &&
+														!hasFreshApiRequestAfterCommand &&
 														primaryButtonText ===
 															t("chat:proceedWhileRunning.title"))) && (
 											<StandardTooltip
@@ -3386,7 +3453,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					inputValue={inputValue}
 					setInputValue={setInputValue}
 					sendingDisabled={disableChatSubmit}
-					selectApiConfigDisabled={sendingDisabled && clineAsk !== "api_req_failed"}
+					selectApiConfigDisabled={
+						(sendingDisabled || isStreaming) &&
+						!shouldUnlockApiConfig(clineAsk, modifiedMessages)
+					}
 					placeholderText={placeholderText}
 					selectedImages={selectedImages}
 					setSelectedImages={setSelectedImages}
