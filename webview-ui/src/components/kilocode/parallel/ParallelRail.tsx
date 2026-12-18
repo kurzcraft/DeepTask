@@ -255,13 +255,27 @@ export const ParallelRail = ({
 	const waitingConversationIds = useMemo(() => {
 		const ids = new Set<string>()
 		for (const conversation of conversations) {
-			const parentKeys = [conversation.id, conversation.sessionId].filter(Boolean) as string[]
+			const parentKeys = new Set(
+				[conversation.id, conversation.sessionId].filter(Boolean) as string[],
+			)
+			for (const session of sessions) {
+				if (!sessionMatchesConversation(session, conversation)) {
+					continue
+				}
+				if (session.taskId) {
+					parentKeys.add(session.taskId)
+				}
+				if (session.sessionId) {
+					parentKeys.add(session.sessionId)
+				}
+			}
 			if (
 				sessions.some(
 					(session) =>
 						session.status === "running" &&
 						Boolean(session.parentTaskId) &&
-						parentKeys.includes(session.parentTaskId),
+						parentKeys.has(session.parentTaskId) &&
+						!sessionMatchesConversation(session, conversation),
 				)
 			) {
 				ids.add(conversation.id)

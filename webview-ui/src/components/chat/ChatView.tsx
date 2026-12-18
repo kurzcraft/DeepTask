@@ -415,9 +415,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			activeCommandExecutionIdsRef.current.add(executionId)
 			setActiveCommandCount(activeCommandExecutionIdsRef.current.size)
 			setSendingDisabled(false)
-			setClineAsk(undefined)
-			setEnableButtons(false)
-			setPrimaryButtonText(undefined)
+			setClineAsk("command_output")
+			setEnableButtons(true)
+			setPrimaryButtonText(t("chat:proceedWhileRunning.title"))
 			setSecondaryButtonText(undefined)
 			return
 		}
@@ -428,9 +428,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			activeCommandExecutionIdsRef.current.add(executionId)
 			setActiveCommandCount(activeCommandExecutionIdsRef.current.size)
 			setSendingDisabled(false)
-			setClineAsk(undefined)
-			setEnableButtons(false)
-			setPrimaryButtonText(undefined)
+			setClineAsk("command_output")
+			setEnableButtons(true)
+			setPrimaryButtonText(t("chat:proceedWhileRunning.title"))
 			setSecondaryButtonText(undefined)
 			return
 		}
@@ -788,9 +788,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							// still live — only the live set may keep the controls.
 							if (activeCommandExecutionIdsRef.current.size > 0) {
 								setSendingDisabled(false)
-								setClineAsk(undefined)
-								setEnableButtons(false)
-								setPrimaryButtonText(undefined)
+								setClineAsk("command_output")
+								setEnableButtons(true)
+								setPrimaryButtonText(t("chat:proceedWhileRunning.title"))
 								setSecondaryButtonText(undefined)
 								break
 							}
@@ -811,15 +811,13 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							break
 						case "command_output":
 							// kilocode_change start
-							// A command_output ask is only actionable while its execution is live.
-							// The host may replay an unanswered historical ask after the shell has
-							// already emitted exited; allowing that row to restore controls leaves
-							// the UI stuck on Continue/Terminate forever.
+							// A live shell keeps "执行时继续". Historical unanswered
+							// command_output after exited must not resurrect controls.
 							if (activeCommandExecutionIdsRef.current.size > 0) {
 								setSendingDisabled(false)
-								setClineAsk(undefined)
-								setEnableButtons(false)
-								setPrimaryButtonText(undefined)
+								setClineAsk("command_output")
+								setEnableButtons(true)
+								setPrimaryButtonText(t("chat:proceedWhileRunning.title"))
 								setSecondaryButtonText(undefined)
 							} else {
 								setClineAsk(undefined)
@@ -943,14 +941,21 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 								setDidClickCancel(false)
 								break
 							}
-							// Clear button state when a new API request starts
-							// This fixes buttons persisting when the task continues
+							// A live shell keeps "执行时继续" even after the next API
+							// round-trip starts. Other primary actions still clear.
 							setSendingDisabled(true)
 							setSelectedImages([])
-							setClineAsk(undefined)
-							setEnableButtons(false)
-							setPrimaryButtonText(undefined)
-							setSecondaryButtonText(undefined)
+							if (activeCommandExecutionIdsRef.current.size > 0) {
+								setClineAsk("command_output")
+								setEnableButtons(true)
+								setPrimaryButtonText(t("chat:proceedWhileRunning.title"))
+								setSecondaryButtonText(undefined)
+							} else {
+								setClineAsk(undefined)
+								setEnableButtons(false)
+								setPrimaryButtonText(undefined)
+								setSecondaryButtonText(undefined)
+							}
 							// kilocode_change: a new API round-trip must also reset the
 							// cancel-click flag. Without this, a Cancel clicked during a
 							// previous round (e.g. while a dispatched subagent ran) keeps
@@ -961,14 +966,13 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							break
 						case "command_output":
 							// kilocode_change start
-							// A final non-interactive output row is evidence, not a wait point.
-							// Preserve controls only while an execution ID is still live; otherwise
-							// clear stale command UI so the tool result can immediately continue.
+							// A live shell keeps "执行时继续". Historical output after
+							// exited must not resurrect command controls.
 							if (!lastMessage.partial && activeCommandExecutionIdsRef.current.size > 0) {
 								setSendingDisabled(false)
-								setClineAsk(undefined)
-								setEnableButtons(false)
-								setPrimaryButtonText(undefined)
+								setClineAsk("command_output")
+								setEnableButtons(true)
+								setPrimaryButtonText(t("chat:proceedWhileRunning.title"))
 								setSecondaryButtonText(undefined)
 							} else if (!lastMessage.partial) {
 								setClineAsk(undefined)
@@ -3256,10 +3260,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 								)}
 								{!showScrollToBottom && (
 									<>
-										{/* kilocode_change: while the focused loop is live, Cancel
-										    only. Do not keep "执行时继续" / command_output Proceed
-										    visible — it leaked across conversation switches. */}
-											{primaryButtonText && !isStreaming && (
+										{/* kilocode_change: Cancel while the focused loop is live.
+										    Keep "执行时继续" visible for a live shell; hide other
+										    primary actions so they cannot leak across switches. */}
+											{primaryButtonText &&
+												(!isStreaming ||
+													(activeCommandCount > 0 &&
+														primaryButtonText ===
+															t("chat:proceedWhileRunning.title"))) && (
 											<StandardTooltip
 												content={
 													primaryButtonText === t("chat:retry.title")
