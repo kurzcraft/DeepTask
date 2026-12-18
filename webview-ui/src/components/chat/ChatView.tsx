@@ -1072,11 +1072,13 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		// / command_output, not resume_task. Restore Resume/Terminate once
 		// the host is idle. Do not key this only on didClickCancel: the latch
 		// drops on idle, then leftover text would wipe the restored actions.
-		if (isActivelyRunning !== true && activeCommandCount === 0) {
-			const cancelled =
-				didClickCancel ||
-				cancelSettledThisConversationRef.current ||
-				hasCancelledApiRequest(messages)
+		// Only the user-cancel latch (not a historical cancelled API row)
+		// owns Resume/Terminate. Grey-X history keeps Start New Task.
+		// Leftover shell IDs without exited must not block Resume.
+		if (
+			(didClickCancel || cancelSettledThisConversationRef.current) &&
+			isActivelyRunning !== true
+		) {
 			const pendingAsk = lastMessage?.type === "ask" && lastMessage.isAnswered !== true
 			const otherAskOwnsRow =
 				!!pendingAsk &&
@@ -1086,7 +1088,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				lastMessage?.type === "say" &&
 				lastMessage.say === "api_req_started" &&
 				!isSettledApiInterrupt(lastMessage, isActivelyRunning)
-			if (cancelled && !otherAskOwnsRow && !liveApiReq) {
+			if (!otherAskOwnsRow && !liveApiReq) {
+				cancelSettledThisConversationRef.current = true
 				setSendingDisabled(false)
 				setClineAsk("resume_task")
 				currentAskTsRef.current = undefined
@@ -1361,11 +1364,23 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		// last message is not an ask.
 
 		// kilocode_change start
+		// After the user clicks Cancel, leftover partial / unfinished
+		// api_req_started / leftover shell IDs must not keep Cancel.
+		// Only the user-cancel latch owns this settle — a historical
+		// cancelled API row (grey-X) must not idle a live command wait
+		// or another conversation's shell when isActivelyRunning is omitted.
+		// This must run BEFORE the tracked-shell early return: otherwise
+		// activeCommandCount > 0 steals the settle path and Resume never
+		// appears (no exited event after user cancel).
+		if (
+			(didClickCancel || cancelSettledThisConversationRef.current) &&
+			isActivelyRunning !== true
+		) {
+			return false
+		}
 		// A live shell is a running focused loop: show Cancel only.
-		// This must run before isToolCurrentlyAsking AND before the
-		// didClickCancel short-circuit. Command waits keep HTTP
-		// isStreaming=false; a tracked shell must still show Cancel.
-		// After pause, leftover shell IDs must not keep Cancel.
+		// This must run before isToolCurrentlyAsking. Command waits keep
+		// HTTP isStreaming=false; a tracked shell must still show Cancel.
 		if (activeCommandCount > 0) {
 			return true
 		}
@@ -1379,20 +1394,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			(isActivelyRunning === true || activeCommandCount > 0)
 		) {
 			return true
-		}
-		// After pause/cancel, leftover partial rows / unfinished
-		// api_req_started must not keep Cancel or swallow the first typed resume.
-		// Treat cancelled history as idle unless the host still says the loop is live.
-		// `undefined` isActivelyRunning is common right after a switch or cancel
-		// click, before the next state post; do not treat it as "still running"
-		// once this conversation already has a cancelled API row.
-		if (
-			(hasCancelledApiRequest(modifiedMessages) ||
-				didClickCancel ||
-				cancelSettledThisConversationRef.current) &&
-			isActivelyRunning !== true
-		) {
-			return false
 		}
 		// kilocode_change end
 
@@ -2952,9 +2953,15 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// loop live, and that flag would hide Approve/Reject behind Cancel.
 	// isStreaming already covers command waits (isStreaming=false after
 	// HTTP ends) via activeCommandCount / the live-loop branch above.
+	const cancelSettledIdle =
+		(didClickCancel || cancelSettledThisConversationRef.current) &&
+		isActivelyRunning !== true
 	const liveLoopCancelOnly =
 		isStreaming ||
-		activeCommandCount > 0 ||
+		// Tracked shells still own Cancel while this conversation has not
+		// settled a user cancel. After pause, leftover IDs without exited
+		// must not keep Cancel-only — isStreaming already returned false.
+		(activeCommandCount > 0 && !cancelSettledIdle) ||
 		// Keep Cancel during abort, but drop it the moment Resume/Terminate
 		// (or any restored action) is ready. didClickCancel plus an omitted
 		// isActivelyRunning used to deadlock this flag: Resume texts were
@@ -3096,11 +3103,23 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// Waiting for Resume text first deadlocked: didClickCancel pinned
 	// Cancel-only, and lastMessage was often leftover partial, not
 	// resume_task, so the restored actions never appeared.
+	// Leftover shell IDs without exited must not keep the latch: host idle
+	// is the authority. Tombstone them so a late started replay cannot
+	// resurrect Cancel-only.
 	useEffect(() => {
 		if (!didClickCancel) return
-		if (isActivelyRunning === true || activeCommandCount > 0) return
+		if (isActivelyRunning === true) return
+		cancelSettledThisConversationRef.current = true
+		if (activeCommandExecutionIdsRef.current.size > 0) {
+			for (const id of activeCommandExecutionIdsRef.current) {
+				settledCommandExecutionIdsRef.current.add(id)
+			}
+			activeCommandExecutionIdsRef.current.clear()
+			commandExitBarrierRef.current = true
+			setActiveCommandCount(0)
+		}
 		setDidClickCancel(false)
-	}, [didClickCancel, isActivelyRunning, activeCommandCount])
+	}, [didClickCancel, isActivelyRunning])
 	const areButtonsVisible =
 		showScrollToBottom || primaryButtonText || secondaryButtonText || liveLoopCancelOnly
 

@@ -562,4 +562,56 @@ describe("ChatView - control watchdog fallback row", () => {
 		expect(labels.filter((text) => text === "chat:cancel.title")).toHaveLength(0)
 		expect(document.querySelector('[data-testid="watchdog-controls"]')).toBeNull()
 	})
+
+	it("restores Resume after cancel settle even when leftover shell has no exited", async () => {
+		renderChatView()
+		mockPostMessage({
+			currentTaskItem: { id: "command-task", number: 1, ts: 100 },
+			clineMessages: streamingMessages,
+			isActivelyRunning: true,
+		})
+		await waitForActionButtons()
+		await act(async () => {
+			window.postMessage(
+				{
+					type: "commandExecutionStatus",
+					text: JSON.stringify({
+						executionId: "leftover-shell",
+						status: "started",
+						command: "sleep 999",
+						taskId: "command-task",
+					}),
+				},
+				"*",
+			)
+		})
+		await waitForActionButtons()
+		fireEvent.click(getCancel())
+		await settle()
+		mockPostMessage({
+			currentTaskItem: { id: "command-task", number: 1, ts: 100 },
+			isActivelyRunning: false,
+			clineMessages: [
+				{ type: "say", ts: 100, say: "task", text: "Run the script" },
+				{
+					type: "say",
+					ts: 200,
+					say: "api_req_started",
+					text: JSON.stringify({ request: "test", cancelReason: "user_cancelled" }),
+				},
+				{ type: "say", ts: 300, say: "text", text: "working", partial: true },
+			],
+		})
+		await waitFor(
+			() => {
+				const labels = Array.from(document.querySelectorAll("button")).map((button) => button.textContent)
+				expect(labels.filter((text) => text === "chat:resumeTask.title")).toHaveLength(1)
+				expect(labels.filter((text) => text === "chat:terminate.title")).toHaveLength(1)
+			},
+			{ timeout: 2000 },
+		)
+		const labels = Array.from(document.querySelectorAll("button")).map((button) => button.textContent)
+		expect(labels.filter((text) => text === "chat:cancel.title")).toHaveLength(0)
+		expect(document.querySelector('[data-testid="watchdog-controls"]')).toBeNull()
+	})
 })
