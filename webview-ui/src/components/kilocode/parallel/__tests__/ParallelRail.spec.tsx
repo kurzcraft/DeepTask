@@ -111,7 +111,100 @@ describe("ParallelRail", () => {
 		expect(screen.getByText("Auth work")).toBeInTheDocument()
 	})
 
-	test("does not render an unbound live session as a duplicate row", () => {
+	test("renders a dependency session under its parent conversation workspace", () => {
+		const dependency = makeSession({
+			sessionId: "dependency-session",
+			taskId: "dependency-task",
+			parentTaskId: "task-1",
+			label: "Dependency agent",
+			status: "running",
+			workspaceName: "refactor-auth",
+			workspacePath: "/home/user/my-project/.kilocode/worktrees/refactor-auth",
+		})
+
+		render(
+			<ParallelRail
+				sessions={[dependency]}
+				workspaces={[makeWorkspace()]}
+				folders={[makeFolder()]}
+				conversations={[makeConversation()]}
+				onSelect={onSelect}
+			/>,
+		)
+
+		expect(screen.getByTestId("parallel-session-row")).toBeInTheDocument()
+		expect(screen.getByRole("button", { name: "Dependency agent" })).toHaveAttribute("data-running", "true")
+		expect(screen.getByTestId("parallel-session-running")).toBeInTheDocument()
+	})
+
+	test("switches the dependency action from stop to resume after the cancelled status broadcast", () => {
+		const dependency = makeSession({
+			sessionId: "dependency-session",
+			taskId: "dependency-task",
+			parentTaskId: "task-1",
+			label: "Dependency agent",
+			status: "running",
+		})
+		const view = render(
+			<ParallelRail
+				sessions={[dependency]}
+				workspaces={[makeWorkspace()]}
+				folders={[makeFolder()]}
+				conversations={[makeConversation()]}
+				onSelect={onSelect}
+			/>,
+		)
+
+		fireEvent.click(screen.getByTestId("parallel-session-stop"))
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "parallelSession.stop",
+			text: "dependency-session",
+		})
+
+		view.rerender(
+			<ParallelRail
+				sessions={[{ ...dependency, status: "cancelled" }]}
+				workspaces={[makeWorkspace()]}
+				folders={[makeFolder()]}
+				conversations={[makeConversation()]}
+				onSelect={onSelect}
+			/>,
+		)
+
+		expect(screen.queryByTestId("parallel-session-stop")).not.toBeInTheDocument()
+		fireEvent.click(screen.getByTestId("parallel-session-resume"))
+		expect(vscode.postMessage).toHaveBeenLastCalledWith({
+			type: "parallelSession.resume",
+			text: "dependency-session",
+		})
+	})
+
+	test("shows resume for a cancelled dependency session", () => {
+		const dependency = makeSession({
+			sessionId: "dependency-session",
+			taskId: "dependency-task",
+			parentTaskId: "task-1",
+			label: "Dependency agent",
+			status: "cancelled",
+		})
+		render(
+			<ParallelRail
+				sessions={[dependency]}
+				workspaces={[makeWorkspace()]}
+				folders={[makeFolder()]}
+				conversations={[makeConversation()]}
+				onSelect={onSelect}
+			/>,
+		)
+
+		expect(screen.getByTestId("parallel-session-resume")).toBeInTheDocument()
+		fireEvent.click(screen.getByTestId("parallel-session-resume"))
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "parallelSession.resume",
+			text: "dependency-session",
+		})
+	})
+test("does not render an unbound live session as a duplicate row", () => {
 		render(
 			<ParallelRail
 				sessions={[
@@ -383,29 +476,12 @@ describe("ParallelRail", () => {
 	test("waiting parent uses a distinct marker from a running child", () => {
 		render(
 			<ParallelRail
-				sessions={[makeSession({ parentTaskId: "task-1" })]}
-				workspaces={[]}
-				folders={[makeFolder()]}
-				conversations={[makeConversation()]}
-				onSelect={onSelect}
-			/>,
-		)
-		const parent = screen.getByTestId("parallel-rail-conversation")
-		expect(parent).toHaveAttribute("data-waiting", "true")
-		expect(parent).toHaveAttribute("data-running", "false")
-		expect(screen.getByTestId("parallel-conversation-waiting")).toBeInTheDocument()
-		expect(screen.queryByTestId("parallel-conversation-running")).not.toBeInTheDocument()
-	})
-
-	test("waiting parent is not data-running even when its own session is still running", () => {
-		render(
-			<ParallelRail
 				sessions={[
 					makeSession({
 						sessionId: "task-1",
 						taskId: "task-1",
-						parentTaskId: "root",
-						label: "parent",
+						parentTaskId: "task-1",
+						waitingForChildren: true,
 					}),
 					makeSession({ parentTaskId: "task-1" }),
 				]}
@@ -422,7 +498,32 @@ describe("ParallelRail", () => {
 		expect(screen.queryByTestId("parallel-conversation-running")).not.toBeInTheDocument()
 	})
 
-	test("waiting parent matches child parentTaskId via the parent session taskId", () => {
+	test("resumed parent stays running when its child is interrupted", () => {
+		render(
+			<ParallelRail
+				sessions={[
+					makeSession({
+						sessionId: "task-1",
+						taskId: "task-1",
+						parentTaskId: "root",
+						label: "parent",
+					}),
+					makeSession({ parentTaskId: "task-1", status: "cancelled" }),
+				]}
+				workspaces={[]}
+				folders={[makeFolder()]}
+				conversations={[makeConversation()]}
+				onSelect={onSelect}
+			/>,
+		)
+		const parent = screen.getByTestId("parallel-rail-conversation")
+		expect(parent).toHaveAttribute("data-waiting", "false")
+		expect(parent).toHaveAttribute("data-running", "true")
+		expect(screen.getByTestId("parallel-conversation-running")).toBeInTheDocument()
+		expect(screen.queryByTestId("parallel-conversation-waiting")).not.toBeInTheDocument()
+	})
+
+	test("parent session taskId matching a child still keeps the parent running", () => {
 		render(
 			<ParallelRail
 				sessions={[
@@ -441,10 +542,10 @@ describe("ParallelRail", () => {
 			/>,
 		)
 		const parent = screen.getByTestId("parallel-rail-conversation")
-		expect(parent).toHaveAttribute("data-waiting", "true")
-		expect(parent).toHaveAttribute("data-running", "false")
-		expect(screen.getByTestId("parallel-conversation-waiting")).toBeInTheDocument()
-		expect(screen.queryByTestId("parallel-conversation-running")).not.toBeInTheDocument()
+		expect(parent).toHaveAttribute("data-waiting", "false")
+		expect(parent).toHaveAttribute("data-running", "true")
+		expect(screen.getByTestId("parallel-conversation-running")).toBeInTheDocument()
+		expect(screen.queryByTestId("parallel-conversation-waiting")).not.toBeInTheDocument()
 	})
 
 	test("a live root task with parentTaskId equal to taskId stays running, not waiting", () => {

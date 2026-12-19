@@ -1944,6 +1944,15 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 				branch: session?.info.branch,
 				toolCallId: session?.toolCallId,
 			})
+			if (session) {
+				session.info.status = "completed"
+				session.info.result = result
+				await this.providerRef.deref()?.parallelManager?.notifyLiveParentOfChildSettlement?.(
+					this.taskId,
+					this.parentTaskId,
+					result,
+				)
+			}
 		} catch (error) {
 			const message =
 				error instanceof SubagentResultInboxError

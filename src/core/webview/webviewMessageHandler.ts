@@ -188,7 +188,8 @@ export const webviewMessageHandler = async (
 	 */
 	const findMessageIndices = (messageTs: number, currentCline: any) => {
 		// Find the exact message by timestamp, not the first one after a cutoff
-		const messageIndex = currentCline.clineMessages.findIndex((msg: ClineMessage) => msg.ts === messageTs)
+		const clineMessages = Array.isArray(currentCline.clineMessages) ? currentCline.clineMessages : []
+		const messageIndex = clineMessages.findIndex((msg: ClineMessage) => msg.ts === messageTs)
 
 		// Find all matching API messages by timestamp
 		// kilocode_change start
@@ -435,12 +436,9 @@ export const webviewMessageHandler = async (
 			if (isInlineResend) {
 				const isCancellingOrAbandoned =
 					currentCline.abortReason === "user_cancelled" || currentCline.abandoned === true
+				const isPaused = currentCline.isPaused === true
 
-				if (isCancellingOrAbandoned) {
-					provider.setPendingCancelledTaskContinuation?.(editedContent, images, {
-						kind: continuationKind,
-					}, currentCline.taskId)
-				} else if (currentCline.isActivelyRunningTaskLoop?.()) {
+				if (isCancellingOrAbandoned || isPaused || currentCline.isActivelyRunningTaskLoop?.()) {
 					provider.setPendingCancelledTaskContinuation?.(editedContent, images, {
 						kind: continuationKind,
 					}, currentCline.taskId)
@@ -1372,12 +1370,45 @@ export const webviewMessageHandler = async (
 				await manager?.setActiveConversation(conversation.id)
 			}
 			await provider.focusTask(sessionId)
-			const focused = provider.getCurrentTask()
-			const focusedMatchesSession =
+			let focused = provider.getCurrentTask()
+			const parkedContinuation = focused
+				? provider.consumePendingCancelledTaskContinuationForResume?.(focused.taskId)
+				: undefined
+			const continuationText = message.continuationText ?? parkedContinuation?.text ?? ""
+			const continuationImages = parkedContinuation?.images ?? []
+			let focusedMatchesSession =
 				!!focused && (focused.taskId === sessionId || focused.subagent?.sessionId === sessionId)
-			// Flip cancelled/paused sessions back to running so the rail is
-			// clickable again. Only rebind a live Task that actually belongs to
-			// this session — a failed focus must not attach the previous chat.
+			if (focusedMatchesSession && focused) {
+				const pendingAskTs = focused.getPendingWebviewAskTs()
+				const pendingAsk =
+					pendingAskTs === undefined ? undefined : focused.findMessageByTimestamp(pendingAskTs)
+				if (
+					pendingAsk?.type === "ask" &&
+					(pendingAsk.ask === "resume_task" || pendingAsk.ask === "resume_completed_task")
+				) {
+					// The resume transaction rehydrates history and starts inference. Await it
+					// before broadcasting the session as running; otherwise the rail can show a
+					// usable Continue button while the task is still parked on the old ask.
+					await focused.handleWebviewAskResponse("messageResponse", continuationText, continuationImages)
+				} else if (focused.abandoned || focused.abortReason === "user_cancelled") {
+					// A cancelled child can remain on the stack after its ask was settled. Rebuild
+					// it without starting the ordinary interactive resume ask, then inject the
+					// Resume action as a continuation into the new Task loop.
+					const { historyItem } = await provider.getTaskWithId(sessionId)
+					await provider.createTaskWithHistoryItem(historyItem, { startTask: false, keepRunningTask: true })
+					focused = provider.getCurrentTask()
+					focusedMatchesSession =
+						!!focused && (focused.taskId === sessionId || focused.subagent?.sessionId === sessionId)
+					if (focusedMatchesSession && focused) {
+						await focused.resumeTaskFromHistory({
+							text: continuationText.trim() || "Continue the assigned subagent task.",
+							images: continuationImages,
+						})
+					}
+				}
+			}
+			// Flip cancelled/paused sessions back to running only after the resumed Task
+			// exists. A failed focus must not attach the previous chat.
 			manager?.markSessionRunning(sessionId, focusedMatchesSession ? focused : undefined)
 			if (focusedMatchesSession && focused) {
 				await provider.postMessageToWebview({ type: "parallelWorkspaceChanged", text: focused.cwd })
@@ -1407,7 +1438,23 @@ export const webviewMessageHandler = async (
 				// in the conversation the user is looking at. The old fallback delivered
 				// the text to the stack-top background task — the message became a ghost
 				// reply the user never saw and could cancel the running parent.
-				if (!provider.pendingNewConversation && provider.parallelManager?.focusedConversationId) {
+				if (message.targetSessionId && !provider.pendingNewConversation) {
+					const currentTask = provider.getCurrentTask()
+					const currentTaskMatchesTarget =
+						currentTask?.taskId === message.targetSessionId ||
+						currentTask?.subagent?.sessionId === message.targetSessionId
+					if (!currentTaskMatchesTarget) {
+						try {
+							await provider.focusTask(message.targetSessionId)
+						} catch (focusError) {
+							provider.log(
+								`[askResponse] Failed to focus target session ${message.targetSessionId}: ${
+									focusError instanceof Error ? focusError.message : String(focusError)
+								}`,
+							)
+						}
+					}
+				} else if (!provider.pendingNewConversation && provider.parallelManager?.focusedConversationId) {
 					const focusedConversationId = provider.parallelManager.focusedConversationId
 					const focusedConversation = provider.parallelManager.getConversationById(focusedConversationId)
 					if (
@@ -1427,7 +1474,19 @@ export const webviewMessageHandler = async (
 					}
 				}
 				const focusedTask = provider.getFocusedChatTask?.()
-				const task = focusedTask ?? provider.getCurrentTask()
+				// A parallel-session message is pinned to its target. Never fall back to
+				// the parent or another stack-top task if that target could not be focused.
+				const currentTask = provider.getCurrentTask()
+				const targetTaskMatches =
+					currentTask?.taskId === message.targetSessionId ||
+					currentTask?.subagent?.sessionId === message.targetSessionId
+				const task = provider.pendingNewConversation
+					? undefined
+					: message.targetSessionId
+						? targetTaskMatches
+							? currentTask
+							: undefined
+						: focusedTask ?? currentTask
 				// kilocode_change end
 				// kilocode_change start
 				// A webview response is only safe to consume while a task is actively
@@ -1473,6 +1532,9 @@ export const webviewMessageHandler = async (
 						pendingAskMessage?.ask === "resume_completed_task")
 				const hasCompletedTask = hasOnlyNonInteractiveCompletionTail
 				const isCancellingOrAbandoned = task?.abortReason === "user_cancelled" || task?.abandoned === true
+				const isPaused = task?.isPaused === true
+				const isPendingCommandAsk =
+					hasPendingAsk && (pendingAskMessage?.ask === "command" || pendingAskMessage?.ask === "command_output")
 				// Only model HTTP streaming is a hard interrupt. Tool/command execution keeps
 				// isTaskLoopActive true, but those waits must still answer pending asks /
 				// terminal feedback instead of cancelling the whole task into a parked queue.
@@ -1496,6 +1558,7 @@ export const webviewMessageHandler = async (
 				const isActivelyStreaming =
 					task?.isStreaming === true &&
 					!isCancellingOrAbandoned &&
+					!isPendingCommandAsk &&
 					!isSoftCompletionBoundaryPending &&
 					!isCompletionBoundaryContinuation
 				const isContinueWithoutPendingAsk =
@@ -1510,11 +1573,22 @@ export const webviewMessageHandler = async (
 				const isLiveStreamingUserInterrupt =
 					message.askResponse === "messageResponse" && hasMessagePayload && isActivelyStreaming
 				const isCancelledStreamingContinuation =
-					message.askResponse === "messageResponse" && hasMessagePayload && isCancellingOrAbandoned
+					message.askResponse === "messageResponse" &&
+					hasMessagePayload &&
+					isCancellingOrAbandoned &&
+					!isPendingCommandAsk
+				const isPausedUserContinuation =
+					message.askResponse === "messageResponse" &&
+					hasMessagePayload &&
+					isPaused &&
+					!isPendingCommandAsk
 
 				// Home / history list screen can still post askResponse if the webview had
 				// stale sendingDisabled state. Without a current task those messages were
 				// cleared and dropped, so the first typed instruction never started work.
+				// Do not let pendingNewConversation suppress the first payload: that flag
+				// marks UI initialization, not message ownership. The payload itself is the
+				// authoritative request to create the task.
 				if (!task && message.askResponse === "messageResponse" && hasMessagePayload) {
 					try {
 						await provider.createTask(resolved.text ?? "", resolved.images)
@@ -1527,34 +1601,23 @@ export const webviewMessageHandler = async (
 					break
 				}
 
-				if (task && isLiveStreamingUserInterrupt) {
-					// Mid-stream user text is preemptive: park it for rehydrate, then cancel
-					// the live HTTP stream so cancelTask() rebuilds the task and consumes it.
-					// Do NOT use isTaskLoopActive alone: command/tool waits keep the loop flag
-					// true and must answer the current ask/terminal path instead of queueing.
-					task.clearStaleWebviewAskResponse()
-					task.messageQueueService.clear()
-					provider.setPendingCancelledTaskContinuation?.(
+				if (
+					task &&
+					(isLiveStreamingUserInterrupt || isCancelledStreamingContinuation || isPausedUserContinuation)
+				) {
+					// Ordinary composer send must reuse the edit/resend transaction.
+					// A standalone park+cancel left the first non-resend message undelivered
+					// (no model turn). Pass a timestamp that is not in history so the
+					// inline-resend fallback parks with continuationKind and cancels/rebuilds.
+					const boundaryTs = Date.now() + 1
+					await handleEditMessageConfirm(
+						boundaryTs,
 						resolved.text ?? "",
+						false,
 						resolved.images,
-						undefined,
-						task.taskId,
+						true,
+						"continuation",
 					)
-					await cancelTaskAndRestoreUi("live streaming user interrupt")
-				} else if (task && isCancelledStreamingContinuation) {
-					// After pause/cancel the first typed message used to park and never
-					// rebuild, so the model never saw it. Treat it as the next
-					// continuation: park, then cancelTask() so rehydrate (or the
-					// skip-rehydrate delivery path) consumes the payload.
-					task.clearStaleWebviewAskResponse()
-					task.messageQueueService.clear()
-					provider.setPendingCancelledTaskContinuation?.(
-						resolved.text ?? "",
-						resolved.images,
-						undefined,
-						task.taskId,
-					)
-					await cancelTaskAndRestoreUi("cancelled streaming continuation")
 				} else if (task && isCompletionContinuation && completionMessage?.ts !== undefined) {
 					// A post-completion message is a resend from the final stable boundary. Use
 					// the exact strict edit/resend transaction: rewind the completion tail,
@@ -1685,15 +1748,17 @@ export const webviewMessageHandler = async (
 					await provider.postStateToWebview()
 					// kilocode_change end
 				} else if (task && message.askResponse === "messageResponse" && hasMessagePayload) {
-					// kilocode_change start
-					// Typed user messages must never be dropped. If there is no current ask,
-					// no terminal process, and no special completion/cancel state, treat the
-					// text as a fresh continuation so sending while the UI is briefly busy
-					// cannot gray out or stall behind a cleared queue.
+					// Ordinary user text must use the same parked-continuation/rebuild path
+					// as edited resends so stale Task state cannot consume the message.
 					task.clearStaleWebviewAskResponse()
 					task.messageQueueService.clear()
-					await task.continueTaskFromUserMessage(resolved.text ?? "", resolved.images)
-					await provider.postStateToWebview()
+					provider.setPendingCancelledTaskContinuation?.(
+						resolved.text ?? "",
+						resolved.images,
+						undefined,
+						task.taskId,
+					)
+					await cancelTaskAndRestoreUi("ordinary user message continuation")
 					// kilocode_change end
 				} else if (
 					task &&
@@ -5587,25 +5652,16 @@ export const webviewMessageHandler = async (
 
 				task.messageQueueService.clear()
 
-				if (isLiveStreamingUserInterrupt) {
-					task.clearStaleWebviewAskResponse()
-					provider.setPendingCancelledTaskContinuation?.(
+				if ((isLiveStreamingUserInterrupt || isCancelledContinuation) && hasMessagePayload) {
+					const boundaryTs = Date.now() + 1
+					await handleEditMessageConfirm(
+						boundaryTs,
 						resolved.text ?? "",
+						false,
 						resolved.images,
-						undefined,
-						task.taskId,
+						true,
+						"continuation",
 					)
-					void provider.cancelTask()
-					await provider.postStateToWebview()
-				} else if (isCancelledContinuation) {
-					task.clearStaleWebviewAskResponse()
-					provider.setPendingCancelledTaskContinuation?.(
-						resolved.text ?? "",
-						resolved.images,
-						undefined,
-						task.taskId,
-					)
-					await provider.postStateToWebview()
 				} else if (task.terminalProcess && hasMessagePayload) {
 					task.clearStaleWebviewAskResponse()
 					void task.handleTerminalOperation("continue", resolved.text, resolved.images)

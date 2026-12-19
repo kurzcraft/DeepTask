@@ -73,6 +73,21 @@ export async function sendParallelConversationMessage(
 		await webviewMessageHandler(provider, { type: "newTask", text: trimmed })
 		return
 	}
+	if (target?.sessionId) {
+		await manager.setActiveConversation(target.id)
+		await provider.focusTask(target.sessionId)
+		const delivered = await manager.sendUserMessage(target.sessionId, trimmed)
+		if (!delivered) {
+			// Resume and inject as one transaction. Sending again after the resumed
+			// loop starts would immediately interrupt that loop and park the prompt.
+			await webviewMessageHandler(provider, {
+				type: "parallelSession.resume",
+				text: target.sessionId,
+				continuationText: trimmed,
+			})
+		}
+		return
+	}
 	await provider.postMessageToWebview({
 		type: "invoke",
 		invoke: "sendMessage",

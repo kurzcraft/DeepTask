@@ -227,16 +227,30 @@ describe("webviewMessageHandler - image mentions", () => {
 		])
 	})
 
-	it("routes user text as a continuation when no ask is pending", async () => {
+	it("routes the first ordinary message after pause ahead of a stale pending ask", async () => {
 		const mockHandleWebviewAskResponse = vi.fn()
 		const mockClearStaleWebviewAskResponse = vi.fn()
 		const mockClearQueue = vi.fn()
 		const mockContinueTaskFromUserMessage = vi.fn().mockResolvedValue(undefined)
+		const mockSetPendingContinuation = vi.fn()
+		const mockCancelTask = vi.fn().mockResolvedValue(undefined)
+		const rewindToTimestamp = vi.fn().mockResolvedValue(undefined)
+		;(mockClineProvider as any).setPendingCancelledTaskContinuation = mockSetPendingContinuation
+		;(mockClineProvider as any).cancelTask = mockCancelTask
 		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
+			taskId: "ordinary-send-task",
 			cwd: "/mock/workspace",
 			rooIgnoreController: undefined,
-			clineMessages: [{ ts: 1, type: "say", say: "text", text: "still active", partial: false }],
-			hasPendingWebviewAskResponse: vi.fn().mockReturnValue(false),
+			isPaused: true,
+			clineMessages: [
+				{ ts: 1, type: "say", say: "text", text: "still active", partial: false },
+				{ ts: 2, type: "ask", ask: "resume_task", text: "Continue?", partial: false },
+			],
+			apiConversationHistory: [],
+			messageManager: { rewindToTimestamp },
+			findMessageByTimestamp: vi.fn().mockReturnValue(undefined),
+			getPendingWebviewAskTs: vi.fn().mockReturnValue(2),
+			hasPendingWebviewAskResponse: vi.fn().mockReturnValue(true),
 			handleWebviewAskResponse: mockHandleWebviewAskResponse,
 			clearStaleWebviewAskResponse: mockClearStaleWebviewAskResponse,
 			messageQueueService: { clear: mockClearQueue },
@@ -251,12 +265,15 @@ describe("webviewMessageHandler - image mentions", () => {
 		})
 
 		expect(mockHandleWebviewAskResponse).not.toHaveBeenCalled()
-		expect(mockClearStaleWebviewAskResponse).toHaveBeenCalledTimes(1)
-		expect(mockClearQueue).toHaveBeenCalledTimes(1)
-		expect(mockContinueTaskFromUserMessage).toHaveBeenCalledWith("continue without a visible ask", [
-			"data:image/png;base64,from-mention",
-		])
-		expect(mockClineProvider.postStateToWebview).toHaveBeenCalled()
+		expect(rewindToTimestamp).not.toHaveBeenCalled()
+		expect(mockSetPendingContinuation).toHaveBeenCalledWith(
+			"continue without a visible ask",
+			["data:image/png;base64,from-mention"],
+			{ kind: "continuation" },
+			"ordinary-send-task",
+		)
+		expect(mockCancelTask).toHaveBeenCalledTimes(1)
+		expect(mockContinueTaskFromUserMessage).not.toHaveBeenCalled()
 	})
 
 	it("resumes the task for an empty stale yesButton click when no ask is pending", async () => {
@@ -726,12 +743,17 @@ describe("webviewMessageHandler - image mentions", () => {
 		const mockClearQueue = vi.fn()
 		const mockSetPendingCancelledTaskContinuation = vi.fn()
 		const mockCancelTask = vi.fn().mockResolvedValue(undefined)
+		const rewindToTimestamp = vi.fn().mockResolvedValue(undefined)
 		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
 			taskId: "test-task-id",
 			cwd: "/mock/workspace",
 			rooIgnoreController: undefined,
 			isStreaming: true,
 			abortReason: "user_cancelled",
+			clineMessages: [{ ts: 1, type: "say", say: "text", text: "cancelled", partial: false }],
+			apiConversationHistory: [],
+			messageManager: { rewindToTimestamp },
+			findMessageByTimestamp: vi.fn().mockReturnValue(undefined),
 			hasPendingWebviewAskResponse: vi.fn().mockReturnValue(false),
 			handleWebviewAskResponse: mockHandleWebviewAskResponse,
 			clearStaleWebviewAskResponse: mockClearStaleWebviewAskResponse,
@@ -748,15 +770,13 @@ describe("webviewMessageHandler - image mentions", () => {
 		})
 
 		expect(mockHandleWebviewAskResponse).not.toHaveBeenCalled()
-		expect(mockClearStaleWebviewAskResponse).toHaveBeenCalledTimes(1)
-		expect(mockClearQueue).toHaveBeenCalledTimes(1)
+		expect(rewindToTimestamp).not.toHaveBeenCalled()
 		expect(mockSetPendingCancelledTaskContinuation).toHaveBeenCalledWith(
 			"continue after cancellation",
 			["data:image/png;base64,from-mention"],
-			undefined,
+			{ kind: "continuation" },
 			"test-task-id",
 		)
-		// After pause the first typed message must rebuild, not sit parked.
 		expect(mockCancelTask).toHaveBeenCalledTimes(1)
 	})
 
@@ -767,6 +787,7 @@ describe("webviewMessageHandler - image mentions", () => {
 		const mockSetPendingCancelledTaskContinuation = vi.fn()
 		const mockCancelTask = vi.fn().mockResolvedValue(undefined)
 		const mockContinueTaskFromUserMessage = vi.fn().mockResolvedValue(undefined)
+		const rewindToTimestamp = vi.fn().mockResolvedValue(undefined)
 		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
 			taskId: "test-task-id",
 			cwd: "/mock/workspace",
@@ -776,6 +797,9 @@ describe("webviewMessageHandler - image mentions", () => {
 			abortReason: undefined,
 			isActivelyRunningTaskLoop: vi.fn().mockReturnValue(true),
 			clineMessages: [{ ts: 1, type: "say", say: "text", text: "still working", partial: true }],
+			apiConversationHistory: [],
+			messageManager: { rewindToTimestamp },
+			findMessageByTimestamp: vi.fn().mockReturnValue(undefined),
 			hasPendingWebviewAskResponse: vi.fn().mockReturnValue(false),
 			handleWebviewAskResponse: mockHandleWebviewAskResponse,
 			clearStaleWebviewAskResponse: mockClearStaleWebviewAskResponse,
@@ -794,16 +818,14 @@ describe("webviewMessageHandler - image mentions", () => {
 
 		expect(mockHandleWebviewAskResponse).not.toHaveBeenCalled()
 		expect(mockContinueTaskFromUserMessage).not.toHaveBeenCalled()
-		expect(mockClearStaleWebviewAskResponse).toHaveBeenCalledTimes(1)
-		expect(mockClearQueue).toHaveBeenCalledTimes(1)
+		expect(rewindToTimestamp).not.toHaveBeenCalled()
 		expect(mockSetPendingCancelledTaskContinuation).toHaveBeenCalledWith(
 			"new mid-task instruction",
 			["data:image/png;base64,from-mention"],
-			undefined,
+			{ kind: "continuation" },
 			"test-task-id",
 		)
 		expect(mockCancelTask).toHaveBeenCalledTimes(1)
-		expect(mockClineProvider.postStateToWebview).toHaveBeenCalled()
 	})
 
 	it("restores the webview when cancelling a live stream fails", async () => {
@@ -1035,6 +1057,7 @@ describe("webviewMessageHandler - image mentions", () => {
 			cwd: "/mock/workspace",
 			rooIgnoreController: undefined,
 			isStreaming: false,
+			isPaused: true,
 			abandoned: false,
 			abortReason: undefined,
 			isActivelyRunningTaskLoop: vi.fn().mockReturnValue(true),
@@ -1072,19 +1095,26 @@ describe("webviewMessageHandler - image mentions", () => {
 		const mockClearStaleWebviewAskResponse = vi.fn()
 		const mockClearQueue = vi.fn()
 		const mockSetPendingCancelledTaskContinuation = vi.fn()
+		const mockCancelTask = vi.fn().mockResolvedValue(undefined)
+		const rewindToTimestamp = vi.fn().mockResolvedValue(undefined)
 		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
 			taskId: "test-task-id",
 			cwd: "/mock/workspace",
 			rooIgnoreController: undefined,
 			isStreaming: false,
 			abortReason: "user_cancelled",
+			clineMessages: [{ ts: 200, type: "ask", ask: "followup", partial: false }],
+			apiConversationHistory: [],
+			messageManager: { rewindToTimestamp },
 			getPendingWebviewAskTs: vi.fn().mockReturnValue(200),
 			hasPendingWebviewAskResponse: vi.fn().mockReturnValue(true),
+			findMessageByTimestamp: vi.fn().mockReturnValue(undefined),
 			handleWebviewAskResponse: mockHandleWebviewAskResponse,
 			clearStaleWebviewAskResponse: mockClearStaleWebviewAskResponse,
 			messageQueueService: { clear: mockClearQueue },
 		} as any)
 		;(mockClineProvider as any).setPendingCancelledTaskContinuation = mockSetPendingCancelledTaskContinuation
+		;(mockClineProvider as any).cancelTask = mockCancelTask
 
 		await webviewMessageHandler(mockClineProvider, {
 			type: "askResponse",
@@ -1095,15 +1125,14 @@ describe("webviewMessageHandler - image mentions", () => {
 		})
 
 		expect(mockHandleWebviewAskResponse).not.toHaveBeenCalled()
-		expect(mockClearStaleWebviewAskResponse).toHaveBeenCalledTimes(1)
-		expect(mockClearQueue).toHaveBeenCalledTimes(1)
+		expect(rewindToTimestamp).not.toHaveBeenCalled()
 		expect(mockSetPendingCancelledTaskContinuation).toHaveBeenCalledWith(
 			"continue after paused model",
 			["data:image/png;base64,from-mention"],
-			undefined,
+			{ kind: "continuation" },
 			"test-task-id",
 		)
-		expect(mockClineProvider.postStateToWebview).toHaveBeenCalled()
+		expect(mockCancelTask).toHaveBeenCalledTimes(1)
 	})
 
 	it("routes legacy queued messages during cancellation as pending continuations", async () => {
@@ -1111,18 +1140,25 @@ describe("webviewMessageHandler - image mentions", () => {
 		const mockClearStaleWebviewAskResponse = vi.fn()
 		const mockClearQueue = vi.fn()
 		const mockSetPendingCancelledTaskContinuation = vi.fn()
+		const mockCancelTask = vi.fn().mockResolvedValue(undefined)
+		const rewindToTimestamp = vi.fn().mockResolvedValue(undefined)
 		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
 			taskId: "test-task-id",
 			cwd: "/mock/workspace",
 			rooIgnoreController: undefined,
 			isStreaming: false,
 			abortReason: "user_cancelled",
+			clineMessages: [{ ts: 200, type: "ask", ask: "followup", partial: false }],
+			apiConversationHistory: [],
+			messageManager: { rewindToTimestamp },
 			hasPendingWebviewAskResponse: vi.fn().mockReturnValue(true),
+			findMessageByTimestamp: vi.fn().mockReturnValue(undefined),
 			handleWebviewAskResponse: mockHandleWebviewAskResponse,
 			clearStaleWebviewAskResponse: mockClearStaleWebviewAskResponse,
 			messageQueueService: { clear: mockClearQueue },
 		} as any)
 		;(mockClineProvider as any).setPendingCancelledTaskContinuation = mockSetPendingCancelledTaskContinuation
+		;(mockClineProvider as any).cancelTask = mockCancelTask
 
 		await webviewMessageHandler(mockClineProvider, {
 			type: "queueMessage",
@@ -1131,15 +1167,14 @@ describe("webviewMessageHandler - image mentions", () => {
 		})
 
 		expect(mockHandleWebviewAskResponse).not.toHaveBeenCalled()
-		expect(mockClearStaleWebviewAskResponse).toHaveBeenCalledTimes(1)
-		expect(mockClearQueue).toHaveBeenCalledTimes(1)
+		expect(rewindToTimestamp).not.toHaveBeenCalled()
 		expect(mockSetPendingCancelledTaskContinuation).toHaveBeenCalledWith(
 			"legacy queued during cancel",
 			["data:image/png;base64,from-mention"],
-			undefined,
+			{ kind: "continuation" },
 			"test-task-id",
 		)
-		expect(mockClineProvider.postStateToWebview).toHaveBeenCalled()
+		expect(mockCancelTask).toHaveBeenCalledTimes(1)
 	})
 
 	it("routes legacy queued messages to a stuck terminal before pending asks", async () => {

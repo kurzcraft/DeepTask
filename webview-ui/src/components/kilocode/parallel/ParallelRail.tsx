@@ -6,6 +6,7 @@ import { useAppTranslation } from "@/i18n/TranslationContext"
 import { StandardTooltip } from "@/components/ui"
 import { vscode } from "@/utils/vscode"
 import { cn } from "@/lib/utils"
+import { resumeParallelSession } from "./parallelSessionActions"
 
 const RAIL_WIDTH_KEY = "deeptask.parallelRailWidth"
 const RAIL_MIN_WIDTH = 160
@@ -213,20 +214,21 @@ export const ParallelRail = ({
 	railWidthRef.current = railWidth
 
 	const sessionMatchesConversation = (
-		session: { sessionId?: string; taskId?: string; parentTaskId?: string },
+		session: { sessionId?: string; taskId?: string },
 		conversation: ParallelConversation,
 	) =>
 		session.sessionId === conversation.sessionId ||
 		session.taskId === conversation.sessionId ||
 		session.sessionId === conversation.id ||
-		session.taskId === conversation.id ||
-		// Stale live-root synthesis used parentTaskId === conversation.id and
-		// may not share sessionId when the conversation was never bound.
-		// Real children use parentTaskId === parent.taskId, not conversation.id.
-		(!!session.parentTaskId &&
-			session.parentTaskId === conversation.id &&
-			!!session.sessionId &&
-			session.sessionId === session.taskId)
+		session.taskId === conversation.id
+
+	const isLegacyRootSession = (
+		session: { sessionId?: string; taskId?: string; parentTaskId?: string },
+		conversation: ParallelConversation,
+	) =>
+		session.parentTaskId === conversation.id &&
+		session.taskId === session.sessionId &&
+		!sessionMatchesConversation(session, conversation)
 
 	const runningConversationIds = useMemo(() => {
 		const ids = new Set<string>()
@@ -237,7 +239,10 @@ export const ParallelRail = ({
 			// Root chats may have no sessionId; match by conversation.id too.
 			if (
 				sessions.some(
-					(session) => session.status === "running" && sessionMatchesConversation(session, conversation),
+					(session) =>
+						session.status === "running" &&
+						(sessionMatchesConversation(session, conversation) ||
+							isLegacyRootSession(session, conversation)),
 				)
 			) {
 				ids.add(conversation.id)
@@ -262,39 +267,11 @@ export const ParallelRail = ({
 	const waitingConversationIds = useMemo(() => {
 		const ids = new Set<string>()
 		for (const conversation of conversations) {
-			const parentKeys = new Set(
-				[conversation.id, conversation.sessionId].filter(Boolean) as string[],
-			)
-			for (const session of sessions) {
-				if (!sessionMatchesConversation(session, conversation)) {
-					continue
-				}
-				if (session.taskId) {
-					parentKeys.add(session.taskId)
-				}
-				if (session.sessionId) {
-					parentKeys.add(session.sessionId)
-				}
-			}
 			if (
-				sessions.some((session) => {
-					if (session.status !== "running" || !session.parentTaskId) {
-						return false
-					}
-					// A live root task is synthesized with parentTaskId === taskId.
-					// That is not a child dispatch; treating it as waiting stole
-					// the blue running spinner.
-					if (
-						session.parentTaskId === session.taskId ||
-						session.parentTaskId === session.sessionId
-					) {
-						return false
-					}
-					return (
-						parentKeys.has(session.parentTaskId) &&
-						!sessionMatchesConversation(session, conversation)
-					)
-				})
+				sessions.some(
+					(session) =>
+					session.waitingForChildren && sessionMatchesConversation(session, conversation),
+				)
 			) {
 				ids.add(conversation.id)
 			}
@@ -571,12 +548,15 @@ export const ParallelRail = ({
 		openNewConversation(folderPath, workspacePath)
 	}
 
-	const resumeCancelledSession = (sessionId: string) => {
-		vscode.postMessage({ type: "parallelSession.resume", text: sessionId })
+	const resumeCancelledSession = resumeParallelSession
+
+	const stopRunningSession = (sessionId: string) => {
+		vscode.postMessage({ type: "parallelSession.stop", text: sessionId })
 	}
 
 	const renderSessionRow = (session: ParallelSession, nestedClass: string) => {
 		const label = session.label || session.task
+		const running = session.status === "running"
 		const cancelled = session.status === "cancelled"
 		return (
 			<div key={session.sessionId} className="group relative flex items-center" data-testid="parallel-session-row">
@@ -588,7 +568,7 @@ export const ParallelRail = ({
 					data-running={session.status === "running" ? "true" : "false"}
 					data-cancelled={cancelled ? "true" : "false"}
 					className={cn(itemClass(selectedId === session.sessionId), nestedClass, "pr-14")}>
-					{session.status === "running" ? (
+					{running ? (
 						<RunningRadialSpinner testId="parallel-session-running" />
 					) : (
 						<span className="codicon codicon-comment-discussion shrink-0" />
@@ -598,14 +578,23 @@ export const ParallelRail = ({
 						<span className={cn("w-1.5 h-1.5 rounded-full shrink-0", sessionStatusColor[session.status])} />
 					)}
 				</button>
-				{cancelled && (
+				{(running || cancelled) && (
 					<div className="absolute right-1 flex items-center gap-0.5 rounded bg-vscode-sideBar-background px-0.5">
-						<RowAction
-							icon="codicon-debug-continue"
-							label={t("chat:parallel.resume")}
-							testId="parallel-session-resume"
-							onClick={() => resumeCancelledSession(session.sessionId)}
-						/>
+						{running ? (
+							<RowAction
+								icon="codicon-debug-stop"
+								label={t("chat:parallel.stop")}
+								testId="parallel-session-stop"
+								onClick={() => stopRunningSession(session.sessionId)}
+							/>
+						) : (
+							<RowAction
+								icon="codicon-debug-continue"
+								label={t("chat:parallel.resume")}
+								testId="parallel-session-resume"
+								onClick={() => resumeCancelledSession(session.sessionId)}
+							/>
+						)}
 					</div>
 				)}
 			</div>
@@ -752,10 +741,30 @@ export const ParallelRail = ({
 				samePath(conversation.folderPath, folder.path) &&
 				samePath(conversationWorkspacePath(conversation), workspacePath),
 		)
-		const nestedSessions: ParallelSession[] = []
+		const nestedSessions = sessions.filter((session) => {
+			if (
+				!session.parentTaskId ||
+				session.taskId === session.sessionId ||
+				session.parentTaskId === session.taskId ||
+				session.parentTaskId === session.sessionId ||
+				activeConversations.some((conversation) => sessionMatchesConversation(session, conversation))
+			) {
+				return false
+			}
+			return nestedConversations.some(
+				(conversation) =>
+					session.parentTaskId === conversation.id ||
+					session.parentTaskId === conversation.sessionId,
+			)
+		})
 		const workspaceActive = nestedConversations.some((conversation) => conversation.id === activeConversationId)
 		return (
-			<div key={collapseKey} className="flex flex-col gap-0.5" data-testid="parallel-workspace-row">
+			<div
+				key={collapseKey}
+				className="flex flex-col gap-0.5"
+				data-testid="parallel-workspace-row"
+				data-workspace-path={workspacePath}
+			>
 				<div className="group relative flex items-center pl-3">
 					<button
 						aria-label={t("chat:parallel.toggleWorkspace")}

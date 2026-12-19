@@ -1062,11 +1062,13 @@ export interface WebviewMessage {
 	shareId?: string // kilocode_change - for sessionFork
 	sessionId?: string // kilocode_change - for sessionSelect
 	editedMessageContent?: string
+	continuationText?: string // kilocode_change: inject input while resuming a parallel child
 	tab?: "settings" | "history" | "mcp" | "modes" | "chat" | "marketplace" | "cloud" | "auth" // kilocode_change
 	disabled?: boolean
 	context?: string
 	dataUri?: string
 	askResponse?: ClineAskResponse
+	targetSessionId?: string // kilocode_change: route parallel-session input to its owning Task
 	askTs?: number // kilocode_change: bind ask responses to the originating ask row
 	apiConfiguration?: ProviderSettings
 	images?: string[]

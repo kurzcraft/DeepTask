@@ -88,6 +88,7 @@ interface SessionState {
 	/** Full settlement chain exposed so a resumed parent can wait without cancelling. */
 	done?: Promise<void>
 	parentStoragePath?: string
+	liveParentResultPushed?: boolean
 	parentInstanceId?: string
 	/** Recoverable inbox write failure; never silent, never mutates child status. */
 	inboxPersistError?: string
@@ -128,6 +129,7 @@ export function worktreeWatchTargets(
 
 export class ParallelManager {
 	private sessions: Map<string, SessionState> = new Map()
+	private waitingParentTaskIds = new Set<string>()
 	private mainFolders: ParallelFolder[] | undefined
 	private conversations: ParallelConversation[] | undefined
 	private activeConversationId: string | undefined
@@ -160,6 +162,23 @@ export class ParallelManager {
 		// used by conversations / focusTask / jumpToSession) or the internal
 		// `sa-` key so older callers keep working.
 		return this.sessions.get(sessionId) ?? this.findByTaskId(sessionId)
+	}
+
+	/**
+	 * Deliver text through the selected child Task's continuation transaction.
+	 * Writing only a user_feedback row makes the prompt visible but never starts
+	 * the child's inference loop.
+	 */
+	async sendUserMessage(sessionId: string, text: string): Promise<boolean> {
+		const state = this.getSession(sessionId)
+		const trimmed = text.trim()
+		if (!state?.task || state.info.status !== "running" || !trimmed) {
+			return false
+		}
+		const task = state.task
+		await task.continueTaskFromUserMessage(trimmed, [], { kind: "continuation" })
+		this.markSessionRunning(state.info.sessionId, task)
+		return true
 	}
 
 	/**
@@ -398,6 +417,12 @@ export class ParallelManager {
 		// force-settled cancelled status back to completed, and evicted a Task
 		// instance that markSessionRunning had re-bound for an explicit user
 		// Continue (killing the live conversation = ghost reborn). Guard both.
+		const clearParentAwaitingChild = async () => {
+			const provider = this.provider as ClineProvider & {
+				clearAwaitingChild?: (parentTaskId: string, childTaskId: string) => Promise<boolean>
+			}
+			await provider.clearAwaitingChild?.(parentTask.taskId, child.taskId)
+		}
 		const settlementChain = runPromise
 			.then(async () => {
 				if (state.task !== child) return
@@ -452,6 +477,7 @@ export class ParallelManager {
 					state.messages.length = 0
 					// kilocode_change end
 				}
+				await clearParentAwaitingChild()
 				// kilocode_change end
 				// A watchdog result is not proof that writes stopped. Only the real
 				// run settlement releases claims, and never for a resumed Task instance.
@@ -524,6 +550,7 @@ export class ParallelManager {
 				branch: state.info.branch,
 				toolCallId: state.toolCallId,
 			})
+			await this.pushCompletedResultToLiveParent(state, parentTask, parentTaskId)
 		} catch (error) {
 			const message =
 				error instanceof SubagentResultInboxError
@@ -537,6 +564,56 @@ export class ParallelManager {
 			)
 			state.inboxPersistError = message
 		}
+	}
+
+	public async notifyLiveParentOfChildSettlement(
+		childTaskId: string,
+		parentTaskId: string,
+		result: string,
+	): Promise<void> {
+		const state = this.getSession(childTaskId)
+		if (!state) {
+			return
+		}
+		state.info.status = "completed"
+		state.info.result = result
+		await this.pushCompletedResultToLiveParent(state, undefined, parentTaskId)
+	}
+
+	private async pushCompletedResultToLiveParent(
+		state: SessionState,
+		parentTask: Task | undefined,
+		parentTaskId: string,
+	): Promise<void> {
+		const provider = this.provider as ClineProvider | undefined
+		if (!provider || state.liveParentResultPushed) {
+			return
+		}
+		try {
+			await provider.focusTask(parentTaskId)
+		} catch (error) {
+			console.error(
+				`[ParallelManager] failed to focus parent ${parentTaskId} after child ${state.info.sessionId} settled:`,
+				error,
+			)
+		}
+		const current = provider.getCurrentTask?.()
+		const liveParent = parentTask ?? (current?.taskId === parentTaskId ? current : undefined)
+		const summary = (state.info.result ?? "").trim()
+		if (!liveParent || typeof liveParent.say !== "function" || !summary) {
+			return
+		}
+		const alreadyShown = (liveParent.clineMessages ?? []).some(
+			(msg) =>
+				msg.type === "say" &&
+				msg.say === "subtask_result" &&
+				typeof msg.text === "string" &&
+				msg.text.includes(summary.slice(0, 80)),
+		)
+		if (!alreadyShown) {
+			await liveParent.say("subtask_result", summary)
+		}
+		state.liveParentResultPushed = true
 	}
 
 	private extractResult(state: SessionState): string {
@@ -673,6 +750,10 @@ export class ParallelManager {
 						// (DEFECT S r2, 9.2.7).
 						state.forceSettled = true
 						void this.persistSessionInbox(state)
+						void (this.provider as ClineProvider).clearAwaitingChild?.(
+							state.info.parentTaskId ?? "",
+							state.task?.taskId ?? "",
+						)
 						forceSettle()
 						void this.broadcast()
 					}
@@ -695,6 +776,10 @@ export class ParallelManager {
 			}
 			state.info.status = "cancelled"
 			state.info.endedAt = state.info.endedAt ?? Date.now()
+			void (this.provider as ClineProvider).clearAwaitingChild?.(
+				state.info.parentTaskId ?? "",
+				state.task?.taskId ?? "",
+			)
 			void this.broadcast()
 			return true
 		}
@@ -742,7 +827,14 @@ export class ParallelManager {
 		if (pending.length === 0) {
 			return
 		}
-		await Promise.allSettled(pending)
+		this.waitingParentTaskIds.add(parentTaskId)
+		await this.broadcast()
+		try {
+			await Promise.allSettled(pending)
+		} finally {
+			this.waitingParentTaskIds.delete(parentTaskId)
+			await this.broadcast()
+		}
 	}
 	// kilocode_change end
 
@@ -1744,7 +1836,10 @@ export class ParallelManager {
 			await this.hydrateRegisteredWorkspaces()
 		}
 		await this.reloadConversationsFromStorage()
-		const sessions = [...this.sessions.values()].map((s) => ({ ...s.info }))
+		const sessions = [...this.sessions.values()].map((s) => ({
+			...s.info,
+			waitingForChildren: this.waitingParentTaskIds.has(s.info.taskId),
+		}))
 		const liveTasks = typeof this.provider.getLiveTasks === "function" ? this.provider.getLiveTasks() : []
 		for (const task of liveTasks) {
 			const isActivelyRunning = task.isActivelyRunning ?? task.isStreaming
@@ -1756,6 +1851,7 @@ export class ParallelManager {
 			)
 			const conversation = this.conversationForLiveTask(task.taskId, existing)
 			if (existing) {
+				existing.waitingForChildren = this.waitingParentTaskIds.has(task.taskId)
 				// kilocode_change: a live task (including a wait-command loop)
 				// must upgrade a stale completed/cancelled session. Skipping
 				// here used to hide the rail spinner after clicking that chat.
@@ -1810,6 +1906,7 @@ export class ParallelManager {
 				label: conversation.title ?? conversation.id,
 				task: conversation.title ?? conversation.id,
 				status: "running",
+				waitingForChildren: this.waitingParentTaskIds.has(task.taskId),
 				workspacePath: conversation.workspacePath ?? task.cwd,
 				startedAt: conversation.lastActiveAt ?? Date.now(),
 			})

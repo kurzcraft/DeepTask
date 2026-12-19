@@ -547,6 +547,39 @@ describe("attemptCompletionTool", () => {
 	})
 
 	describe("terminal completion", () => {
+		it("terminates an in-process parallel subagent without another approval or tool result", async () => {
+			const block: AttemptCompletionToolUse = {
+				type: "tool_use",
+				name: "attempt_completion",
+				params: { result: "parallel child finished" },
+				partial: false,
+			}
+			const markTaskCompleted = vi.fn()
+			;(mockTask as any).subagent = { sessionId: "sa-terminal" }
+			mockTask.say = vi.fn().mockResolvedValue(undefined)
+			mockTask.emit = vi.fn() as any
+			;(mockTask as any).hasTaskCompletedInCurrentLoop = vi.fn().mockReturnValue(false)
+			;(mockTask as any).markTaskCompletedInCurrentLoop = markTaskCompleted
+			;(mockTask as any).emitFinalTokenUsageUpdate = vi.fn()
+			;(mockTask as any).getTokenUsage = vi.fn().mockReturnValue(undefined)
+			;(mockTask as any).toolUsage = undefined
+			;(mockTask as any).shouldRejectPrematureActiveContinuationCompletion = vi.fn().mockReturnValue(false)
+			;(mockTask as any).shouldDowngradeCompletionToActiveResponse = vi.fn().mockResolvedValue(false)
+
+			await attemptCompletionTool.handle(mockTask as Task, block, {
+				askApproval: mockAskApproval,
+				handleError: mockHandleError,
+				pushToolResult: mockPushToolResult,
+				removeClosingTag: mockRemoveClosingTag,
+				toolProtocol: "xml",
+			})
+
+			expect(markTaskCompleted).toHaveBeenCalledOnce()
+			expect(mockAskApproval).not.toHaveBeenCalled()
+			expect(mockAskFinishSubTaskApproval).not.toHaveBeenCalled()
+			expect(mockPushToolResult).not.toHaveBeenCalled()
+		})
+
 		it("returns after recording completion without waiting for completion feedback", async () => {
 			const block: AttemptCompletionToolUse = {
 				type: "tool_use",

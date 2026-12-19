@@ -134,7 +134,7 @@ function hasApiStartedAfterLastCommandAsk(messages: ClineMessage[]): boolean {
 		return false
 	}
 	const lastCommandAsk = findLast(messages, (message) => message.ask === "command")
-	return lastCommandAsk === undefined || lastApiReqStarted.ts > lastCommandAsk.ts
+	return lastCommandAsk !== undefined && lastApiReqStarted.ts > lastCommandAsk.ts
 }
 
 function apiReqStartedHasError(message: ClineMessage | undefined): boolean {
@@ -456,10 +456,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			activeCommandExecutionIdsRef.current.add(executionId)
 			setActiveCommandCount(activeCommandExecutionIdsRef.current.size)
 			setSendingDisabled(false)
-			setClineAsk(undefined)
-			setEnableButtons(false)
-			setPrimaryButtonText(undefined)
-			setSecondaryButtonText(undefined)
+			const latest = messagesRef.current
+			const lastCommandAsk = findLast(latest, (message) => message.ask === "command")
+			if (lastCommandAsk && !hasApiStartedAfterLastCommandAsk(latest)) {
+				setClineAsk("command")
+				setEnableButtons(true)
+				setPrimaryButtonText(t("chat:proceedWhileRunning.title"))
+				setSecondaryButtonText(undefined)
+			}
 			return
 		}
 		if (status === "output") {
@@ -469,10 +473,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			activeCommandExecutionIdsRef.current.add(executionId)
 			setActiveCommandCount(activeCommandExecutionIdsRef.current.size)
 			setSendingDisabled(false)
-			setClineAsk(undefined)
-			setEnableButtons(false)
-			setPrimaryButtonText(undefined)
-			setSecondaryButtonText(undefined)
 			return
 		}
 		commandExitBarrierRef.current = true
@@ -829,11 +829,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							// must not wipe Continue/Terminate once those IDs are present.
 							// An answered command ask alone is not evidence that a shell is
 							// still live — only the live set may keep the controls.
-							if (activeCommandExecutionIdsRef.current.size > 0) {
+							if (
+								activeCommandExecutionIdsRef.current.size > 0 &&
+								!hasApiStartedAfterLastCommandAsk(messages)
+							) {
 								setSendingDisabled(false)
-								setClineAsk(undefined)
-								setEnableButtons(false)
-								setPrimaryButtonText(undefined)
+								setClineAsk("command")
+								setEnableButtons(true)
+								setPrimaryButtonText(t("chat:proceedWhileRunning.title"))
 								setSecondaryButtonText(undefined)
 								break
 							}
@@ -854,15 +857,23 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							break
 						case "command_output":
 							// kilocode_change start
-							// Live loop is Cancel-only. A command_output ask must
-							// not paint 执行时继续 over Cancel, and a historical
-							// unanswered ask after exited must not resurrect it.
-							setClineAsk(undefined)
-							setEnableButtons(false)
-							setPrimaryButtonText(undefined)
-							setSecondaryButtonText(undefined)
-							if (activeCommandExecutionIdsRef.current.size > 0) {
+							// A live command wait is Cancel + 强制继续. Historical
+							// unanswered command_output after exited must not
+							// resurrect either control.
+							if (
+								activeCommandExecutionIdsRef.current.size > 0 &&
+								!hasApiStartedAfterLastCommandAsk(messages)
+							) {
 								setSendingDisabled(false)
+								setClineAsk("command")
+								setEnableButtons(true)
+								setPrimaryButtonText(t("chat:proceedWhileRunning.title"))
+								setSecondaryButtonText(undefined)
+							} else {
+								setClineAsk(undefined)
+								setEnableButtons(false)
+								setPrimaryButtonText(undefined)
+								setSecondaryButtonText(undefined)
 							}
 							// kilocode_change end
 							break
@@ -1003,15 +1014,24 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							break
 						case "command_output":
 							// kilocode_change start
-							// Live loop is Cancel-only. Final output is evidence,
-							// not a wait point that paints 执行时继续.
+							// Finished output is evidence, not a wait point — unless
+							// the shell is still tracked as live, in which case keep
+							// 强制继续 + Cancel.
 							if (!lastMessage.partial) {
-								setClineAsk(undefined)
-								setEnableButtons(false)
-								setPrimaryButtonText(undefined)
-								setSecondaryButtonText(undefined)
-								if (activeCommandExecutionIdsRef.current.size > 0) {
+								if (
+									activeCommandExecutionIdsRef.current.size > 0 &&
+									!hasApiStartedAfterLastCommandAsk(messages)
+								) {
 									setSendingDisabled(false)
+									setClineAsk("command")
+									setEnableButtons(true)
+									setPrimaryButtonText(t("chat:proceedWhileRunning.title"))
+									setSecondaryButtonText(undefined)
+								} else {
+									setClineAsk(undefined)
+									setEnableButtons(false)
+									setPrimaryButtonText(undefined)
+									setSecondaryButtonText(undefined)
 								}
 							}
 							// kilocode_change end
@@ -1068,6 +1088,32 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					break
 			}
 		}
+		// Live command wait: last row is often answered command / partial text,
+		// not command_output. Keep 强制继续 even when the switch above cleared
+		// it. Do not override a pending tool/followup approval.
+		const liveCommandIds = activeCommandExecutionIdsRef.current.size > 0
+		const cancelledIdle =
+			(didClickCancel || cancelSettledThisConversationRef.current) &&
+			isActivelyRunning !== true
+		const pendingApproval =
+			lastMessage?.type === "ask" &&
+			lastMessage.isAnswered !== true &&
+			lastMessage.ask !== "command" &&
+			lastMessage.ask !== "command_output" &&
+			lastMessage.ask !== "resume_task" &&
+			lastMessage.ask !== "resume_completed_task"
+		if (
+			liveCommandIds &&
+			!cancelledIdle &&
+			!pendingApproval &&
+			!hasApiStartedAfterLastCommandAsk(messages)
+		) {
+			setSendingDisabled(false)
+			setClineAsk("command")
+			setEnableButtons(true)
+			setPrimaryButtonText(t("chat:proceedWhileRunning.title"))
+			setSecondaryButtonText(undefined)
+		}
 		// After Cancel, the last row is often leftover partial text / api_req
 		// / command_output, not resume_task. Restore Resume/Terminate once
 		// the host is idle. Do not key this only on didClickCancel: the latch
@@ -1115,7 +1161,24 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	useEffect(() => {
 		if (messages.length === 0) {
-			// kilocode_change start
+			// Empty transcripts must clear stale task controls even when a pending
+			// shell event remains queued for the focused task.
+			setSendingDisabled(false)
+			setClineAsk(undefined)
+			currentAskTsRef.current = undefined
+			setEnableButtons(false)
+			setPrimaryButtonText(undefined)
+			setSecondaryButtonText(undefined)
+			setDidClickCancel(false)
+			cancelSettledThisConversationRef.current = false
+			deadLetterArmedAtRef.current = undefined
+			deadLetterCancelArmedRef.current = false
+			deadLetterLastMsgTsRef.current = undefined
+			deadLetterArmedAskTsRef.current = undefined
+			deadLetterForceControlsRef.current = false
+			setDeadLetterForceControls(false)
+			setDeadLetterGeneration((generation) => generation + 1)
+
 			// Returning to the home / history-list screen must drop any leftover live-shell
 			// tracking. Otherwise the first typed message is misrouted as terminal continue
 			// and handleChatReset() only empties the input with no new task.
@@ -1125,17 +1188,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			setActiveCommandCount(0)
 			if (currentTaskItemIdRef.current) {
 				drainPendingLiveCommandsForFocusedTask()
-				if (activeCommandExecutionIdsRef.current.size > 0) {
-					return
-				}
 			}
-			// kilocode_change end
-			setSendingDisabled(false)
-			setClineAsk(undefined)
-			currentAskTsRef.current = undefined // kilocode_change
-			setEnableButtons(false)
-			setPrimaryButtonText(undefined)
-			setSecondaryButtonText(undefined)
 		}
 	}, [messages.length])
 
@@ -1354,6 +1407,18 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		[modifiedMessages],
 	)
 
+	useEffect(() => {
+		if (
+			hasFreshApiRequestAfterCommand &&
+			primaryButtonText === t("chat:proceedWhileRunning.title")
+		) {
+			setClineAsk(undefined)
+			setEnableButtons(false)
+			setPrimaryButtonText(undefined)
+			setSecondaryButtonText(undefined)
+		}
+	}, [hasFreshApiRequestAfterCommand, primaryButtonText, t])
+
 	const isStreaming = useMemo(() => {
 		// Checking clineAsk isn't enough since messages effect may be called
 		// again for a tool for example, set clineAsk to its value, and if the
@@ -1391,7 +1456,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		// dead-letter case after Resume into silence).
 		if (
 			messages.at(-1)?.ask === "command_output" &&
-			(isActivelyRunning === true || activeCommandCount > 0)
+			isActivelyRunning !== false
 		) {
 			return true
 		}
@@ -1478,27 +1543,28 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		}
 		// kilocode_change end
 
+		if (
+			lastApiReqStarted &&
+			lastApiReqStarted.text !== null &&
+			lastApiReqStarted.text !== undefined &&
+			lastApiReqStarted.say === "api_req_started"
+		) {
+			const cost = safeJsonParse<{ cost?: number }>(lastApiReqStarted.text)?.cost
+
+			if (cost === undefined) {
+				if (isActivelyRunning === false) {
+					return false
+				}
+				return true
+			}
+		}
+
 		const isLastMessagePartial = modifiedMessages.at(-1)?.partial === true
 
 		if (isLastMessagePartial) {
-			// Reached only when isActivelyRunning is not true: a persisted
-			// partial row is history, not a live stream.
+			// Reached only when the host has not marked this request live:
+			// a persisted partial row is history, not a live stream.
 			return false
-		} else {
-			if (
-				lastApiReqStarted &&
-				lastApiReqStarted.text !== null &&
-				lastApiReqStarted.text !== undefined &&
-				lastApiReqStarted.say === "api_req_started"
-			) {
-				const cost = safeJsonParse<{ cost?: number }>(lastApiReqStarted.text)?.cost
-
-				if (cost === undefined) {
-					// Unfinished api_req_started with no live host flag is
-					// historical transcript, not Cancel/force-continue.
-					return false
-				}
-			}
 		}
 
 		return false
@@ -1577,6 +1643,15 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					return
 				}
 				lastSubmittedMessageRef.current = { signature: submissionSignature, timestamp: submittedAt }
+
+				// A new instruction starts a fresh live tail, even if the user had
+				// scrolled up during the previous response.
+				pinnedJumpTsRef.current = null
+				stickyFollowRef.current = true
+				wantLiveTailRef.current = true
+				isAtBottomRef.current = true
+				setIsAtBottom(true)
+				setShowScrollToBottom(false)
 
 				// Home / history list has no conversation. Always create a new task first.
 				// Never let leftover activeCommand IDs or sticky busy state route the first
@@ -1824,6 +1899,26 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			armDeadLetterWatchdog()
 
 			const trimmedInput = text?.trim()
+			const proceedLiveShell =
+				activeCommandExecutionIdsRef.current.size > 0 &&
+				(clineAsk === "command" ||
+					clineAsk === "command_output" ||
+					primaryButtonText === t("chat:proceedWhileRunning.title"))
+			if (proceedLiveShell) {
+				if (trimmedInput || (images && images.length > 0)) {
+					vscode.postMessage({
+						type: "terminalOperation",
+						terminalOperation: "continue",
+						terminalOperationText: trimmedInput,
+						terminalOperationImages: images,
+					})
+					setInputValue("")
+					setSelectedImages([])
+				} else {
+					vscode.postMessage({ type: "terminalOperation", terminalOperation: "continue" })
+				}
+				return
+			}
 
 			switch (clineAsk) {
 				case "api_req_failed":
@@ -1991,7 +2086,15 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			setPrimaryButtonText(undefined)
 			setSecondaryButtonText(undefined)
 		},
-		[clineAsk, startNewTask, currentTaskItem?.parentTaskId, lastMessage?.text, armDeadLetterWatchdog], // kilocode_change: add lastMessage?.text + dead-letter watchdog
+		[
+			clineAsk,
+			startNewTask,
+			currentTaskItem?.parentTaskId,
+			lastMessage?.text,
+			armDeadLetterWatchdog,
+			primaryButtonText,
+			t,
+		], // kilocode_change: add lastMessage?.text + dead-letter watchdog + live-shell proceed
 	)
 
 	const handleSecondaryButtonClick = useCallback(
@@ -2003,6 +2106,18 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			armDeadLetterWatchdog()
 
 			const trimmedInput = text?.trim()
+
+			if (clineAsk === "command_output" || activeCommandCount > 0) {
+				// Abort the foreground command and cancel the owning task. The command-only
+				// path left the task occupied after the terminal stopped, making the Cancel
+				// button appear clickable while every subsequent click was ignored.
+				vscode.postMessage({ type: "terminalOperation", terminalOperation: "abort" })
+				vscode.postMessage({ type: "cancelTask" })
+				setDidClickCancel(true)
+				cancelSettledThisConversationRef.current = true
+				armDeadLetterWatchdog(true)
+				return
+			}
 
 			if (isStreaming || isActivelyRunning === true || activeCommandCount > 0 || didClickCancel) {
 				vscode.postMessage({ type: "cancelTask" })
@@ -2047,9 +2162,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						})
 					}
 					break
-				case "command_output":
-					vscode.postMessage({ type: "terminalOperation", terminalOperation: "abort" })
-					break
 			}
 			setSendingDisabled(true)
 			setClineAsk(undefined)
@@ -2066,6 +2178,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// Cancel-only row. A stuck host is recovered by cancel, not by forging
 	// a continuation.
 	const handleWatchdogCancel = useCallback(() => {
+		// Keep the watchdog path task-level and idempotent so a stale command ask
+		// cannot swallow the user's explicit cancellation.
 		vscode.postMessage({ type: "cancelTask" })
 		setDidClickCancel(true)
 		cancelSettledThisConversationRef.current = true
@@ -2956,6 +3070,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	const cancelSettledIdle =
 		(didClickCancel || cancelSettledThisConversationRef.current) &&
 		isActivelyRunning !== true
+	const liveCommandWait =
+		activeCommandCount > 0 &&
+		!cancelSettledIdle &&
+		!hasFreshApiRequestAfterCommand
 	const liveLoopCancelOnly =
 		isStreaming ||
 		// Tracked shells still own Cancel while this conversation has not
@@ -2968,6 +3086,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		// set, then hidden, so the settle effect never cleared the latch and
 		// a latched watchdog stacked on top.
 		(didClickCancel && !primaryButtonText && !secondaryButtonText)
+	// Live command wait must still show 强制继续 beside Cancel. Do not
+	// paint it over a pending approval (primary already set) or after
+	// a later API turn (hasFreshApiRequestAfterCommand).
+	const dispatchProceedFallbackVisible =
+		liveCommandWait && !primaryButtonText
 	const hasVisibleControl = !!(
 		showScrollToBottom ||
 		primaryButtonText ||
@@ -2981,21 +3104,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		!!lastMessage &&
 		lastMessage.partial !== true &&
 		(lastMessage.say === "completion_result" || lastMessage.ask === "completion_result")
-	// kilocode_change start: DEFECT S6 — dispatch-wait Proceed fallback flag.
-	// While dispatch_subagents blocks, S4's answered-ask rule keeps isStreaming
-	// true but primaryButtonText is wiped, so Cancel falls into its wide
-	// flex-[2] branch while the S5 Proceed fallback stays flex-1 — the pair
-	// renders 2:1 asymmetric. Hoist the fallback predicate so the Cancel
-	// className can share it and keep the pair symmetric 1:1.
-	//
-	// Historical answered-ask transcripts share this shape after a conversation
-	// switch. Gate on the host loop so an idle stacked conversation cannot keep
-	// force-continue/Cancel after isStreaming is already false.
-	// 9.5.4+: while the focused loop is live, Cancel is enough. Dispatch-wait
-	// Proceed / Force Continue was abused, errored after a conversation switch,
-	// and delayed the new chat's Cancel-only row.
-	const dispatchProceedFallbackVisible = false
-	// kilocode_change end
+	// kilocode_change: dispatch-wait Proceed fallback is liveCommandWait
+	// above. Do not redeclare it as false — that hid 强制继续 on a live
+	// shell (Cancel-only). Historical answered-ask transcripts still
+	// cannot keep force-continue after the host is idle because
+	// liveCommandWait requires activeCommandCount and !cancelSettledIdle.
 	// (deadLetter refs/state/armDeadLetterWatchdog are declared at the top of
 	// the component so click handlers can arm them before this derivation.)
 	// Resolve the armed timer. Host progress is defined strictly: streaming
@@ -3444,11 +3557,13 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 								)}
 								{!showScrollToBottom && (
 									<>
-										{/* kilocode_change: Cancel while the focused loop is live.
-										    Do not keep 执行时继续 / Resume / Terminate on the
-										    live row — they stacked after Cancel and hid Cancel
-										    during streaming. */}
-											{primaryButtonText && !liveLoopCancelOnly && (
+										{/* kilocode_change: Cancel while the focused API loop is
+											    live. A live command wait still shows 强制继续
+											    beside Cancel; Resume/Terminate stay hidden until
+											    the host is idle. */}
+												{((primaryButtonText && !liveLoopCancelOnly) ||
+													primaryButtonText === t("chat:proceedWhileRunning.title") ||
+													dispatchProceedFallbackVisible) && (
 											<StandardTooltip
 												content={
 													primaryButtonText === t("chat:retry.title")
@@ -3477,7 +3592,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 																					: undefined
 												}>
 												<Button
-													disabled={!enableButtons}
+													disabled={
+														!(
+															enableButtons ||
+															dispatchProceedFallbackVisible ||
+															primaryButtonText ===
+																t("chat:proceedWhileRunning.title")
+														)
+													}
 													className={
 														secondaryButtonText || isStreaming
 															? "flex-1 mr-[6px]"
@@ -3486,7 +3608,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 													onClick={() =>
 														handlePrimaryButtonClick(inputValue, selectedImages)
 													}>
-													{primaryButtonText}
+													{primaryButtonText || t("chat:proceedWhileRunning.title")}
 												</Button>
 											</StandardTooltip>
 										)}
@@ -3567,10 +3689,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					inputValue={inputValue}
 					setInputValue={setInputValue}
 					sendingDisabled={disableChatSubmit}
-					selectApiConfigDisabled={
-						(sendingDisabled || isStreaming) &&
-						!shouldUnlockApiConfig(clineAsk, modifiedMessages)
-					}
+					selectApiConfigDisabled={false}
 					placeholderText={placeholderText}
 					selectedImages={selectedImages}
 					setSelectedImages={setSelectedImages}

@@ -256,6 +256,7 @@ export class ClineProvider
 	public static readonly sideBarId = `${Package.name}.SidebarProvider`
 	public static readonly tabPanelId = `${Package.name}.TabPanelProvider`
 	private static activeInstances: Set<ClineProvider> = new Set()
+	private providerProfileActivation: Promise<void> = Promise.resolve()
 	private disposables: vscode.Disposable[] = []
 	private webviewDisposables: vscode.Disposable[] = []
 	private view?: vscode.WebviewView | vscode.WebviewPanel
@@ -868,6 +869,10 @@ export class ClineProvider
 		return continuation
 	}
 
+	public consumePendingCancelledTaskContinuationForResume(taskId: string): PendingCancelledTaskContinuation | undefined {
+		return this.consumePendingCancelledTaskContinuation(taskId)
+	}
+
 	private async deliverParkedContinuationAfterSkippedRehydrate(task: Task): Promise<void> {
 		const parked = this.consumePendingCancelledTaskContinuation(task.taskId)
 		if (!parked) {
@@ -881,6 +886,9 @@ export class ClineProvider
 			// Re-parking here without cancelTask left the first post-pause
 			// message sitting in pendingCancelledTaskContinuation forever.
 			await task.continueTaskFromUserMessage(parked.text, parked.images, parked.options)
+			if (task.subagent?.sessionId) {
+				this.parallelManager?.markSessionRunning(task.subagent.sessionId, task)
+			}
 		} catch (error) {
 			this.log(
 				`[cancelTask] Failed to deliver parked continuation after skipped rehydrate: ${
@@ -3138,19 +3146,23 @@ export class ClineProvider
 		}
 	}
 
-	async activateProviderProfile(
+	activateProviderProfile(
 		args: { name: string } | { id: string },
 		options?: { persistModeConfig?: boolean; persistTaskHistory?: boolean },
-	) {
-		// kilocode_change start: capture the sticky target BEFORE any await.
-		// New-conversation creation or focus switches can land mid-activation;
-		// without this capture the sticky write below would attribute the
-		// newly activated profile to the WRONG (previous) conversation.
-		// resolveStickyTaskTarget also blocks the stack-top fallback while a
-		// new conversation is pending, so a provider picked for a brand-new
-		// conversation cannot pollute an older background conversation.
+	): Promise<void> {
 		const focusedTaskAtEntry = this.resolveStickyTaskTarget()
-		// kilocode_change end
+		const activation = this.providerProfileActivation.then(() =>
+			this.activateProviderProfileTransaction(args, options, focusedTaskAtEntry),
+		)
+		this.providerProfileActivation = activation.catch(() => undefined)
+		return activation
+	}
+
+	private async activateProviderProfileTransaction(
+		args: { name: string } | { id: string },
+		options: { persistModeConfig?: boolean; persistTaskHistory?: boolean } | undefined,
+		focusedTaskAtEntry: Task | undefined,
+	) {
 		const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(args)
 
 		const persistModeConfig = options?.persistModeConfig ?? true
@@ -5625,7 +5637,6 @@ export class ClineProvider
 			this.log(
 				`[cancelTask] Skipping rehydrate: stack instance ${stillInStack.instanceId} != original ${originalInstanceId}`,
 			)
-			await this.deliverParkedContinuationAfterSkippedRehydrate(stillInStack)
 			return
 		}
 
@@ -5636,23 +5647,17 @@ export class ClineProvider
 				this.log(
 					`[cancelTask] Skipping rehydrate after final check: stack instance ${stillInStackAfterCheck.instanceId} != original ${originalInstanceId}`,
 				)
-				await this.deliverParkedContinuationAfterSkippedRehydrate(stillInStackAfterCheck)
 				return
 			}
 		}
 		// kilocode_change end
 
-		// kilocode_change start: never rehydrate a cancelled SUBAGENT task.
-		// createTaskWithHistoryItem used to rebuild the cancelled child as the
-		// focused "current task" (ghost conversation). Keep the aborted
-		// instance on the stack instead: the transcript stays, Resume can
-		// appear, and a parked first message after pause is delivered here.
-		// parallelManager.cancel() marks the session cancelled and settles
-		// the parent's dispatch_subagents wait.
+		// A cancelled subagent remains parked until the user explicitly presses
+		// Resume. Cancellation must never consume a parked continuation or start
+		// another inference request by itself.
 		if (task.subagent) {
 			this.parallelManager?.cancel(task.subagent.sessionId)
 			await this.parallelManager?.broadcast().catch(() => undefined)
-			await this.deliverParkedContinuationAfterSkippedRehydrate(task)
 			await this.postStateToWebview()
 			return
 		}
@@ -6339,6 +6344,33 @@ Here is the project's README to help you get started:\n\n${mcpDetails.readmeCont
 	}
 
 	/**
+	 * Clear a child block only when it still belongs to that exact child.
+	 * This prevents a late cancellation from clearing a newer child delegation.
+	 */
+	public async clearAwaitingChild(parentTaskId: string, childTaskId: string): Promise<boolean> {
+		try {
+			const { historyItem } = await this.getTaskWithId(parentTaskId)
+			if (historyItem.awaitingChildId !== childTaskId) {
+				return false
+			}
+			await this.updateTaskHistory({
+				...historyItem,
+				status: "active",
+				awaitingChildId: undefined,
+			})
+			this.postStateToWebview()
+			return true
+		} catch (error) {
+			this.log(
+				`[clearAwaitingChild] Failed for parent ${parentTaskId}, child ${childTaskId}: ${
+					(error as Error)?.message ?? String(error)
+				}`,
+			)
+			return false
+		}
+	}
+
+	/**
 	 * Reopen parent task from delegation with write-back and events.
 	 */
 	public async reopenParentFromDelegation(params: {
@@ -6502,7 +6534,22 @@ Here is the project's README to help you get started:\n\n${mcpDetails.readmeCont
 			await this.removeClineFromStack()
 		}
 
-		// 7) Reopen the parent from history as the sole active task (restores saved mode)
+		// 7) Reuse a live parent instead of reconstructing it. Rebuilding while its
+		// loop is active cancels the parent and loses the live delegation context.
+		const liveParent = this.clineStack?.find((task) => task.taskId === parentTaskId)
+		if (liveParent?.isActivelyRunningTaskLoop?.()) {
+			await liveParent.overwriteClineMessages(parentClineMessages)
+			await liveParent.overwriteApiConversationHistory(parentApiMessages as any)
+			await this.postStateToWebview()
+			try {
+				this.emit(RooCodeEventName.TaskDelegationResumed, parentTaskId, childTaskId)
+			} catch {
+				// non-fatal
+			}
+			return
+		}
+
+		// 8) Reopen the parent from history as the sole active task (restores saved mode)
 		//    IMPORTANT: startTask=false to suppress resume-from-history ask scheduling
 		const parentInstance = await this.createTaskWithHistoryItem(updatedHistory, { startTask: false })
 
@@ -6523,7 +6570,7 @@ Here is the project's README to help you get started:\n\n${mcpDetails.readmeCont
 			await parentInstance.resumeAfterDelegation()
 		}
 
-		// 9) Emit TaskDelegationResumed (provider-level)
+		// 10) Emit TaskDelegationResumed (provider-level)
 		try {
 			this.emit(RooCodeEventName.TaskDelegationResumed, parentTaskId, childTaskId)
 		} catch {

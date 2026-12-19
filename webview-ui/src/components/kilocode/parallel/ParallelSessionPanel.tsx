@@ -4,6 +4,7 @@ import { Virtuoso } from "react-virtuoso"
 import { useAppTranslation } from "@/i18n/TranslationContext"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { vscode } from "@/utils/vscode"
+import { resumeParallelSession } from "./parallelSessionActions"
 import ChatRow from "@/components/chat/ChatRow"
 import { UserMessageRail } from "./UserMessageRail"
 import { cn } from "@/lib/utils"
@@ -106,7 +107,7 @@ export const ParallelSessionPanel = ({ selectedId, onClose }: ParallelSessionPan
 						title={t("chat:parallel.resume")}
 						className="codicon codicon-debug-continue p-1 rounded hover:bg-vscode-list-hoverBackground"
 						data-testid="parallel-session-resume"
-						onClick={() => vscode.postMessage({ type: "parallelSession.resume", text: session.sessionId })}
+						onClick={() => resumeParallelSession(session.sessionId)}
 					/>
 				)}
 				<button

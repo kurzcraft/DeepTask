@@ -614,4 +614,29 @@ describe("ChatView - control watchdog fallback row", () => {
 		expect(labels.filter((text) => text === "chat:cancel.title")).toHaveLength(0)
 		expect(document.querySelector('[data-testid="watchdog-controls"]')).toBeNull()
 	})
+
+	it("clears cancel and force-continue controls when the conversation is emptied", async () => {
+		renderChatView()
+		mockPostMessage({
+			currentTaskItem: { id: "command-task", number: 1, ts: 100 },
+			clineMessages: streamingMessages,
+			isActivelyRunning: true,
+		})
+		await waitForActionButtons()
+		fireEvent.click(getCancel())
+		await settle()
+		mockPostMessage({
+			currentTaskItem: { id: "command-task", number: 1, ts: 100 },
+			clineMessages: [],
+			isActivelyRunning: false,
+		})
+
+		await waitFor(() => {
+			const labels = Array.from(document.querySelectorAll("button")).map((button) => button.textContent)
+			expect(labels).not.toContain("chat:resumeTask.title")
+			expect(labels).not.toContain("chat:cancel.title")
+			expect(labels).not.toContain("chat:terminate.title")
+			expect(document.querySelector('[data-testid="watchdog-controls"]')).toBeNull()
+		})
+	})
 })

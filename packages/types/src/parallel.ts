@@ -24,6 +24,7 @@ export const parallelSessionSchema = z.object({
 	label: z.string(),
 	task: z.string(),
 	status: parallelSessionStatusSchema,
+	waitingForChildren: z.boolean().optional(),
 	workspaceName: z.string().optional(),
 	workspacePath: z.string().optional(),
 	branch: z.string().optional(),

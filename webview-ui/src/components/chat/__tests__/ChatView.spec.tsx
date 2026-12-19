@@ -451,6 +451,31 @@ describe("ChatView - streaming output following", () => {
 		expect(mockVirtuosoScrollTo).not.toHaveBeenCalled()
 	})
 
+	it("resumes following after sending a new instruction while scrolled up", async () => {
+		const { getByTestId } = await renderActiveTask()
+		const chatList = getByTestId("chat-virtuoso-item-list")
+		const input = getByTestId("chat-textarea").querySelector("input")! as HTMLInputElement
+		fireEvent.wheel(chatList, { deltaY: -100 })
+		act(() => latestVirtuosoProps.atBottomStateChange?.(false))
+		mockVirtuosoScrollTo.mockClear()
+		vi.mocked(vscode.postMessage).mockClear()
+
+		await act(async () => {
+			fireEvent.change(input, { target: { value: "continue while following" } })
+			fireEvent.keyDown(input, { key: "Enter", code: "Enter" })
+		})
+
+		expect(vscode.postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({ type: "askResponse", text: "continue while following" }),
+		)
+		act(() => latestVirtuosoProps.totalListHeightChanged?.(725))
+		flushNextAnimationFrame()
+		expect(mockVirtuosoScrollTo).toHaveBeenCalledWith({
+			top: Number.MAX_SAFE_INTEGER,
+			behavior: "auto",
+		})
+	})
+
 	it("keeps following when a touch gesture moves toward newer output", async () => {
 		const { getByTestId } = await renderActiveTask()
 		const chatList = getByTestId("chat-virtuoso-item-list")
@@ -2090,8 +2115,8 @@ describe("ChatView - Command Execution Status", () => {
 
 		await waitFor(() => {
 			expect(getByText("chat:cancel.title")).toBeInTheDocument()
+			expect(getByText("chat:proceedWhileRunning.title")).toBeInTheDocument()
 		})
-		expect(queryByText("chat:proceedWhileRunning.title")).not.toBeInTheDocument()
 		expect(queryByText("chat:killCommand.title")).not.toBeInTheDocument()
 
 		vi.mocked(vscode.postMessage).mockClear()
@@ -2338,7 +2363,7 @@ describe("ChatView - Command Execution Status", () => {
 		await waitFor(() => {
 			expect(queryByText("Run")).not.toBeInTheDocument()
 			expect(getByText("chat:cancel.title")).toBeInTheDocument()
-			expect(queryByText("chat:proceedWhileRunning.title")).not.toBeInTheDocument()
+			expect(getByText("chat:proceedWhileRunning.title")).toBeInTheDocument()
 		})
 
 		// A refreshed answered history row must not override the live execution state.
@@ -2364,7 +2389,13 @@ describe("ChatView - Command Execution Status", () => {
 		await waitFor(() => {
 			expect(queryByText("Run")).not.toBeInTheDocument()
 			expect(getByText("chat:cancel.title")).toBeInTheDocument()
-			expect(queryByText("chat:proceedWhileRunning.title")).not.toBeInTheDocument()
+			expect(getByText("chat:proceedWhileRunning.title")).toBeInTheDocument()
+		})
+
+		fireEvent.click(getByText("chat:cancel.title"))
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "terminalOperation",
+			terminalOperation: "abort",
 		})
 	})
 
@@ -2521,8 +2552,8 @@ describe("ChatView - Command Execution Status", () => {
 
 		await waitFor(() => {
 			expect(getByText("chat:cancel.title")).toBeInTheDocument()
+			expect(getByText("chat:proceedWhileRunning.title")).toBeInTheDocument()
 		})
-		expect(queryByText("chat:proceedWhileRunning.title")).not.toBeInTheDocument()
 		expect(queryByText("chat:killCommand.title")).not.toBeInTheDocument()
 	})
 
@@ -2573,8 +2604,8 @@ describe("ChatView - Command Execution Status", () => {
 
 		await waitFor(() => {
 			expect(getByText("chat:cancel.title")).toBeInTheDocument()
+			expect(getByText("chat:proceedWhileRunning.title")).toBeInTheDocument()
 		})
-		expect(queryByText("chat:proceedWhileRunning.title")).not.toBeInTheDocument()
 		expect(queryByText("chat:killCommand.title")).not.toBeInTheDocument()
 
 		// Simulate force-continue: a brand-new model request starts after the command.
@@ -3401,9 +3432,100 @@ describe("ChatView - Command Execution Status", () => {
 
 		await waitFor(() => {
 			expect(getByText("chat:cancel.title")).toBeInTheDocument()
+			expect(getByText("chat:proceedWhileRunning.title")).toBeInTheDocument()
 		})
-		expect(queryByText("chat:proceedWhileRunning.title")).not.toBeInTheDocument()
 		expect(queryByText("chat:killCommand.title")).not.toBeInTheDocument()
+	})
+
+	it("clears force-continue after a newer API request starts while the shell is still live", async () => {
+		const { getByText, queryByText } = renderChatView()
+		const now = Date.now()
+
+		mockPostMessage({
+			currentTaskItem: { id: "focused-task", number: 1, ts: now - 4000 },
+			clineMessages: [
+				{
+					type: "say",
+					say: "task",
+					ts: now - 4000,
+					text: "Focused task",
+				},
+				{
+					type: "ask",
+					ask: "command",
+					ts: now - 2000,
+					text: "sleep 30",
+					partial: false,
+					isAnswered: true,
+				},
+			],
+		})
+
+		act(() => {
+			window.postMessage(
+				{
+					type: "commandExecutionStatus",
+					text: JSON.stringify({
+						executionId: "fg-shell",
+						status: "started",
+						command: "sleep 30",
+						taskId: "focused-task",
+					}),
+				},
+				"*",
+			)
+		})
+
+		await waitFor(() => {
+			expect(getByText("chat:cancel.title")).toBeInTheDocument()
+			expect(getByText("chat:proceedWhileRunning.title")).toBeInTheDocument()
+		})
+
+		mockPostMessage({
+			currentTaskItem: { id: "focused-task", number: 1, ts: now - 4000 },
+			clineMessages: [
+				{
+					type: "say",
+					say: "task",
+					ts: now - 4000,
+					text: "Focused task",
+				},
+				{
+					type: "ask",
+					ask: "command",
+					ts: now - 2000,
+					text: "sleep 30",
+					partial: false,
+					isAnswered: true,
+				},
+				{
+					type: "say",
+					say: "api_req_started",
+					ts: now - 500,
+					text: JSON.stringify({ apiProtocol: "openai" }),
+				},
+			],
+		})
+
+		act(() => {
+			window.postMessage(
+				{
+					type: "commandExecutionStatus",
+					text: JSON.stringify({
+						executionId: "fg-shell",
+						status: "output",
+						output: "still running",
+						taskId: "focused-task",
+					}),
+				},
+				"*",
+			)
+		})
+
+		await waitFor(() => {
+			expect(getByText("chat:cancel.title")).toBeInTheDocument()
+			expect(queryByText("chat:proceedWhileRunning.title")).not.toBeInTheDocument()
+		})
 	})
 
 	it("ignores unscoped commandExecutionStatus while a focused task id is known", async () => {
@@ -3489,8 +3611,8 @@ describe("ChatView - Command Execution Status", () => {
 
 		await waitFor(() => {
 			expect(getByText("chat:cancel.title")).toBeInTheDocument()
+			expect(getByText("chat:proceedWhileRunning.title")).toBeInTheDocument()
 		})
-		expect(queryByText("chat:proceedWhileRunning.title")).not.toBeInTheDocument()
 		expect(queryByText("chat:killCommand.title")).not.toBeInTheDocument()
 
 		mockPostMessage({
@@ -3587,8 +3709,8 @@ describe("ChatView - Command Execution Status", () => {
 
 		await waitFor(() => {
 			expect(getByText("chat:cancel.title")).toBeInTheDocument()
+			expect(getByText("chat:proceedWhileRunning.title")).toBeInTheDocument()
 		})
-		expect(queryByText("chat:proceedWhileRunning.title")).not.toBeInTheDocument()
 		expect(queryByText("chat:killCommand.title")).not.toBeInTheDocument()
 	})
 
@@ -3666,8 +3788,8 @@ describe("ChatView - Command Execution Status", () => {
 
 		await waitFor(() => {
 			expect(getByText("chat:cancel.title")).toBeInTheDocument()
+			expect(getByText("chat:proceedWhileRunning.title")).toBeInTheDocument()
 		})
-		expect(queryByText("chat:proceedWhileRunning.title")).not.toBeInTheDocument()
 		expect(queryByText("chat:killCommand.title")).not.toBeInTheDocument()
 	})
 

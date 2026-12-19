@@ -68,31 +68,65 @@ describe("selectParallelConversation", () => {
 		expect(provider.postMessageToWebview).not.toHaveBeenCalled()
 	})
 
-	it("does not clipboard-paste into a live sibling; it uses sendMessage invoke", async () => {
+	it("routes a live sibling prompt through that Task's continuation transaction", async () => {
 		const live = {
 			id: "cv-live",
 			sessionId: "task-live",
 			folderPath: "/media/kurz/aleber/RSI",
 		}
 		const getConversation = vi.fn().mockResolvedValue(live)
+		const focusTask = vi.fn().mockResolvedValue(undefined)
+		const setActiveConversation = vi.fn().mockResolvedValue(undefined)
+		const sendUserMessage = vi.fn().mockResolvedValue(true)
 		const provider = {
 			parallelManager: {
 				getConversation,
 				conversationForSession: vi.fn(),
+				setActiveConversation,
+				sendUserMessage,
 			},
+			focusTask,
 			showTaskWithId: vi.fn(),
 			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
 		} as unknown as ClineProvider
 
 		await sendParallelConversationMessage(provider, "cv-live", "follow up")
-		expect(provider.postMessageToWebview).toHaveBeenCalledWith({
-			type: "invoke",
-			invoke: "sendMessage",
-			text: "follow up",
+		expect(focusTask).toHaveBeenCalledWith("task-live")
+		expect(setActiveConversation).toHaveBeenCalledWith("cv-live")
+		expect(sendUserMessage).toHaveBeenCalledWith("task-live", "follow up")
+		expect(webviewMessageHandler).toHaveBeenCalledWith(provider, {
+			type: "parallel.selectConversation",
+			text: "cv-live",
 		})
-		expect(webviewMessageHandler).not.toHaveBeenCalledWith(provider, {
-			type: "newTask",
-			text: "follow up",
+		expect(webviewMessageHandler).toHaveBeenCalledTimes(1)
+		expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+	})
+	it("resumes a cancelled child with the prompt in the same transaction", async () => {
+		const live = { id: "cv-child", sessionId: "task-child", folderPath: "/workspace" }
+		const getConversation = vi.fn().mockResolvedValue(live)
+		const sendUserMessage = vi.fn().mockResolvedValue(false)
+		const focusTask = vi.fn().mockResolvedValue(undefined)
+		const setActiveConversation = vi.fn().mockResolvedValue(undefined)
+		const provider = {
+			parallelManager: {
+				getConversation,
+				conversationForSession: vi.fn(),
+				setActiveConversation,
+				sendUserMessage,
+			},
+			focusTask,
+			showTaskWithId: vi.fn(),
+			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
+		} as unknown as ClineProvider
+
+		await sendParallelConversationMessage(provider, "cv-child", "resume input")
+		expect(webviewMessageHandler).toHaveBeenCalledWith(provider, {
+			type: "parallelSession.resume",
+			text: "task-child",
+			continuationText: "resume input",
 		})
+		expect(focusTask).toHaveBeenCalledTimes(1)
+		expect(sendUserMessage).toHaveBeenCalledTimes(1)
+		expect(webviewMessageHandler).toHaveBeenCalledTimes(2)
 	})
 })

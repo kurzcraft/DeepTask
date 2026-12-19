@@ -619,8 +619,10 @@ describe("ClineProvider flicker-free cancel", () => {
 		} finally {
 			vi.useRealTimers()
 			;(provider as any).pendingCancelledTaskContinuation = undefined
-			;(provider as any).pendingCancelledTaskContinuationGuardTimer &&
-				clearTimeout((provider as any).pendingCancelledTaskContinuationGuardTimer)
+			const guardTimer = (provider as any).pendingCancelledTaskContinuationGuardTimer
+			if (guardTimer) {
+				clearTimeout(guardTimer)
+			}
 			;(provider as any).pendingCancelledTaskContinuationGuardTimer = undefined
 		}
 	})

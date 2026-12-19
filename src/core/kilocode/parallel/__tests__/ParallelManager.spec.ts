@@ -1071,6 +1071,58 @@ describe("ParallelManager conversations", () => {
 		createSpy.mockRestore()
 	})
 
+	test("cancel watchdog publishes cancelled and ignores late settlement after resume", async () => {
+		vi.useFakeTimers()
+		const { manager, posted } = setup()
+		await manager.registerMainFolder("/repo")
+		let finishRun!: () => void
+		const runPromise = new Promise<void>((resolve) => {
+			finishRun = resolve
+		})
+		const child = {
+			taskId: "stuck-child",
+				abort: false,
+				abortTask: vi.fn(async () => {
+					child.abort = true
+				}),
+		} as unknown as Task
+		const createSpy = vi.spyOn(Task, "create").mockReturnValue([child, runPromise])
+		const parent = {
+			taskId: "parent-task",
+				cwd: "/repo",
+				apiConfiguration: { apiProvider: "openai" },
+				enableCheckpoints: false,
+				diffEnabled: false,
+				checkpointTimeout: 42,
+				subagent: undefined,
+		} as unknown as Task
+
+		try {
+			const spawned = manager.spawn(parent, { label: "stuck", task: "wait forever" })
+			expect(manager.cancel("stuck-child")).toBe(true)
+			await vi.advanceTimersByTimeAsync(3_000)
+			await spawned.done
+			expect(manager.getSession("stuck-child")?.info.status).toBe("cancelled")
+			expect(posted.some((message) =>
+				message.type === "parallelSessionsUpdated" &&
+				message.parallelSessions?.some(
+					(session) => session.taskId === "stuck-child" && session.status === "cancelled",
+				),
+			)).toBe(true)
+
+			const resumedTask = { taskId: "stuck-child" } as Task
+			manager.markSessionRunning("stuck-child", resumedTask)
+			finishRun()
+			await Promise.resolve()
+			await Promise.resolve()
+			expect(manager.getSession("stuck-child")?.info.status).toBe("running")
+			expect(manager.getSession("stuck-child")?.task).toBe(resumedTask)
+		} finally {
+			createSpy.mockRestore()
+			vi.useRealTimers()
+		}
+	})
+
 	test("markSessionRunning flips a cancelled session back to running", () => {
 		const { manager } = setup()
 		manager.restoreSessionFromHistory({
@@ -1099,7 +1151,7 @@ describe("ParallelManager conversations", () => {
 	// interrupted placeholders. Children now keep running; waitForChildrenOf
 	// lets the parent resume inject the durable inbox result.
 	test("parent task abort leaves a still-running child session running", async () => {
-		const { manager } = setup()
+			const { manager, posted } = setup()
 		await manager.registerMainFolder("/repo")
 		let settleChild: () => void = () => undefined
 		const runPromise = new Promise<void>((resolve) => {
@@ -1127,10 +1179,32 @@ describe("ParallelManager conversations", () => {
 
 		expect(cancelSpy).not.toHaveBeenCalled()
 		expect(manager.getSession("child-task")?.info.status).toBe("running")
+		;(manager as any).sessions.set("parent-task", {
+			info: {
+				sessionId: "parent-task",
+				taskId: "parent-task",
+				parentTaskId: "parent-task",
+				label: "parent",
+				task: "parent",
+				status: "running",
+				startedAt: 1,
+			},
+			messages: [],
+		})
 
 		const waited = manager.waitForChildrenOf("parent-task")
+		expect((manager as any).waitingParentTaskIds.has("parent-task")).toBe(true)
+		await vi.waitFor(() => {
+			const message = posted.filter((item) => item.type === "parallelSessionsUpdated").at(-1)
+			const parentSession = message?.parallelSessions?.find((session) => session.taskId === "parent-task")
+			expect(parentSession?.waitingForChildren).toBe(true)
+		})
 		settleChild()
 		await waited
+		expect((manager as any).waitingParentTaskIds.has("parent-task")).toBe(false)
+		const finalMessage = posted.filter((item) => item.type === "parallelSessionsUpdated").at(-1)
+		const parentSession = finalMessage?.parallelSessions?.find((session) => session.taskId === "parent-task")
+		expect(parentSession?.waitingForChildren).toBe(false)
 		expect(manager.getSession("child-task")?.info.status).toBe("completed")
 		createSpy.mockRestore()
 	})
@@ -1316,5 +1390,42 @@ describe("ParallelManager conversations", () => {
 		expect(afterMove?.archivedAt).toBe(moved?.archivedAt)
 		expect(afterMove?.lastActiveAt).toBe(lastActiveAt)
 		expect((await manager.listConversations()).map((conversation) => conversation.id)).not.toContain(created.id)
+	})
+})
+
+describe("ParallelManager live parent settlement push", () => {
+	test("notifyLiveParentOfChildSettlement focuses parent and says subtask_result once", async () => {
+		const say = vi.fn().mockResolvedValue(undefined)
+		const focusTask = vi.fn().mockResolvedValue(undefined)
+		const parent = {
+			taskId: "parent-task",
+			clineMessages: [],
+			say,
+		}
+		const provider = {
+			context: { globalState: makeStorage(new Map()) },
+			postMessageToWebview: async () => undefined,
+			focusTask,
+			getCurrentTask: () => parent,
+		} as unknown as ConstructorParameters<typeof ParallelManager>[0]
+		const manager = new ParallelManager(provider, new WorkspaceRegistry(makeStorage(new Map()) as never))
+		;(manager as any).sessions.set("child-task", {
+			info: {
+				sessionId: "child-task",
+				taskId: "child-task",
+				parentTaskId: "parent-task",
+				label: "child",
+				task: "child",
+				status: "running",
+				createdAt: Date.now(),
+			},
+		})
+
+		await manager.notifyLiveParentOfChildSettlement("child-task", "parent-task", "child finished work")
+		await manager.notifyLiveParentOfChildSettlement("child-task", "parent-task", "child finished work")
+
+		expect(focusTask).toHaveBeenCalledWith("parent-task")
+		expect(say).toHaveBeenCalledTimes(1)
+		expect(say).toHaveBeenCalledWith("subtask_result", "child finished work")
 	})
 })

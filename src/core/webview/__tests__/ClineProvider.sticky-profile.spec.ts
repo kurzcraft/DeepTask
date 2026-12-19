@@ -286,7 +286,66 @@ describe("ClineProvider - Sticky Provider Profile", () => {
 
 	describe("activateProviderProfile", () => {
 		beforeEach(async () => {
+			vi.spyOn(provider as any, "ensureDefaultProviderProfileInActiveState").mockResolvedValue(undefined)
 			await provider.resolveWebviewView(mockWebviewView)
+		})
+
+		it("serializes profile activations and continues after a failed activation", async () => {
+			let rejectFirstActivation!: (error: Error) => void
+			const firstActivation = new Promise<void>((_, reject) => {
+				rejectFirstActivation = reject
+			})
+			const transactionSpy = vi
+				.spyOn(provider as any, "activateProviderProfileTransaction")
+				.mockReturnValueOnce(firstActivation)
+				.mockResolvedValueOnce(undefined)
+
+			const first = provider.activateProviderProfile({ name: "first-profile" })
+			const second = provider.activateProviderProfile({ name: "second-profile" })
+			await Promise.resolve()
+			expect(transactionSpy).toHaveBeenCalledTimes(1)
+
+			rejectFirstActivation(new Error("first activation failed"))
+			await expect(first).rejects.toThrow("first activation failed")
+			await expect(second).resolves.toBeUndefined()
+			expect(transactionSpy).toHaveBeenNthCalledWith(
+				2,
+				{ name: "second-profile" },
+				undefined,
+				undefined,
+			)
+			transactionSpy.mockRestore()
+		})
+
+		it("serializes consecutive successful profile activations in selection order", async () => {
+			let resolveFirstActivation!: () => void
+			const firstActivation = new Promise<void>((resolve) => {
+				resolveFirstActivation = resolve
+			})
+			const transactionSpy = vi
+				.spyOn(provider as any, "activateProviderProfileTransaction")
+				.mockReturnValueOnce(firstActivation)
+				.mockResolvedValueOnce(undefined)
+
+			const first = provider.activateProviderProfile({ name: "first-profile" })
+			const second = provider.activateProviderProfile({ name: "second-profile" })
+			await Promise.resolve()
+			expect(transactionSpy).toHaveBeenCalledTimes(1)
+			resolveFirstActivation()
+			await Promise.all([first, second])
+			expect(transactionSpy).toHaveBeenNthCalledWith(
+				1,
+				{ name: "first-profile" },
+				undefined,
+				undefined,
+			)
+			expect(transactionSpy).toHaveBeenNthCalledWith(
+				2,
+				{ name: "second-profile" },
+				undefined,
+				undefined,
+			)
+			transactionSpy.mockRestore()
 		})
 
 		it("should save provider profile to task metadata when switching profiles", async () => {

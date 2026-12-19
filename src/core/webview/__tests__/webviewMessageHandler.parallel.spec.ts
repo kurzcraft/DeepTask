@@ -444,6 +444,167 @@ describe("webviewMessageHandler - askResponse focused-conversation rebuild", () 
 		expect(createTask).not.toHaveBeenCalled()
 	})
 
+	test("parallel resume answers only the focused task's pending resume ask", async () => {
+		const resumeTask = {
+			taskId: "task-resume-sa",
+			subagent: { sessionId: "task-resume-sa" },
+			cwd: "/repo/sa",
+			getPendingWebviewAskTs: vi.fn().mockReturnValue(123),
+			findMessageByTimestamp: vi.fn().mockReturnValue({
+				ts: 123,
+				type: "ask",
+				ask: "resume_task",
+				partial: false,
+			}),
+			handleWebviewAskResponse: vi.fn().mockResolvedValue(undefined),
+		}
+		const parentTask = {
+			taskId: "task-parent",
+			handleWebviewAskResponse: vi.fn(),
+		}
+		const provider = {
+			focusTask: vi.fn().mockResolvedValue(undefined),
+			getCurrentTask: vi.fn().mockReturnValue(resumeTask),
+			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
+			parallelManager: {
+				conversationForSession: vi.fn().mockReturnValue({
+					id: "cv-resume-sa",
+					sessionId: "task-resume-sa",
+				}),
+				setActiveConversation: vi.fn().mockResolvedValue(undefined),
+				markSessionRunning: vi.fn(),
+				broadcast: vi.fn().mockResolvedValue(undefined),
+			},
+		} as unknown as ClineProvider
+
+		await webviewMessageHandler(provider, {
+			type: "parallelSession.resume",
+			text: "task-resume-sa",
+			continuationText: "resume answer",
+		})
+
+		expect(resumeTask.handleWebviewAskResponse).toHaveBeenCalledWith("messageResponse", "resume answer", [])
+		expect(parentTask.handleWebviewAskResponse).not.toHaveBeenCalled()
+	})
+
+	test("parallel resume rebuilds and starts a cancelled child without a pending resume ask", async () => {
+		const stoppedTask = {
+			taskId: "task-cancelled-sa",
+			subagent: { sessionId: "task-cancelled-sa" },
+			abandoned: true,
+			abortReason: "user_cancelled",
+			getPendingWebviewAskTs: vi.fn().mockReturnValue(undefined),
+			findMessageByTimestamp: vi.fn(),
+		}
+		const resumedTask = {
+			taskId: "task-cancelled-sa",
+			subagent: { sessionId: "task-cancelled-sa" },
+			cwd: "/repo/sa",
+			resumeTaskFromHistory: vi.fn().mockResolvedValue(undefined),
+		}
+		let focusedTask: typeof stoppedTask | typeof resumedTask = stoppedTask
+		const getTaskWithId = vi.fn().mockResolvedValue({ historyItem: { id: "task-cancelled-sa" } })
+		const createTaskWithHistoryItem = vi.fn().mockImplementation(async (_history: unknown, options: unknown) => {
+			expect(options).toEqual({ startTask: false, keepRunningTask: true })
+			focusedTask = resumedTask
+		})
+		const markSessionRunning = vi.fn()
+		const provider = {
+			focusTask: vi.fn().mockResolvedValue(undefined),
+			getCurrentTask: vi.fn(() => focusedTask),
+			getTaskWithId,
+			createTaskWithHistoryItem,
+			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
+			parallelManager: {
+				conversationForSession: vi.fn().mockReturnValue({
+					id: "cv-cancelled-sa",
+					sessionId: "task-cancelled-sa",
+				}),
+				setActiveConversation: vi.fn().mockResolvedValue(undefined),
+				markSessionRunning,
+				broadcast: vi.fn().mockResolvedValue(undefined),
+			},
+		} as unknown as ClineProvider
+
+		await webviewMessageHandler(provider, {
+			type: "parallelSession.resume",
+			text: "task-cancelled-sa",
+			continuationText: "resume with this input",
+		})
+
+		expect(getTaskWithId).toHaveBeenCalledWith("task-cancelled-sa")
+		expect(createTaskWithHistoryItem).toHaveBeenCalledWith(
+			{ id: "task-cancelled-sa" },
+			{ startTask: false, keepRunningTask: true },
+		)
+		expect(resumedTask.resumeTaskFromHistory).toHaveBeenCalledWith({
+			text: "resume with this input",
+			images: [],
+		})
+		expect(markSessionRunning).toHaveBeenCalledWith("task-cancelled-sa", resumedTask)
+	})
+
+	test("routes the first new-chat payload away from a stale stack-top task", async () => {
+		const createTask = vi.fn().mockResolvedValue(undefined)
+		const staleTask = {
+			getPendingWebviewAskTs: vi.fn().mockReturnValue(123),
+			findMessageByTimestamp: vi.fn(),
+			handleWebviewAskResponse: vi.fn(),
+			messageQueueService: { clear: vi.fn() },
+		}
+		const provider = {
+			pendingNewConversation: { id: "new-chat", folderPath: "/repo" },
+			getCurrentTask: vi.fn().mockReturnValue(staleTask),
+			getState: vi.fn().mockResolvedValue({ maxImageFileSize: 10_000_000, maxTotalImageSize: 20_000_000 }),
+			createTask,
+			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
+			parallelManager: undefined,
+		} as unknown as ClineProvider
+
+		await webviewMessageHandler(provider, {
+			type: "askResponse",
+			askResponse: "messageResponse",
+			text: "first prompt",
+		})
+
+		expect(createTask).toHaveBeenCalledWith("first prompt", undefined)
+		expect(staleTask.handleWebviewAskResponse).not.toHaveBeenCalled()
+	})
+
+	test("does not answer a non-resume ask from the parallel resume action", async () => {
+		const task = {
+			taskId: "task-resume-sa",
+			subagent: { sessionId: "task-resume-sa" },
+			cwd: "/repo/sa",
+			getPendingWebviewAskTs: vi.fn().mockReturnValue(123),
+			findMessageByTimestamp: vi.fn().mockReturnValue({
+				ts: 123,
+				type: "ask",
+				ask: "tool",
+				partial: false,
+			}),
+			handleWebviewAskResponse: vi.fn(),
+		}
+		const provider = {
+			focusTask: vi.fn().mockResolvedValue(undefined),
+			getCurrentTask: vi.fn().mockReturnValue(task),
+			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
+			parallelManager: {
+				conversationForSession: vi.fn().mockReturnValue({
+					id: "cv-resume-sa",
+					sessionId: "task-resume-sa",
+				}),
+				setActiveConversation: vi.fn().mockResolvedValue(undefined),
+				markSessionRunning: vi.fn(),
+				broadcast: vi.fn().mockResolvedValue(undefined),
+			},
+		} as unknown as ClineProvider
+
+		await webviewMessageHandler(provider, { type: "parallelSession.resume", text: "task-resume-sa" })
+
+		expect(task.handleWebviewAskResponse).not.toHaveBeenCalled()
+	})
+
 	test("does not rebuild when the focused conversation's task is already current", async () => {
 		const focusTask = vi.fn().mockResolvedValue(undefined)
 		const liveTask = {

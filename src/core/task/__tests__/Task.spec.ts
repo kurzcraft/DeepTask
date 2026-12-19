@@ -3268,6 +3268,40 @@ describe("Queued message processing after condense", () => {
 		expect(provider.postStateToWebview).toHaveBeenCalledWith({ force: true })
 	})
 
+	it("waits for late child completion and injects its inbox result before resuming", async () => {
+		const provider = createProvider()
+		const task = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "initial task",
+			startTask: false,
+			context: provider.context,
+		})
+		;(provider as any).clineStack = [task]
+		const order: string[] = []
+		const parallelManager = {
+			waitForChildrenOf: vi.fn(async () => {
+				order.push("children-settled")
+			}),
+		}
+		vi.spyOn(provider, "parallelManager", "get").mockReturnValue(parallelManager as any)
+		vi.spyOn(task as any, "getSavedClineMessages").mockResolvedValue([])
+		vi.spyOn(task as any, "getSavedApiConversationHistory").mockResolvedValue([])
+		vi.spyOn(task as any, "overwriteClineMessages").mockResolvedValue(undefined)
+		vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
+		vi.spyOn(task as any, "say").mockResolvedValue(undefined)
+		vi.spyOn(task as any, "injectUndeliveredSubagentInbox").mockImplementation(async (...args: any[]) => {
+			order.push("inbox-injected")
+			return [...args[0], { type: "text", text: "[subagent-inbox:late-child] child result" }]
+		})
+		const initiateTaskLoop = vi.spyOn(task as any, "initiateTaskLoop").mockResolvedValue(undefined)
+
+		await task.resumeTaskFromHistory({ text: "continue parent", images: [] })
+
+		expect(order).toEqual(["children-settled", "inbox-injected"])
+		expect(JSON.stringify(initiateTaskLoop.mock.calls[0]?.[0])).toContain("[subagent-inbox:late-child]")
+	})
+
 	it("still loads api_conversation_history when resume starts with empty in-memory history", async () => {
 		const provider = createProvider()
 		const task = new Task({
@@ -5009,7 +5043,7 @@ describe("Queued message processing after condense", () => {
 		})
 		task.abort = true
 		task.abortReason = "user_cancelled"
-		const createMessage = vi.fn().mockImplementation(async function* () {
+		const createMessage = vi.fn().mockImplementation(() => {
 			throw new Error("Request cancelled by user")
 		})
 		;(task as any).api = {
