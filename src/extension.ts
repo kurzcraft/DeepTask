@@ -43,6 +43,7 @@ import {
 	registerCommands,
 	registerCodeActions,
 	registerTerminalActions,
+	registerHtmlAppsExplorer,
 	CodeActionProvider,
 } from "./activate"
 import { initializeI18n } from "./i18n"
@@ -482,6 +483,7 @@ export async function activate(context: vscode.ExtensionContext) {
 	// kilocode_change end
 
 	registerCommands({ context, outputChannel, provider })
+	registerHtmlAppsExplorer(context)
 
 	/**
 	 * We use the text document content provider API to show the left side for diff

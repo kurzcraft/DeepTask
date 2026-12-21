@@ -1,5 +1,11 @@
 # Deeptask
 
+## 9.5.6
+
+### Patch Changes
+
+- Explorer now shows an `html` folder above the workspace file tree. Every workspace `*.html` file is listed as an app (basename, excluding `node_modules` / `.git` / build dirs). Clicking opens Simple Browser in the editor, or a script-enabled webview when Simple Browser is missing.
+
 ## 9.5.5
 
 ### Patch Changes

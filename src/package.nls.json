@@ -5,6 +5,8 @@
 	"views.terminalMenu.label": "Deeptask",
 	"views.activitybar.title": "Deeptask",
 	"views.sidebar.name": "Deeptask",
+	"views.htmlApps.name": "html",
+	"command.openHtmlApp.title": "Open HTML App",
 	"command.newTask.title": "New Task",
 	"command.prompts.title": "Modes",
 	"command.mcpServers.title": "MCP Servers",

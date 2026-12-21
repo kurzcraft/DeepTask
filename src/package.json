@@ -3,7 +3,7 @@
 	"displayName": "%extension.displayName%",
 	"description": "%extension.description%",
 	"publisher": "deeptask",
-	"version": "9.5.5",
+	"version": "9.5.6",
 	"icon": "assets/icons/logo-outline-black.png",
 	"galleryBanner": {
 		"color": "#FFFFFF",
@@ -163,9 +163,24 @@
 					"icon": "assets/icons/kilo.png",
 					"darkIcon": "assets/icons/kilo-dark.png"
 				}
+			],
+			"explorer": [
+				{
+					"id": "deeptask.htmlApps",
+					"name": "%views.htmlApps.name%",
+					"icon": "$(globe)",
+					"contextualTitle": "%views.htmlApps.name%",
+					"visibility": "visible",
+					"order": -100
+				}
 			]
 		},
 		"commands": [
+			{
+				"command": "deeptask.openHtmlApp",
+				"title": "%command.openHtmlApp.title%",
+				"icon": "$(globe)"
+			},
 			{
 				"command": "deeptask.plusButtonClicked",
 				"title": "%command.newTask.title%",
