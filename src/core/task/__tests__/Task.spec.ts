@@ -3809,6 +3809,31 @@ describe("Queued message processing after condense", () => {
 		expect(task.todoList).toEqual([])
 	})
 
+	it("does not duplicate an already painted user_feedback on pause restoration", async () => {
+		const provider = createProvider()
+		const task = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "initial task",
+			startTask: false,
+			context: provider.context,
+		})
+		;(task as any).clineMessages = [
+			{ type: "say", say: "user_feedback", text: "pause with this", ts: 9, partial: false },
+		]
+		;(task as any).apiConversationHistory = [
+			{ role: "user", content: [{ type: "text", text: "original task" }], ts: 1 },
+		]
+		vi.spyOn(task as any, "getSavedClineMessages").mockResolvedValue((task as any).clineMessages)
+		vi.spyOn(task as any, "getSavedApiConversationHistory").mockResolvedValue((task as any).apiConversationHistory)
+		const saySpy = vi.spyOn(task as any, "say").mockResolvedValue(undefined)
+		vi.spyOn(task as any, "initiateTaskLoop").mockResolvedValue(undefined)
+
+		await task.resumeTaskFromHistory({ text: "pause with this", images: [] })
+
+		expect(saySpy).not.toHaveBeenCalledWith("user_feedback", "pause with this", [])
+	})
+
 	it("preserves edited resend semantics in an atomically injected restoration", async () => {
 		const provider = createProvider()
 		const task = new Task({

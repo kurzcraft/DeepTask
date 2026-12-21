@@ -4151,7 +4151,14 @@ ${protocolHint}
 			if (!isEditedResend) {
 				this.establishUserFeedbackWorkTurn(continuationText)
 			}
-			await this.say("user_feedback", text, images)
+			const lastUi = this.clineMessages.at(-1)
+			const alreadyPaintedSameFeedback =
+				lastUi?.type === "say" &&
+				lastUi.say === "user_feedback" &&
+				(lastUi.text ?? "") === (text ?? "")
+			if (!alreadyPaintedSameFeedback) {
+				await this.say("user_feedback", text, images)
+			}
 			responseText = text
 			responseImages = images
 		}
