@@ -51,8 +51,28 @@ const itemClass = (active: boolean) =>
 const normalizePath = (value: string | undefined) =>
 	(value ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
 
-const samePath = (left: string | undefined, right: string | undefined) =>
-	normalizePath(left) === normalizePath(right) && Boolean(normalizePath(left))
+const samePath = (left: string | null | undefined, right: string | null | undefined) =>
+	normalizePath(left ?? undefined) === normalizePath(right ?? undefined) && Boolean(normalizePath(left ?? undefined))
+
+const pathIsUnder = (filePath: string | undefined, folderPath: string | undefined) => {
+	const file = normalizePath(filePath)
+	const folder = normalizePath(folderPath)
+	return Boolean(file && folder && (file === folder || file.startsWith(`${folder}/`)))
+}
+
+/** Bind an html file to the longest parallel-folder path it lives under. */
+const htmlAppHomeFolder = (
+	app: { path: string; folderPath?: string },
+	folders: readonly { path: string }[],
+): string => {
+	let best = ""
+	for (const folder of folders) {
+		if (pathIsUnder(app.path, folder.path) && folder.path.length >= best.length) {
+			best = folder.path
+		}
+	}
+	return best
+}
 
 const conversationWorkspacePath = (conversation: ParallelConversation) =>
 	conversation.workspacePath ?? conversation.folderPath
@@ -896,7 +916,13 @@ export const ParallelRail = ({
 					const folderWorkspaces = workspaces.filter((workspace) =>
 						samePath(parentFolderForWorkspace(workspace, folders), folder.path),
 					)
-					const folderHtmlApps = htmlApps.filter((app) => samePath(app.folderPath, folder.path))
+					const folderHtmlApps = htmlApps.filter((app) => {
+						const home = htmlAppHomeFolder(app, activeFolders)
+						if (samePath(home, folder.path)) {
+							return true
+						}
+						return !home && samePath(folder.path, currentFolderPath ?? undefined)
+					})
 					const folderCollapsed = collapsedFolders.has(folder.path)
 					const htmlAppsCollapsed = collapsedHtmlApps.has(folder.path)
 					return (

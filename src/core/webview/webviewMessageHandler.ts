@@ -835,6 +835,7 @@ export const webviewMessageHandler = async (
 			await refreshWorkflowToggles(provider.context, provider.cwd) // kilocode_change
 
 			provider.postStateToWebview({ force: true })
+			void provider.refreshHtmlApps()
 			provider.postRulesDataToWebview() // kilocode_change: send workflows and rules immediately
 			provider.workspaceTracker?.initializeFilePaths() // Don't await.
 

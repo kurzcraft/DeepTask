@@ -4343,6 +4343,13 @@ ${protocolHint}
 		}
 		// kilocode_change end
 
+		// A parked continuation after pause/cancel is a NEW user turn. Reusing the
+		// previous user text/images would resend the last prompt as if it were typed again.
+		// Edited resends still replace that same user turn and must keep the prefix.
+		if (pendingContinuation && pendingContinuation.options?.kind !== "edited_resend") {
+			modifiedOldUserContent = modifiedOldUserContent.filter((block) => block.type === "tool_result")
+		}
+
 		let newUserContent: Anthropic.Messages.ContentBlockParam[] = [...modifiedOldUserContent]
 
 		const agoText = ((): string => {

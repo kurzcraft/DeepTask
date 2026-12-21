@@ -2,7 +2,7 @@
 
 ## Left-rail `html` apps folder
 
-Each ParallelRail folder now has an expandable `html` folder at the same level as workspaces. Every workspace `*.html` file is listed by filename (excluding `node_modules` / `.git` / `dist` / `out` / `build` / `EXTRA/output`). Clicking a row posts `openHtmlApp` and opens Simple Browser in the editor; if that command is missing (typical on VSCodium), a script-enabled webview panel loads the file and rewrites relative `src`/`href` onto the webview origin.
+Each ParallelRail folder now has an expandable `html` folder at the same level as workspaces. Root-level `*.html` files from the VS Code workspace **and** parallel folders are listed by filename. The list is pushed again on `webviewDidLaunch`; empty scans do not wipe a prior list; unmatched files hang under the current folder. Clicking a row posts `openHtmlApp` and opens Simple Browser in the editor; if that command is missing (typical on VSCodium), a script-enabled webview panel loads the file and rewrites relative `src`/`href` onto the webview origin.
 
 Homemade visual software assets — status-control panels, dashboards, self-wake switches, and other tools — open inside the plugin. The standalone Explorer TreeView contribution (`deeptask.htmlApps`) is removed.
 

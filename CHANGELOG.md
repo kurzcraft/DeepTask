@@ -4,7 +4,8 @@
 
 ### Patch Changes
 
-- Each left-rail folder now has an expandable `html` folder at the same level as workspaces. Every workspace `*.html` file is listed by filename; click opens Simple Browser in the editor, or a script-enabled webview when Simple Browser is missing. Homemade visual software assets (status-control panels and other tools) open inside the plugin. The standalone Explorer TreeView contribution is gone.
+- Each left-rail folder now has an expandable `html` folder at the same level as workspaces. Root-level `*.html` files from the VS Code workspace **and** parallel folders are listed by filename; click opens Simple Browser in the editor, or a script-enabled webview when Simple Browser is missing. The list is pushed again on `webviewDidLaunch`, empty scans do not wipe a prior list, and unmatched files hang under the current folder. Homemade visual software assets (status-control panels and other tools) open inside the plugin. The standalone Explorer TreeView contribution is gone.
+- Pause/cancel then typing a new message is a new user turn: `resumeTaskFromHistory` keeps only pending `tool_result` blocks from the previous user content so the last prompt is not resent. Edited resends still keep the original user prefix.
 - After a shell has already exited, the next typed send is an `askResponse` continuation for the model, not terminal stdin. A leftover `terminalProcess` with `hasCompleted` no longer intercepts chat; live commands still consume input.
 
 ## 9.5.5

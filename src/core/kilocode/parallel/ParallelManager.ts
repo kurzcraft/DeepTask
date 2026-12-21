@@ -842,6 +842,10 @@ export class ParallelManager {
 	 * Sidebar folders are the user-opened project roots only. Git worktrees
 	 * nest under their parent folder as workspaces, not as sibling folders.
 	 */
+	getCachedFolders(): ParallelFolder[] {
+		return this.mainFolders ?? []
+	}
+
 	async getFolders(): Promise<ParallelFolder[]> {
 		if (this.mainFolders === undefined) {
 			try {

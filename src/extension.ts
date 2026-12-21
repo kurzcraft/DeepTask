@@ -483,10 +483,35 @@ export async function activate(context: vscode.ExtensionContext) {
 	// kilocode_change end
 
 	registerCommands({ context, outputChannel, provider })
-	registerHtmlAppsExplorer(context, async (message) => {
-		provider.setHtmlApps(message.htmlApps)
-		await provider.postMessageToWebview(message)
-	})
+	const htmlAppsExplorer = registerHtmlAppsExplorer(
+		context,
+		async (message) => {
+			provider.setHtmlApps(message.htmlApps)
+			await provider.postMessageToWebview(message)
+			await provider.postStateToWebview()
+		},
+		() => {
+			const seen = new Set<string>()
+			const roots: { uri: { fsPath: string } }[] = []
+			const add = (fsPath: string | undefined) => {
+				const root = (fsPath ?? "").replace(/\\/g, "/").replace(/\/+$/, "")
+				if (!root || seen.has(root)) {
+					return
+				}
+				seen.add(root)
+				roots.push({ uri: { fsPath: root } })
+			}
+			for (const folder of vscode.workspace.workspaceFolders ?? []) {
+				add(folder.uri.fsPath)
+			}
+			for (const folder of provider.parallelManager.getCachedFolders()) {
+				add(folder.path)
+			}
+			return roots
+		},
+	)
+	provider.setHtmlAppsRefresh(() => htmlAppsExplorer.refresh())
+	void provider.parallelManager.getFolders().then(() => htmlAppsExplorer.refresh())
 
 	/**
 	 * We use the text document content provider API to show the left side for diff

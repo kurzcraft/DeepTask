@@ -1,9 +1,9 @@
+import * as fs from "fs"
 import * as path from "path"
 import * as vscode from "vscode"
 
 export const OPEN_HTML_APP_COMMAND = "deeptask.openHtmlApp"
 
-const HTML_APP_EXCLUDE = "{**/node_modules/**,**/.git/**,**/dist/**,**/out/**,**/build/**,**/EXTRA/output/**}"
 
 export type HtmlAppItem = {
 	path: string
@@ -49,23 +49,30 @@ export function sortHtmlAppUris<T extends { fsPath: string }>(uris: readonly T[]
 	return [...uris].sort((a, b) => a.fsPath.localeCompare(b.fsPath))
 }
 
-export async function findHtmlAppUris(
-	folders: readonly { uri: vscode.Uri }[],
-	findFiles: typeof vscode.workspace.findFiles = vscode.workspace.findFiles.bind(vscode.workspace),
-): Promise<vscode.Uri[]> {
+export function listRootHtmlFiles(root: string): string[] {
+	let entries: fs.Dirent[]
+	try {
+		entries = fs.readdirSync(root, { withFileTypes: true })
+	} catch {
+		return []
+	}
+	return entries
+		.filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith(".html"))
+		.map((entry) => path.join(root, entry.name))
+}
+
+export async function findHtmlAppUris(folders: readonly { uri: { fsPath: string } }[]): Promise<vscode.Uri[]> {
 	const found: vscode.Uri[] = []
 	for (const folder of folders) {
-		const matches = await findFiles(new vscode.RelativePattern(folder.uri, "**/*.html"), HTML_APP_EXCLUDE)
-		found.push(...matches)
+		for (const filePath of listRootHtmlFiles(folder.uri.fsPath)) {
+			found.push(vscode.Uri.file(filePath))
+		}
 	}
 	return sortHtmlAppUris(found)
 }
 
-export async function listHtmlApps(
-	folders: readonly { uri: vscode.Uri }[],
-	findFiles: typeof vscode.workspace.findFiles = vscode.workspace.findFiles.bind(vscode.workspace),
-): Promise<HtmlAppItem[]> {
-	return toHtmlAppItems(await findHtmlAppUris(folders, findFiles), folders)
+export async function listHtmlApps(folders: readonly { uri: { fsPath: string } }[]): Promise<HtmlAppItem[]> {
+	return toHtmlAppItems(await findHtmlAppUris(folders), folders)
 }
 
 const openHtmlAppPanels = new Map<string, vscode.WebviewPanel>()
@@ -145,12 +152,11 @@ export function rewriteHtmlAppResources(
 export function registerHtmlAppsExplorer(
 	context: vscode.ExtensionContext,
 	post?: HtmlAppsPoster,
-	getFolders: () => readonly vscode.WorkspaceFolder[] | undefined = () => vscode.workspace.workspaceFolders,
-	findFiles: typeof vscode.workspace.findFiles = vscode.workspace.findFiles.bind(vscode.workspace),
+	getFolders: () => readonly { uri: { fsPath: string } }[] | undefined = () => vscode.workspace.workspaceFolders,
 ): { refresh: () => Promise<HtmlAppItem[]> } {
-	const watcher = vscode.workspace.createFileSystemWatcher("**/*.html")
+	const watcher = vscode.workspace.createFileSystemWatcher("*.html")
 	const refresh = async () => {
-		const htmlApps = await listHtmlApps(getFolders() ?? [], findFiles)
+		const htmlApps = await listHtmlApps(getFolders() ?? [])
 		await post?.({ type: "htmlAppsUpdated", htmlApps })
 		return htmlApps
 	}

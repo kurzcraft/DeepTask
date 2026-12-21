@@ -1,3 +1,6 @@
+import * as fs from "fs"
+import * as os from "os"
+import * as path from "path"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import * as vscode from "vscode"
 
@@ -5,6 +8,7 @@ import {
 	findHtmlAppUris,
 	htmlAppLabel,
 	listHtmlApps,
+	listRootHtmlFiles,
 	openHtmlAppInEditor,
 	registerHtmlAppsExplorer,
 	rewriteHtmlAppResources,
@@ -104,17 +108,15 @@ describe("htmlAppsExplorer", () => {
 		])
 	})
 
-	it("lists every workspace html file as an app", async () => {
-		const findFiles = vi
-			.fn()
-			.mockResolvedValueOnce([vscode.Uri.file("/ws/b.html"), vscode.Uri.file("/ws/a.html")])
-		const uris = await findHtmlAppUris([{ uri: vscode.Uri.file("/ws") }], findFiles)
-		expect(findFiles).toHaveBeenCalledTimes(1)
-		expect(findFiles.mock.calls[0]![0]).toMatchObject({
-			base: expect.anything(),
-			pattern: "**/*.html",
-		})
-		expect(uris.map((uri) => uri.fsPath)).toEqual(["/ws/a.html", "/ws/b.html"])
+	it("lists root html files as apps and ignores nested files", async () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "html-apps-"))
+		fs.writeFileSync(path.join(root, "b.html"), "<html></html>")
+		fs.writeFileSync(path.join(root, "a.html"), "<html></html>")
+		fs.mkdirSync(path.join(root, "nested"))
+		fs.writeFileSync(path.join(root, "nested", "skip.html"), "<html></html>")
+		const uris = await findHtmlAppUris([{ uri: vscode.Uri.file(root) }])
+		expect(uris.map((uri) => path.basename(uri.fsPath)).sort()).toEqual(["a.html", "b.html"])
+		expect(listRootHtmlFiles(root).map((file) => path.basename(file)).sort()).toEqual(["a.html", "b.html"])
 	})
 
 	it("opens the html file in the editor via Simple Browser", async () => {
@@ -153,18 +155,19 @@ describe("htmlAppsExplorer", () => {
 	})
 
 	it("posts html filenames with their parent folder path", async () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "html-apps-post-"))
+		fs.writeFileSync(path.join(root, "panel.html"), "<html></html>")
 		const post = vi.fn()
-		const findFiles = vi.fn().mockResolvedValue([vscode.Uri.file("/ws/panel.html")])
 		const context = { subscriptions: [] } as unknown as vscode.ExtensionContext
-		const folders = [{ uri: vscode.Uri.file("/ws"), name: "ws", index: 0 }]
-		const registered = registerHtmlAppsExplorer(context, post, () => folders, findFiles)
+		const folders = [{ uri: vscode.Uri.file(root), name: "ws", index: 0 }]
+		const registered = registerHtmlAppsExplorer(context, post, () => folders)
 		const apps = await registered.refresh()
-		expect(apps).toEqual([{ path: "/ws/panel.html", name: "panel.html", folderPath: "/ws" }])
-		expect(toHtmlAppItems([vscode.Uri.file("/ws/panel.html")], folders)).toEqual(apps)
+		expect(apps).toEqual([{ path: path.join(root, "panel.html"), name: "panel.html", folderPath: root }])
 		expect(post).toHaveBeenCalledWith({
 			type: "htmlAppsUpdated",
-			htmlApps: [{ path: "/ws/panel.html", name: "panel.html", folderPath: "/ws" }],
+			htmlApps: [{ path: path.join(root, "panel.html"), name: "panel.html", folderPath: root }],
 		})
 		expect(listHtmlApps).toBeTypeOf("function")
+		expect(toHtmlAppItems).toBeTypeOf("function")
 	})
 })

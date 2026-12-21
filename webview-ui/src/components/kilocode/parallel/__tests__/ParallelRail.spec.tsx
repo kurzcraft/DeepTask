@@ -122,6 +122,48 @@ describe("ParallelRail", () => {
 		expect(screen.getByTestId("parallel-rail-html-app")).toHaveTextContent("dashboard.html")
 	})
 
+	test("lists html files under the longest folder they live in even if folderPath mismatches", () => {
+		render(
+			<ParallelRail
+				sessions={[]}
+				workspaces={[makeWorkspace()]}
+				folders={[makeFolder()]}
+				conversations={[]}
+				currentFolderPath="/home/user/my-project"
+				htmlApps={[
+					{
+						path: "/home/user/my-project/apps/panel.html",
+						name: "panel.html",
+						folderPath: "/home/user",
+					},
+				]}
+				onSelect={onSelect}
+			/>,
+		)
+		expect(screen.getByTestId("parallel-rail-html-app")).toHaveTextContent("panel.html")
+	})
+
+	test("shows unmatched html files under the current folder", () => {
+		render(
+			<ParallelRail
+				sessions={[]}
+				workspaces={[makeWorkspace()]}
+				folders={[makeFolder()]}
+				conversations={[]}
+				currentFolderPath="/home/user/my-project"
+				htmlApps={[
+					{
+						path: "/tmp/other/index.html",
+						name: "index.html",
+						folderPath: "/tmp/other",
+					},
+				]}
+				onSelect={onSelect}
+			/>,
+		)
+		expect(screen.getByTestId("parallel-rail-html-app")).toHaveTextContent("index.html")
+	})
+
 	test("clicking the header + starts a new conversation in the current folder", () => {
 		render(<ParallelRail sessions={[]} workspaces={[]} folders={[]} conversations={[]} onSelect={onSelect} />)
 		fireEvent.click(screen.getByTestId("parallel-new-conversation"))

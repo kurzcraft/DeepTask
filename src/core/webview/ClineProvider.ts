@@ -274,9 +274,23 @@ export class ClineProvider
 	private taskEventListeners: WeakMap<Task, Array<() => void>> = new WeakMap()
 	private currentWorkspacePath: string | undefined
 	private htmlApps: Array<{ path: string; name: string; folderPath: string }> = []
+	private htmlAppsRefresh?: () => Promise<Array<{ path: string; name: string; folderPath: string }>>
 
 	public setHtmlApps(htmlApps: Array<{ path: string; name: string; folderPath: string }>): void {
+		if (htmlApps.length === 0 && this.htmlApps.length > 0) {
+			return
+		}
 		this.htmlApps = htmlApps
+	}
+
+	public setHtmlAppsRefresh(
+		refresh: () => Promise<Array<{ path: string; name: string; folderPath: string }>>,
+	): void {
+		this.htmlAppsRefresh = refresh
+	}
+
+	public async refreshHtmlApps(): Promise<void> {
+		await this.htmlAppsRefresh?.()
 	}
 	private autoPurgeScheduler?: any // kilocode_change - (Any) Prevent circular import
 	private deviceAuthHandler?: DeviceAuthHandler // kilocode_change - Device auth handler

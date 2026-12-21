@@ -3834,6 +3834,36 @@ describe("Queued message processing after condense", () => {
 		expect(saySpy).not.toHaveBeenCalledWith("user_feedback", "pause with this", [])
 	})
 
+	it("does not resend the previous user prompt on pause continuation", async () => {
+		const provider = createProvider()
+		const task = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "initial task",
+			startTask: false,
+			context: provider.context,
+		})
+		;(task as any).clineMessages = [
+			{ type: "say", say: "user_feedback", text: "pause with this", ts: 9, partial: false },
+		]
+		;(task as any).apiConversationHistory = [
+			{ role: "user", content: [{ type: "text", text: "original task" }], ts: 1 },
+			{ role: "assistant", content: [{ type: "text", text: "working" }], ts: 2 },
+			{ role: "user", content: [{ type: "text", text: "original task" }], ts: 3 },
+		]
+		vi.spyOn(task as any, "getSavedClineMessages").mockResolvedValue((task as any).clineMessages)
+		vi.spyOn(task as any, "getSavedApiConversationHistory").mockResolvedValue((task as any).apiConversationHistory)
+		vi.spyOn(task as any, "say").mockResolvedValue(undefined)
+		const initiateSpy = vi.spyOn(task as any, "initiateTaskLoop").mockResolvedValue(undefined)
+
+		await task.resumeTaskFromHistory({ text: "pause with this", images: [] })
+
+		const continuationBlocks = initiateSpy.mock.calls[0]?.[0] as Array<{ type?: string; text?: string }>
+		const continuationContent = continuationBlocks.map((block) => block.text ?? "").join("\n")
+		expect(continuationContent).toContain("<latest_human_message>\npause with this\n</latest_human_message>")
+		expect(continuationContent).not.toContain("original task")
+	})
+
 	it("preserves edited resend semantics in an atomically injected restoration", async () => {
 		const provider = createProvider()
 		const task = new Task({
