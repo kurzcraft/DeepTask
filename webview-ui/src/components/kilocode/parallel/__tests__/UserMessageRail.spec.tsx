@@ -24,7 +24,7 @@ describe("UserMessageRail", () => {
 		expect(screen.getAllByTestId("user-message-rail-tick")).toHaveLength(1)
 	})
 
-	test("renders one tick per completed user_feedback message only", () => {
+	test("renders one tick per user_feedback including the in-flight send", () => {
 		const messages = [
 			msg(1, "text", "assistant"),
 			msg(2, "user_feedback", "first question"),
@@ -36,7 +36,21 @@ describe("UserMessageRail", () => {
 
 		render(<UserMessageRail messages={messages} onJump={onJump} />)
 		const ticks = screen.getAllByTestId("user-message-rail-tick")
-		expect(ticks).toHaveLength(2)
+		expect(ticks).toHaveLength(3)
+	})
+
+	test("merges a live local send onto host ticks immediately", () => {
+		const live = msg(90, "user_feedback", "just sent")
+		;(live as any).partial = true
+		render(
+			<UserMessageRail
+				messages={[msg(1, "text", "assistant"), live]}
+				ticks={[{ ts: 10, index: 2, preview: "older question" }]}
+				totalCount={100}
+				onJump={onJump}
+			/>,
+		)
+		expect(screen.getAllByTestId("user-message-rail-tick")).toHaveLength(2)
 	})
 
 	test("clicking a tick jumps by timestamp, not compacted list index", () => {
@@ -63,6 +77,42 @@ describe("UserMessageRail", () => {
 
 		fireEvent.click(screen.getAllByTestId("user-message-rail-tick")[0])
 		expect(onJump).toHaveBeenCalledWith(10)
+	})
+
+	test("paged body rows do not overwrite host absolute indices", () => {
+		render(
+			<UserMessageRail
+				messages={[
+					msg(10, "user_feedback", "first question"),
+					msg(50, "user_feedback", "later question"),
+				]}
+				ticks={[
+					{ ts: 10, index: 2, preview: "first question" },
+					{ ts: 50, index: 40, preview: "later question" },
+				]}
+				totalCount={100}
+				onJump={onJump}
+			/>,
+		)
+		const ticks = screen.getAllByTestId("user-message-rail-tick")
+		expect(ticks).toHaveLength(2)
+		expect(parseFloat(ticks[0]!.style.top)).toBeLessThan(parseFloat(ticks[1]!.style.top))
+		expect(parseFloat(ticks[1]!.style.top)).toBeGreaterThan(30)
+	})
+
+	test("keeps every dense tick visible instead of stacking them at the bottom", () => {
+		const ticks = Array.from({ length: 20 }, (_, i) => ({
+			ts: i + 1,
+			index: 80 + i,
+			preview: `q${i}`,
+		}))
+		render(<UserMessageRail ticks={ticks} totalCount={100} onJump={onJump} />)
+		const nodes = screen.getAllByTestId("user-message-rail-tick")
+		expect(nodes).toHaveLength(20)
+		const tops = nodes.map((node) => parseFloat(node.style.top))
+		expect(new Set(tops).size).toBe(20)
+		expect(Math.min(...tops)).toBeGreaterThanOrEqual(2)
+		expect(Math.max(...tops)).toBeLessThanOrEqual(98)
 	})
 
 	test("renders each tick as a horizontal line instead of a vertical bar", () => {

@@ -17,6 +17,7 @@ import {
 	projectTranscriptBoundForDisplay,
 	projectTranscriptBoundForDisplayWithMeta,
 	projectUserMessageRailIndex,
+	mergeUserMessageRailTicks,
 	truncateCommandOutputText,
 } from "../projectCommandOutput.js"
 
@@ -356,7 +357,7 @@ describe("projectCommandOutput", () => {
 		expect(live.text).toBe(jsonLooking)
 	})
 
-	it("indexes every completed user_feedback row with a capped preview", () => {
+	it("indexes every user_feedback row including the in-flight send", () => {
 		const messages: ClineMessage[] = [
 			sayText(1, "task"),
 			{ ts: 2, type: "say", say: "user_feedback", text: "first" } as ClineMessage,
@@ -370,12 +371,41 @@ describe("projectCommandOutput", () => {
 			{ ts: 5, type: "say", say: "user_feedback", text: "streaming", partial: true } as ClineMessage,
 		]
 		const ticks = projectUserMessageRailIndex(messages)
-		expect(ticks).toHaveLength(2)
+		expect(ticks).toHaveLength(3)
 		expect(ticks[0]).toEqual({ ts: 2, index: 1, preview: "first" })
 		expect(ticks[1]!.ts).toBe(4)
 		expect(ticks[1]!.index).toBe(3)
 		expect(ticks[1]!.preview.length).toBe(USER_MESSAGE_RAIL_PREVIEW_CHARS + 1)
 		expect(ticks[1]!.preview.endsWith("…")).toBe(true)
+		expect(ticks[2]).toEqual({ ts: 5, index: 4, preview: "streaming" })
+	})
+
+	it("offsets paged snapshots to absolute source indices", () => {
+		const page: ClineMessage[] = [
+			{ ts: 40, type: "say", say: "user_feedback", text: "older" } as ClineMessage,
+			sayText(41, "assistant"),
+			{ ts: 42, type: "say", say: "user_feedback", text: "newest" } as ClineMessage,
+		]
+		expect(projectUserMessageRailIndex(page, 38)).toEqual([
+			{ ts: 40, index: 38, preview: "older" },
+			{ ts: 42, index: 40, preview: "newest" },
+		])
+	})
+
+	it("merges a later page snapshot without dropping earlier ticks", () => {
+		const existing = [
+			{ ts: 2, index: 1, preview: "first" },
+			{ ts: 10, index: 8, preview: "middle" },
+		]
+		const incoming = [
+			{ ts: 10, index: 8, preview: "middle+" },
+			{ ts: 42, index: 40, preview: "newest" },
+		]
+		expect(mergeUserMessageRailTicks(existing, incoming)).toEqual([
+			{ ts: 2, index: 1, preview: "first" },
+			{ ts: 10, index: 8, preview: "middle+" },
+			{ ts: 42, index: 40, preview: "newest" },
+		])
 	})
 
 	it("recycle compact ships head+tail instead of a 200-row continuous list", () => {

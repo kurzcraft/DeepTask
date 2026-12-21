@@ -480,6 +480,50 @@ describe("ExtensionStateContext", () => {
 		expect(JSON.parse(screen.getByTestId("transcript-length").textContent!)).toBe(2)
 	})
 
+	it("keeps the previous transcript when an incremental switch omits clineMessages", () => {
+		render(
+			<ExtensionStateContextProvider>
+				<TestComponent />
+			</ExtensionStateContextProvider>,
+		)
+
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "state",
+						state: {
+							apiConfiguration: { apiProvider: "anthropic" },
+							currentTaskItem: { id: "task-a", number: 1, ts: 1, task: "first chat" },
+							transcriptPageTaskId: "task-a",
+							transcriptPageInstanceId: "inst-a",
+							transcriptLength: 1,
+							clineMessages: [{ ts: 1, type: "say", say: "text", text: "keep-until-full-page" }],
+						},
+					},
+				}),
+			)
+		})
+
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: {
+						type: "state",
+						state: {
+							apiConfiguration: { apiProvider: "anthropic" },
+							currentTaskItem: { id: "task-b", number: 2, ts: 2, task: "second chat" },
+						},
+					},
+				}),
+			)
+		})
+
+		expect(JSON.parse(screen.getByTestId("cline-messages").textContent!)).toEqual([
+			{ ts: 1, type: "say", say: "text", text: "keep-until-full-page" },
+		])
+	})
+
 	it("re-strips images when messageUpdated replaces an older row in place", () => {
 		render(
 			<ExtensionStateContextProvider>

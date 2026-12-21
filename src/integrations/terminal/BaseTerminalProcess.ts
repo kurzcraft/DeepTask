@@ -26,6 +26,7 @@ export abstract class BaseTerminalProcess extends EventEmitter<RooTerminalProces
 	public command: string = ""
 
 	public isHot: boolean = false
+	public hasCompleted: boolean = false
 	protected hotTimer: NodeJS.Timeout | null = null
 
 	protected isListening: boolean = true

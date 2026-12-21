@@ -270,8 +270,10 @@ function applyImageBudget(messages: ClineMessage[], imageRows: number): { messag
 	return { messages: changed ? next : messages, changed }
 }
 
-function isCompletedUserFeedback(message: ClineMessage): boolean {
-	return message.type === "say" && message.say === "user_feedback" && message.partial !== true
+function isUserFeedbackTick(message: ClineMessage): boolean {
+	// Include the in-flight send (`partial: true`) so the left jump rail
+	// shows the newest user row immediately, not only after persistence.
+	return message.type === "say" && message.say === "user_feedback"
 }
 
 function railPreviewFor(message: ClineMessage): string {
@@ -285,19 +287,54 @@ function railPreviewFor(message: ClineMessage): string {
 }
 
 /**
- * Full-history left-rail index. One tick per completed user_feedback row.
+ * Full-history left-rail index. One tick per user_feedback row, including the
+ * in-flight send. `startIndex` is the absolute source-array offset of
+ * `messages[0]` so a paged snapshot cannot report page-relative indices
+ * against `transcriptLength` (those ticks collapse to the top of the rail
+ * and the newest user rows disappear).
  * Preview is capped; images/reasoning never ship. Storage stays full.
  */
-export function projectUserMessageRailIndex(messages: readonly ClineMessage[]): UserMessageRailTick[] {
+export function projectUserMessageRailIndex(
+	messages: readonly ClineMessage[],
+	startIndex = 0,
+): UserMessageRailTick[] {
 	const ticks: UserMessageRailTick[] = []
 	for (let index = 0; index < messages.length; index++) {
 		const message = messages[index]!
-		if (!isCompletedUserFeedback(message)) {
+		if (!isUserFeedbackTick(message)) {
 			continue
 		}
-		ticks.push({ ts: message.ts, index, preview: railPreviewFor(message) })
+		ticks.push({ ts: message.ts, index: startIndex + index, preview: railPreviewFor(message) })
 	}
 	return ticks
+}
+
+/**
+ * Union two rail snapshots by `ts`. Incoming ticks win when they carry a
+ * larger (absolute) index so a later full-history post can correct a
+ * page-relative snapshot without dropping older ticks the page omitted.
+ */
+export function mergeUserMessageRailTicks(
+	existing: readonly UserMessageRailTick[] | undefined,
+	incoming: readonly UserMessageRailTick[] | undefined,
+): UserMessageRailTick[] {
+	if (!incoming?.length) {
+		return existing?.length ? [...existing] : []
+	}
+	if (!existing?.length) {
+		return [...incoming]
+	}
+	const byTs = new Map<number, UserMessageRailTick>()
+	for (const tick of existing) {
+		byTs.set(tick.ts, tick)
+	}
+	for (const tick of incoming) {
+		const prev = byTs.get(tick.ts)
+		if (!prev || tick.index >= prev.index) {
+			byTs.set(tick.ts, tick)
+		}
+	}
+	return [...byTs.values()].sort((a, b) => a.index - b.index || a.ts - b.ts)
 }
 
 /**

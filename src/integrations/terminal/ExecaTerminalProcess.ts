@@ -195,6 +195,7 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 				this.droppedOutputChars > 0
 					? `${this.fullOutput}\n<Output buffer capped at ${MAX_TERMINAL_BUFFER_CHARS} characters; approximately ${this.droppedOutputChars} older characters were dropped.>`
 					: this.fullOutput
+			this.hasCompleted = true
 			this.emit("completed", completedPayload)
 			this.emit("continue")
 			this.subprocess = undefined

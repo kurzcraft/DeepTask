@@ -1,5 +1,17 @@
 # Deeptask
 
+## 9.5.5
+
+### Patch Changes
+
+- Explicit Cancel drops a leftover parked continuation so rehydrate does not re-say the previous `user_feedback` as a new bubble. Composer send/resend still parks after this and must not call the drop helper.
+
+- Switching conversations no longer blanks the chat on the first rail click: `focusTask` force-posts the transcript, and an incremental state that changes `currentTaskItem` without `clineMessages` keeps the previous rows until the full page arrives.
+
+- The left user-message jump rail includes the in-flight send immediately (`partial` `user_feedback`). Host ticks merge with local transcript ticks so the newest user row is not delayed until persistence.
+- A paged transcript no longer indexes the visible window with page-relative offsets against `transcriptLength`. Persisted history is scanned for every `user_feedback` tick, host ticks keep absolute source indices, and dense ticks pack from the newest row so earlier jumps do not vanish under min-gap stacking.
+- A leftover `terminalProcess` after the shell has completed (`hasCompleted`) no longer intercepts the next typed send as terminal stdin. Live commands still consume input; a completed leftover parks a model continuation instead.
+
 ## 9.5.4
 
 ### Patch Changes

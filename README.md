@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.5.4</strong></a>
+  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.5.5</strong></a>
   ·
   <a href="#三分钟开始">快速开始</a>
   ·
@@ -35,7 +35,7 @@
   <a href="#架构与可信度">架构</a>
 </p>
 
-> **Deeptask 9.5.4** 绑定 EXTRA/task 全部完成后发真结案，不再因用过工作工具而软完成。取消的并行子代理在左轨和会话面板显示 Resume；Resume 切到该对话并把会话标回 running。聊天按钮跟宿主循环：请求进行中显示取消；执行时继续只出现在本对话未继续的活命令上，后续 `api_req_started` 会藏掉，其它主按钮不叠到别的对话。停稳后才显示 Resume/Terminate。成功请求进行中锁定提供商框；`api_req_failed`、重试延迟、限流等待或连接错误时解锁，不必等无限重试。左轨按对话 ID 显示运行中转圈，即使还没有 `sessionId`。父代理阻塞在 `dispatch_subagents` 时用黄色等待脉冲（`data-waiting`），不与子代理蓝色执行转圈（`data-running`）共用；等待会从执行集合剔除，即使父会话仍标 running。主工作区行保留 fork，并常驻清空清单（清非主），无垃圾桶；非主行仍 hover 垃圾桶。暂停/取消后第一句打字会重建成真正续聊。内置 `universe-memory`：发现路径直接读 VSIX `defaults/skills`，用户目录没有副本仍可见；用户/项目副本可覆盖。系统提示词注入 `UNIVERSE MEMORY`。设置页内置技能不可删。证伪：等待中的父代理仍 `data-running=true` 或与子代理共用 `parallel-conversation-running`；主工作区仍显示垃圾桶，或清空清单仍 `opacity-0`/`group-hover`；删掉用户副本后面板/提示词里没有该 skill；用户副本盖不住 bundled；设置页仍给内置 skill 删除按钮。
+> **Deeptask 9.5.5** 取消不再把上一轮 `user_feedback` 重说成新气泡。切对话第一次点左轨立刻画出转录。左栏跳转条用全量绝对下标，分页窗口不再把最近若干条挤没。命令结束后残留 `terminalProcess` 不再把下一句打字当终端输入。绑定 EXTRA/task 全部完成后发真结案，不再因用过工作工具而软完成。取消的并行子代理在左轨和会话面板显示 Resume；Resume 切到该对话并把会话标回 running。聊天按钮跟宿主循环：请求进行中显示取消；执行时继续只出现在本对话未继续的活命令上，后续 `api_req_started` 会藏掉，其它主按钮不叠到别的对话。停稳后才显示 Resume/Terminate。成功请求进行中锁定提供商框；`api_req_failed`、重试延迟、限流等待或连接错误时解锁，不必等无限重试。左轨按对话 ID 显示运行中转圈，即使还没有 `sessionId`。父代理阻塞在 `dispatch_subagents` 时用黄色等待脉冲（`data-waiting`），不与子代理蓝色执行转圈（`data-running`）共用；等待会从执行集合剔除，即使父会话仍标 running。主工作区行保留 fork，并常驻清空清单（清非主），无垃圾桶；非主行仍 hover 垃圾桶。暂停/取消后第一句打字会重建成真正续聊。内置 `universe-memory`：发现路径直接读 VSIX `defaults/skills`，用户目录没有副本仍可见；用户/项目副本可覆盖。系统提示词注入 `UNIVERSE MEMORY`。设置页内置技能不可删。证伪：等待中的父代理仍 `data-running=true` 或与子代理共用 `parallel-conversation-running`；主工作区仍显示垃圾桶，或清空清单仍 `opacity-0`/`group-hover`；删掉用户副本后面板/提示词里没有该 skill；用户副本盖不住 bundled；设置页仍给内置 skill 删除按钮。
 >
 > **9.5.3** Gemini 4 等非官方 harness 模型有时把上一轮工具结果抄进聊天 `text`，而不是发下一次 native 工具调用。宿主从不格式化 `Tool result for <name>`，那是模型自己写的。聊天窗口和 15s 压缩兜底现在丢掉泄漏 dump（`[Tool result for write_to_file]: {...}`、`[Tool result:]`、`[Tool Use:]`、` ```tool_call `），不再把 JSON 画给用户，也不把它们提升成 continuity anchor。旧正则 `/^\[Tool [^\]]+:/` 在第一个 `]` 就停，所以 `[Tool result for write_to_file]: {...}` 曾变成下一轮指令。压缩增长判定对照真实上一轮请求量：`prevContextTokens` 是上次 provider usage，重建后的 tiktoken 计数可能远小于它，所以 `nextEstimate >= previousEstimate` 会把真实缩小误判为增长并跳过（现场 2026-12-16：255150 → 160601）。现在用 `max(previousEstimate, prevContextTokens)` 作增长基线，仅当下一轮请求不小于该基线时才跳过，再把 `newContextTokens` 缩放到同一分母。证伪：160601 仍对 255150 的 provider 基线跳过压缩；泄漏的 `[Tool result for write_to_file]: {...}` 仍出现在聊天；15s 压缩仍把该 dump 写进 Continuity anchor；keep-tail 的 tiktoken 估计超过 provider 基线时仍跳过压缩。
 >

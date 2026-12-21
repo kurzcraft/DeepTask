@@ -653,7 +653,7 @@ describe("webviewMessageHandler - image mentions", () => {
 		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
 			cwd: "/mock/workspace",
 			rooIgnoreController: undefined,
-			terminalProcess: { continue: vi.fn() },
+			terminalProcess: { continue: vi.fn(), hasCompleted: false },
 			hasPendingWebviewAskResponse: vi.fn().mockReturnValue(false),
 			clearStaleWebviewAskResponse: mockClearStaleWebviewAskResponse,
 			messageQueueService: { clear: mockClearQueue },
@@ -675,6 +675,45 @@ describe("webviewMessageHandler - image mentions", () => {
 		expect(mockClearStaleWebviewAskResponse).toHaveBeenCalledTimes(1)
 		expect(mockClearQueue).toHaveBeenCalledTimes(1)
 		expect(mockClineProvider.postStateToWebview).toHaveBeenCalled()
+	})
+
+	it("does not treat a leftover completed terminalProcess as live stdin", async () => {
+		const mockHandleTerminalOperation = vi.fn()
+		const mockContinueTaskFromUserMessage = vi.fn().mockResolvedValue(undefined)
+		const mockClearStaleWebviewAskResponse = vi.fn()
+		const mockClearQueue = vi.fn()
+		const mockSetPendingContinuation = vi.fn()
+		const mockCancelTask = vi.fn().mockResolvedValue(undefined)
+		;(mockClineProvider as any).setPendingCancelledTaskContinuation = mockSetPendingContinuation
+		;(mockClineProvider as any).cancelTask = mockCancelTask
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
+			taskId: "after-command-task",
+			cwd: "/mock/workspace",
+			rooIgnoreController: undefined,
+			terminalProcess: { continue: vi.fn(), hasCompleted: true },
+			hasPendingWebviewAskResponse: vi.fn().mockReturnValue(false),
+			clearStaleWebviewAskResponse: mockClearStaleWebviewAskResponse,
+			messageQueueService: { clear: mockClearQueue },
+			handleTerminalOperation: mockHandleTerminalOperation,
+			continueTaskFromUserMessage: mockContinueTaskFromUserMessage,
+		} as any)
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "askResponse",
+			askResponse: "messageResponse",
+			text: "next model turn",
+			images: [],
+		})
+
+		expect(mockHandleTerminalOperation).not.toHaveBeenCalled()
+		expect(mockContinueTaskFromUserMessage).not.toHaveBeenCalled()
+		expect(mockSetPendingContinuation).toHaveBeenCalledWith(
+			"next model turn",
+			["data:image/png;base64,from-mention"],
+			undefined,
+			"after-command-task",
+		)
+		expect(mockCancelTask).toHaveBeenCalledTimes(1)
 	})
 
 	it("converts stale terminalOperation after command exit into a real continuation", async () => {
@@ -1663,6 +1702,30 @@ describe("webviewMessageHandler - focused-conversation edit routing (first post-
 		} finally {
 			delete providerAny.getFocusedChatTask
 		}
+	})
+
+	it("drops leftover parked continuation on explicit cancel", async () => {
+		const mockClearPending = vi.fn()
+		const mockCancelTask = vi.fn().mockResolvedValue(undefined)
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
+			taskId: "test-task-id",
+			cwd: "/mock/workspace",
+			rooIgnoreController: undefined,
+			abortReason: undefined,
+			abandoned: false,
+			clineMessages: [{ ts: 1, type: "say", say: "user_feedback", text: "previous send" }],
+		} as any)
+		;(mockClineProvider as any).getFocusedChatTask = vi.fn().mockReturnValue({
+			taskId: "test-task-id",
+		})
+		;(mockClineProvider as any).clearPendingCancelledTaskContinuation = mockClearPending
+		;(mockClineProvider as any).cancelTask = mockCancelTask
+
+		await webviewMessageHandler(mockClineProvider, { type: "cancelTask" })
+
+		expect(mockClearPending).toHaveBeenCalledWith("test-task-id")
+		expect(mockCancelTask).toHaveBeenCalledTimes(1)
+		expect(mockClineProvider.setPendingCancelledTaskContinuation).not.toHaveBeenCalled()
 	})
 })
 // kilocode_change end

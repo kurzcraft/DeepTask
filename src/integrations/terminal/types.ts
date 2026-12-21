@@ -32,6 +32,9 @@ export interface RooTerminalCallbacks {
 export interface RooTerminalProcess extends EventEmitter<RooTerminalProcessEvents> {
 	command: string
 	isHot: boolean
+	/** True after `completed`. Leftover Task.terminalProcess must not keep
+	 *  intercepting chat sends as terminal stdin. */
+	hasCompleted: boolean
 	run: (command: string) => Promise<void>
 	continue: () => void
 	abort: () => void

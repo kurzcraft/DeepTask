@@ -71,6 +71,7 @@ import {
 	modelIdKeysByProvider,
 } from "@roo-code/types"
 import {
+	mergeUserMessageRailTicks,
 	projectCommandExecutionStatusTextForDisplay,
 	projectCommandMessageForDisplay,
 	projectUserMessageRailIndex,
@@ -159,6 +160,7 @@ import {
 	saveApiMessages,
 	saveTaskMessages,
 	readUiMessagesPage,
+	UI_MESSAGE_PAGE_LIMITS,
 } from "../task-persistence"
 import { readTaskMessages } from "../task-persistence/taskMessages"
 import { getNonce } from "./getNonce"
@@ -871,6 +873,26 @@ export class ClineProvider
 
 	public consumePendingCancelledTaskContinuationForResume(taskId: string): PendingCancelledTaskContinuation | undefined {
 		return this.consumePendingCancelledTaskContinuation(taskId)
+	}
+
+	/**
+	 * Explicit Cancel must drop a leftover park. Consuming it during rehydrate
+	 * re-says the previous user_feedback as a new bubble. Send/resend parks
+	 * AFTER this and must not call this helper.
+	 */
+	public clearPendingCancelledTaskContinuation(taskId?: string): void {
+		const parked = this.pendingCancelledTaskContinuation
+		if (!parked) {
+			return
+		}
+		if (taskId && parked.taskId && parked.taskId !== taskId) {
+			return
+		}
+		this.pendingCancelledTaskContinuation = undefined
+		if (this.pendingCancelledTaskContinuationGuardTimer) {
+			clearTimeout(this.pendingCancelledTaskContinuationGuardTimer)
+			this.pendingCancelledTaskContinuationGuardTimer = undefined
+		}
 	}
 
 	private async deliverParkedContinuationAfterSkippedRehydrate(task: Task): Promise<void> {
@@ -3872,12 +3894,40 @@ export class ClineProvider
 		}
 	}
 
+	private async loadPersistedUserMessageRail(
+		filePath: string,
+		totalRecords: number,
+	): Promise<ReturnType<typeof projectUserMessageRailIndex>> {
+		let ticks: ReturnType<typeof projectUserMessageRailIndex> = []
+		let anchor = 0
+		while (anchor < totalRecords) {
+			const page = await readUiMessagesPage<ClineMessage>(filePath, {
+				direction: "forward",
+				anchorIndex: anchor,
+				maxRows: UI_MESSAGE_PAGE_LIMITS.maxRows,
+			})
+			if (!page.records.length) {
+				break
+			}
+			ticks = mergeUserMessageRailTicks(
+				ticks,
+				projectUserMessageRailIndex(page.records, page.startIndex),
+			)
+			if (page.nextAnchorIndex === null || page.nextAnchorIndex <= anchor) {
+				break
+			}
+			anchor = page.nextAnchorIndex
+		}
+		return ticks
+	}
+
 	private async loadPersistedTranscriptPage(sessionId: string): Promise<{
 		records: ClineMessage[]
 		startIndex: number
 		totalRecords: number
 		hasPrevious: boolean
 		taskMessage: ClineMessage | undefined
+		userMessageRail: ReturnType<typeof projectUserMessageRailIndex>
 	} | undefined> {
 		try {
 			const { getTaskDirectoryPath } = await import("../../utils/storage")
@@ -3896,6 +3946,7 @@ export class ClineProvider
 				totalRecords: page.totalRecords,
 				hasPrevious: page.previousAnchorIndex !== null,
 				taskMessage: await this.loadPersistedTaskMessage(filePath, page),
+				userMessageRail: await this.loadPersistedUserMessageRail(filePath, page.totalRecords),
 			}
 		} catch (error) {
 			this.log(
@@ -3940,7 +3991,7 @@ export class ClineProvider
 					transcriptPageHasNext: false,
 					transcriptPageTaskId: focusedTask?.taskId ?? sessionId,
 					transcriptPageInstanceId: focusedTask?.instanceId ?? "persisted",
-					userMessageRail: projectUserMessageRailIndex(persisted.records),
+					userMessageRail: persisted.userMessageRail,
 					transcriptLength: persisted.totalRecords,
 					taskMessage: persisted.taskMessage,
 				}
@@ -5097,7 +5148,8 @@ export class ClineProvider
 				// live-command UI on screen (first switch frozen; switching away
 				// and back looked fine). getStateToPostToWebview already uses the
 				// focused task's own apiConfiguration.
-				await this.postStateToWebview()
+				this.invalidatePostedClineMessagesCursor()
+				await this.postStateToWebview({ force: true })
 				this.replayFocusedTaskLiveCommands()
 				await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
 				await this.restoreFocusedTaskProviderProfile()
@@ -5119,7 +5171,8 @@ export class ClineProvider
 				// Even when history is missing, a live session Task may now be
 				// focusable. Restore its own/parent sticky profile so the chrome
 				// does not keep the leftover provider from the chat just left.
-				await this.postStateToWebview()
+				this.invalidatePostedClineMessagesCursor()
+				await this.postStateToWebview({ force: true })
 				this.replayFocusedTaskLiveCommands()
 				await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
 				await this.restoreFocusedTaskProviderProfile()
@@ -5142,7 +5195,8 @@ export class ClineProvider
 		// kilocode_change start: per-session profile stickiness
 		// Re-activate the focused conversation's saved provider profile so
 		// switching conversations keeps independent provider configurations.
-		await this.postStateToWebview()
+		this.invalidatePostedClineMessagesCursor()
+		await this.postStateToWebview({ force: true })
 		this.replayFocusedTaskLiveCommands()
 		await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
 		await this.restoreFocusedTaskProviderProfile()

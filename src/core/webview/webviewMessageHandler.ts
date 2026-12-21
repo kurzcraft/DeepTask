@@ -104,6 +104,15 @@ import { handleChatCompletionAccepted } from "../../services/ghost/chat-autocomp
 
 const ALLOWED_VSCODE_SETTINGS = new Set(["terminal.integrated.inheritEnv"])
 
+function isLiveTerminalSession(task: {
+	terminalProcess?: { hasCompleted?: boolean }
+}): boolean {
+	// ExecuteCommandTool keeps terminalProcess for a short persistence budget
+	// after the shell exits. isHot stays true for a few seconds of compile
+	// detection and must not keep intercepting chat sends as terminal stdin.
+	return !!task.terminalProcess && task.terminalProcess.hasCompleted !== true
+}
+
 import { MarketplaceManager, MarketplaceItemType } from "../../services/marketplace"
 import { UsageTracker } from "../../utils/usage-tracker" // kilocode_change
 import { seeNewChanges } from "../checkpoints/kilocode/seeNewChanges" // kilocode_change
@@ -1718,7 +1727,8 @@ export const webviewMessageHandler = async (
 						await provider.postStateToWebview()
 					}
 				} else if (
-					task?.terminalProcess &&
+					task &&
+					isLiveTerminalSession(task) &&
 					(hasMessagePayload ||
 						message.askResponse === "yesButtonClicked" ||
 						message.askResponse === "noButtonClicked")
@@ -1727,6 +1737,8 @@ export const webviewMessageHandler = async (
 					// Stale Run/Continue buttons can arrive after the original ask already
 					// settled. If the shell is still live, treat button clicks as terminal
 					// wake/abort instead of clearing UI into a dead state.
+					// After the command has completed, leftover terminalProcess (held
+					// for command-output ordering) must not swallow a typed send.
 					task.clearStaleWebviewAskResponse()
 					task.messageQueueService.clear()
 					void task.handleTerminalOperation(
@@ -2713,7 +2725,12 @@ export const webviewMessageHandler = async (
 			break
 		}
 		case "cancelTask":
-			await cancelTaskAndRestoreUi("explicit cancel request")
+			{
+				const focused =
+					provider.getFocusedChatTask?.() ?? provider.getCurrentTask?.()
+				provider.clearPendingCancelledTaskContinuation?.(focused?.taskId)
+				await cancelTaskAndRestoreUi("explicit cancel request")
+			}
 			break
 		case "cancelAutoApproval":
 			// Cancel any pending auto-approval timeout for the current task
@@ -5662,7 +5679,7 @@ export const webviewMessageHandler = async (
 						true,
 						"continuation",
 					)
-				} else if (task.terminalProcess && hasMessagePayload) {
+				} else if (isLiveTerminalSession(task) && hasMessagePayload) {
 					task.clearStaleWebviewAskResponse()
 					void task.handleTerminalOperation("continue", resolved.text, resolved.images)
 					await provider.postStateToWebview()

@@ -599,13 +599,14 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 					// kilocode_change: incremental state posts omit clineMessages when
 					// the host transcript cursor is unchanged. Do not treat a missing
 					// field as an empty conversation.
+					let conversationChanged = false
 					if (newState.transcriptPageTaskId && newState.transcriptPageInstanceId) {
 						const taskInstance = {
 							taskId: newState.transcriptPageTaskId,
 							instanceId: newState.transcriptPageInstanceId,
 						}
 						const previousTask = transcriptTaskInstanceRef.current
-						const conversationChanged =
+						conversationChanged =
 							!!previousTask && previousTask.taskId !== taskInstance.taskId
 						const instanceChanged =
 							!!previousTask && previousTask.instanceId !== taskInstance.instanceId
@@ -693,32 +694,35 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 							setClineMessages(messages)
 						}
 					} else {
-						// Incremental posts omit clineMessages and transcript page
-						// identity when the host cursor looks unchanged. If
-						// currentTaskItem already moved, keeping the previous
-						// dispatch-wait rows paints Force Continue on the next chat.
+						// Incremental posts omit clineMessages. Do not blank the
+						// chat when currentTaskItem already moved: the first rail
+						// click used to paint an empty transcript until a second
+						// click forced a full page. Keep the previous rows until
+						// a later state actually includes the new transcript.
 						const incomingTaskId = newState.currentTaskItem?.id
 						const previousTaskId = transcriptTaskInstanceRef.current?.taskId
 						if (incomingTaskId && previousTaskId && incomingTaskId !== previousTaskId) {
+							conversationChanged = true
 							activeTranscriptRequestRef.current = undefined
 							skippedLiveTailTsRef.current = undefined
-							transcriptWindowRef.current = {
-								startIndex: 0,
-								messages: [],
-								hasPrevious: false,
-								hasNext: false,
-							}
-							clineMessagesRef.current = []
-							setClineMessages([])
-							transcriptTaskInstanceRef.current = undefined
-							setTranscriptTaskInstance(undefined)
-							if (newState.userMessageRail === undefined) {
-								setUserMessageRail([])
-							}
 						}
 					}
 					if (newState.userMessageRail !== undefined) {
-						setUserMessageRail(newState.userMessageRail)
+						// A paged snapshot only indexes the visible window. Merge by ts
+						// so older ticks survive until a full-history post arrives.
+						setUserMessageRail((prev) => {
+							if (conversationChanged || prev.length === 0) {
+								return newState.userMessageRail ?? []
+							}
+							const byTs = new Map(prev.map((tick) => [tick.ts, tick]))
+							for (const tick of newState.userMessageRail ?? []) {
+								const existing = byTs.get(tick.ts)
+								if (!existing || tick.index >= existing.index) {
+									byTs.set(tick.ts, tick)
+								}
+							}
+							return [...byTs.values()].sort((a, b) => a.index - b.index || a.ts - b.ts)
+						})
 					}
 					if (newState.transcriptLength !== undefined) {
 						transcriptLengthRef.current = newState.transcriptLength

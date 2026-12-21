@@ -21,6 +21,7 @@ export class TerminalProcess extends BaseTerminalProcess {
 		})
 
 		this.once("no_shell_integration", () => {
+			this.hasCompleted = true
 			this.emit("completed", "<no shell integration>")
 			this.terminal.busy = false
 			this.terminal.setActiveStream(undefined)
@@ -584,6 +585,7 @@ export class TerminalProcess extends BaseTerminalProcess {
 		if (this.droppedOutputChars > 0) {
 			output += `\n<Output buffer capped at ${MAX_TERMINAL_BUFFER_CHARS} characters; approximately ${this.droppedOutputChars} older characters were dropped.>`
 		}
+		this.hasCompleted = true
 		this.emit("completed", output)
 		this.emit("continue")
 	}

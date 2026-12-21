@@ -20,20 +20,61 @@ interface UserMessageRailProps {
 	className?: string
 }
 
-function ticksFromMessages(messages: ClineMessage[]): UserMessageRailTick[] {
+function ticksFromMessages(
+	messages: ClineMessage[],
+	startIndex = 0,
+): UserMessageRailTick[] {
 	const ticks: UserMessageRailTick[] = []
 	for (let index = 0; index < messages.length; index++) {
 		const message = messages[index]!
-		if (message.type === "say" && message.say === "user_feedback" && message.partial !== true) {
+		if (message.type === "say" && message.say === "user_feedback") {
 			const text = typeof message.text === "string" ? message.text.replace(/\s+/g, " ").trim() : ""
 			ticks.push({
 				ts: message.ts,
-				index,
+				index: startIndex + index,
 				preview: text || "(empty message)",
 			})
 		}
 	}
 	return ticks
+}
+
+function mergeHostAndLocalTicks(
+	hostTicks: UserMessageRailTick[] | undefined,
+	messages: ClineMessage[] | undefined,
+	totalCount?: number,
+): UserMessageRailTick[] {
+	const rows = messages ?? []
+	const startIndex =
+		typeof totalCount === "number" && totalCount > rows.length
+			? totalCount - rows.length
+			: 0
+	const local = ticksFromMessages(rows, startIndex)
+	if (!hostTicks || hostTicks.length === 0) {
+		return local
+	}
+	const byTs = new Map<number, UserMessageRailTick>()
+	for (const tick of hostTicks) {
+		byTs.set(tick.ts, tick)
+	}
+	for (const tick of local) {
+		const existing = byTs.get(tick.ts)
+		if (!existing) {
+			byTs.set(tick.ts, tick)
+			continue
+		}
+		// Host ticks carry absolute source indices. A paged body window must
+		// not replace those with page-relative positions, or recent rows
+		// collapse to the top of the rail and vanish under min-gap stacking.
+		byTs.set(tick.ts, {
+			...existing,
+			preview:
+				tick.preview && tick.preview !== "(empty message)"
+					? tick.preview
+					: existing.preview,
+		})
+	}
+	return Array.from(byTs.values()).sort((a, b) => a.index - b.index || a.ts - b.ts)
 }
 
 /**
@@ -50,8 +91,8 @@ export const UserMessageRail = ({ messages, ticks, totalCount, onJump, className
 	const [hoveredTs, setHoveredTs] = useState<number | null>(null)
 
 	const userMessages = useMemo(
-		() => (ticks && ticks.length > 0 ? ticks : ticksFromMessages(messages ?? [])),
-		[ticks, messages],
+		() => mergeHostAndLocalTicks(ticks, messages, totalCount),
+		[ticks, messages, totalCount],
 	)
 
 	const hovered = useMemo(
@@ -70,11 +111,18 @@ export const UserMessageRail = ({ messages, ticks, totalCount, onJump, className
 	)
 
 	const minGap = 2.2
-	const spacedTops: number[] = []
-	for (const tick of userMessages) {
-		const raw = Math.min(98, Math.max(2, (tick.index / span) * 100))
-		const previous = spacedTops[spacedTops.length - 1]
-		spacedTops.push(previous === undefined ? raw : Math.min(98, Math.max(raw, previous + minGap)))
+	const rawTops = userMessages.map((tick) => Math.min(98, Math.max(2, (tick.index / span) * 100)))
+	const spacedTops: number[] = new Array(rawTops.length)
+	const lastOrder = rawTops.length - 1
+	spacedTops[lastOrder] = rawTops[lastOrder]!
+	for (let order = lastOrder - 1; order >= 0; order--) {
+		spacedTops[order] = Math.min(rawTops[order]!, spacedTops[order + 1]! - minGap)
+	}
+	if (spacedTops[0]! < 2) {
+		const fitGap = lastOrder > 0 ? 96 / lastOrder : 0
+		for (let order = 0; order <= lastOrder; order++) {
+			spacedTops[order] = 2 + order * fitGap
+		}
 	}
 
 	const hoveredOrder = hovered ? userMessages.findIndex((tick) => tick.ts === hovered.ts) : -1

@@ -31,6 +31,7 @@ export {
 	projectClineMessagesForDisplayWithMeta,
 	foldCommandsForDisplay,
 	projectUserMessageRailIndex,
+	mergeUserMessageRailTicks,
 } from "./projectCommandOutput.js"
 
 export { safeJsonParse } from "./safeJsonParse.js"
