@@ -4,7 +4,8 @@
 
 ### Patch Changes
 
-- Explorer now shows an `html` folder above the workspace file tree. Every workspace `*.html` file is listed as an app (basename, excluding `node_modules` / `.git` / build dirs). Clicking opens Simple Browser in the editor, or a script-enabled webview when Simple Browser is missing.
+- Each left-rail folder now has an expandable `html` folder at the same level as workspaces. Every workspace `*.html` file is listed by filename; click opens Simple Browser in the editor, or a script-enabled webview when Simple Browser is missing. Homemade visual software assets (status-control panels and other tools) open inside the plugin. The standalone Explorer TreeView contribution is gone.
+- After a shell has already exited, the next typed send is an `askResponse` continuation for the model, not terminal stdin. A leftover `terminalProcess` with `hasCompleted` no longer intercepts chat; live commands still consume input.
 
 ## 9.5.5
 

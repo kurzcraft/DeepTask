@@ -63,10 +63,63 @@ describe("ParallelRail", () => {
 		render(<ParallelRail sessions={[]} workspaces={[]} folders={[]} conversations={[]} onSelect={onSelect} />)
 		expect(screen.getByTestId("parallel-new-conversation")).toBeInTheDocument()
 		expect(screen.getByTestId("parallel-open-folder")).toBeInTheDocument()
+		expect(screen.queryByTestId("parallel-rail-html-apps")).not.toBeInTheDocument()
 		expect(screen.queryByTestId("parallel-rail-session")).not.toBeInTheDocument()
 		expect(screen.queryByTestId("parallel-rail-folder")).not.toBeInTheDocument()
 		expect(screen.queryByTestId("parallel-rail-conversation")).not.toBeInTheDocument()
 		expect(screen.queryByText(/conversations/i)).not.toBeInTheDocument()
+	})
+
+	test("nests an html folder beside workspaces inside each folder", () => {
+		render(
+			<ParallelRail
+				sessions={[]}
+				workspaces={[makeWorkspace()]}
+				folders={[
+					makeFolder(),
+					makeFolder({ name: "other", path: "/home/user/other", createdAt: 2 }),
+				]}
+				conversations={[]}
+				currentFolderPath="/home/user/my-project"
+				htmlApps={[
+					{
+						path: "/home/user/my-project/dashboard.html",
+						name: "dashboard.html",
+						folderPath: "/home/user/my-project",
+					},
+					{
+						path: "/home/user/other/wake.html",
+						name: "wake.html",
+						folderPath: "/home/user/other",
+					},
+				]}
+				onSelect={onSelect}
+			/>,
+		)
+		const folderToggles = screen.getAllByTestId("parallel-rail-folder")
+		expect(folderToggles).toHaveLength(2)
+		fireEvent.click(folderToggles[1]!)
+		const htmlFolders = screen.getAllByTestId("parallel-rail-html-apps")
+		expect(htmlFolders).toHaveLength(2)
+		expect(htmlFolders[0]).toHaveAttribute("data-folder-path", "/home/user/my-project")
+		expect(htmlFolders[1]).toHaveAttribute("data-folder-path", "/home/user/other")
+		const rows = screen.getAllByTestId("parallel-rail-html-app")
+		expect(rows).toHaveLength(2)
+		expect(rows[0]).toHaveTextContent("dashboard.html")
+		expect(rows[1]).toHaveTextContent("wake.html")
+		const mainWorkspace = screen
+			.getAllByTestId("parallel-workspace-row")
+			.find((row) => row.getAttribute("data-workspace-path") === "/home/user/my-project")
+		expect(mainWorkspace).toBeTruthy()
+		expect(htmlFolders[0]!.compareDocumentPosition(mainWorkspace!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+		fireEvent.click(rows[1]!)
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "openHtmlApp",
+			text: "/home/user/other/wake.html",
+		})
+		fireEvent.click(screen.getAllByTestId("parallel-rail-html-apps-toggle")[1]!)
+		expect(screen.getAllByTestId("parallel-rail-html-app")).toHaveLength(1)
+		expect(screen.getByTestId("parallel-rail-html-app")).toHaveTextContent("dashboard.html")
 	})
 
 	test("clicking the header + starts a new conversation in the current folder", () => {

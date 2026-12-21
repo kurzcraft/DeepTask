@@ -211,6 +211,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		transcriptWindowStartIndex,
 		transcriptHasPreviousPage,
 		transcriptHasNextPage,
+		transcriptTaskInstance,
 		userMessageRail, // kilocode_change: full-history light index
 		transcriptLength, // kilocode_change: stored length for rail placement
 		taskMessage, // kilocode_change: leading prompt, independent of the page window
@@ -445,6 +446,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// reset; otherwise the first switch looks frozen and only the second works.
 	const pendingLiveCommandEventsRef = useRef<CommandExecutionStatus[]>([])
 	const currentTaskItemIdRef = useRef(currentTaskItem?.id)
+	const lastMessageTsForOwnerRef = useRef<number | undefined>(undefined)
+	const transcriptOwnerTaskIdRef = useRef<string | undefined>(undefined)
 	currentTaskItemIdRef.current = currentTaskItem?.id
 	const applyCommandExecutionStatus = (event: CommandExecutionStatus) => {
 		const { executionId, status } = event
@@ -486,13 +489,16 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	}
 	const stashCommandExecutionStatus = (event: CommandExecutionStatus) => {
 		const pending = pendingLiveCommandEventsRef.current
-		const existing = pending.findIndex(
-			(entry) => entry.executionId === event.executionId && entry.taskId === event.taskId,
-		)
-		if (existing >= 0) {
-			pending.splice(existing, 1)
+		// Match by executionId only. Host exit/fallback/timeout can omit taskId
+		// while the queued started/output still carries the focused conversation;
+		// requiring both keys left the started event queued, and drain revived it.
+		for (let i = pending.length - 1; i >= 0; i--) {
+			if (pending[i].executionId === event.executionId) {
+				pending.splice(i, 1)
+			}
 		}
 		if (event.status === "exited" || event.status === "fallback" || event.status === "timeout") {
+			settledCommandExecutionIdsRef.current.add(event.executionId)
 			return
 		}
 		pending.push(event)
@@ -623,6 +629,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// would have to true again even if messages didn't change.
 	const lastMessage = useMemo(() => messages.at(-1), [messages])
 	const secondLastMessage = useMemo(() => messages.at(-2), [messages])
+	if (lastMessage?.ts !== lastMessageTsForOwnerRef.current) {
+		lastMessageTsForOwnerRef.current = lastMessage?.ts
+		transcriptOwnerTaskIdRef.current = currentTaskItem?.id
+	}
+	const transcriptBelongsToFocusedTask =
+		!currentTaskItem?.id ||
+		transcriptOwnerTaskIdRef.current === undefined ||
+		transcriptOwnerTaskIdRef.current === currentTaskItem.id
 
 	const volume = typeof soundVolume === "number" ? soundVolume : 0.5
 	const [playNotification] = useSound(`${audioBaseUri}/notification.wav`, { volume, soundEnabled })
@@ -718,10 +732,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		// Drain before interpreting lastMessage so a same-frame focusTask replay
 		// is already in the live set when restore decides Continue/Terminate.
 		drainPendingLiveCommandsForFocusedTask()
+		// Incremental posts omit clineMessages. Rows from the previous chat
+		// must not restore Cancel / force-continue onto the newly focused one.
 		// if last message is an ask, show user ask UI
 		// if user finished a task, then start a new task with a new conversation history since in this moment that the extension is waiting for user response, the user could close the extension and the conversation history would be lost.
 		// basically as long as a task is active, the conversation history will be persisted
-		if (lastMessage) {
+		if (lastMessage && transcriptBelongsToFocusedTask) {
 			switch (lastMessage.type) {
 				case "ask":
 					// Reset user response flag when a new ask arrives to allow auto-approval
@@ -1144,7 +1160,17 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				setSecondaryButtonText(t("chat:terminate.title"))
 			}
 		}
-	}, [lastMessage, secondLastMessage, messages, isActivelyRunning, activeCommandCount, didClickCancel, t])
+	}, [
+		lastMessage,
+		secondLastMessage,
+		messages,
+		isActivelyRunning,
+		activeCommandCount,
+		didClickCancel,
+		t,
+		currentTaskItem?.id,
+		transcriptBelongsToFocusedTask,
+	])
 
 	// Update button text when messages change (e.g., completion_result is added) for subtasks in resume_task state
 	useEffect(() => {
@@ -1429,6 +1455,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		// last message is not an ask.
 
 		// kilocode_change start
+		if (!transcriptBelongsToFocusedTask) {
+			return false
+		}
 		// After the user clicks Cancel, leftover partial / unfinished
 		// api_req_started / leftover shell IDs must not keep Cancel.
 		// Only the user-cancel latch owns this settle — a historical
@@ -1574,6 +1603,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		clineAsk,
 		enableButtons,
 		primaryButtonText,
+		transcriptBelongsToFocusedTask,
 		activeCommandCount,
 		isActivelyRunning,
 		didClickCancel,
@@ -1689,8 +1719,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				// typed instruction instead of only a terminal wake/"continue".
 				const latestMessage = messagesRef.current.at(-1)
 				const hasLiveCommandExecution =
-					activeCommandExecutionIdsRef.current.size > 0 && isActivelyRunning !== false
+					!commandExitBarrierRef.current &&
+					activeCommandExecutionIdsRef.current.size > 0 &&
+					isActivelyRunning !== false
 				const hasPendingCommandOutputAsk =
+					!commandExitBarrierRef.current &&
 					latestMessage?.type === "ask" &&
 					latestMessage.ask === "command_output" &&
 					latestMessage.partial !== true &&
@@ -1733,17 +1766,26 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				// kilocode_change start
 				// Dead-letter guard: in the exact window after a primary click (buttons
 				// wiped, no fresh ask/api_req_started yet), an askResponse routed by
-				// askTs can be dropped by the host. The terminalOperation continue
-				// channel works with or without a pending ask, so typed text during
-				// that window always reaches the model as a real continuation.
+				// askTs can be dropped by the host. After the shell has already exited,
+				// typed text must not go to terminal stdin — send a real continuation.
 				const hasAnyVisibleControl = !!(clineAskRef.current || primaryButtonText || isStreaming)
 				if (!hasAnyVisibleControl && (sendingDisabled || isStreaming) && messagesRef.current.length > 0) {
-					vscode.postMessage({
-						type: "terminalOperation",
-						terminalOperation: "continue",
-						terminalOperationText: text,
-						terminalOperationImages: images.length > 0 ? images : undefined,
-					})
+					if (commandExitBarrierRef.current) {
+						vscode.postMessage({
+							type: "askResponse",
+							askResponse: "messageResponse",
+							text,
+							images,
+							askTs: currentAskTsRef.current,
+						})
+					} else {
+						vscode.postMessage({
+							type: "terminalOperation",
+							terminalOperation: "continue",
+							terminalOperationText: text,
+							terminalOperationImages: images.length > 0 ? images : undefined,
+						})
+					}
 					setInputValue("")
 					setSelectedImages([])
 					return
@@ -1803,6 +1845,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 								(lastCommandForCommandOutput === undefined ||
 									lastApiReqForCommandOutput.ts > lastCommandForCommandOutput.ts)
 							if (
+								!commandExitBarrierRef.current &&
 								activeCommandExecutionIdsRef.current.size > 0 &&
 								isActivelyRunning !== false &&
 								!hasFreshApiForCommandOutput
@@ -1900,6 +1943,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 			const trimmedInput = text?.trim()
 			const proceedLiveShell =
+				!commandExitBarrierRef.current &&
 				activeCommandExecutionIdsRef.current.size > 0 &&
 				(clineAsk === "command" ||
 					clineAsk === "command_output" ||
@@ -1926,7 +1970,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					// kilocode_change start
 					// If the shell is already running, a leftover Run button must act like
 					// Continue instead of replaying a settled yesButtonClicked.
-					if (clineAsk === "command" && activeCommandExecutionIdsRef.current.size > 0) {
+					if (
+						clineAsk === "command" &&
+						!commandExitBarrierRef.current &&
+						activeCommandExecutionIdsRef.current.size > 0
+					) {
 						if (trimmedInput || (images && images.length > 0)) {
 							vscode.postMessage({
 								type: "terminalOperation",
@@ -2041,7 +2089,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					// model receives finished command output already in history, not a
 					// terminal-only wake that can race an empty still-running tool path.
 					if (trimmedInput || (images && images.length > 0)) {
-						if (activeCommandExecutionIdsRef.current.size > 0) {
+						if (!commandExitBarrierRef.current && activeCommandExecutionIdsRef.current.size > 0) {
 							vscode.postMessage({
 								type: "terminalOperation",
 								terminalOperation: "continue",
@@ -2059,7 +2107,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						}
 						setInputValue("")
 						setSelectedImages([])
-					} else if (activeCommandExecutionIdsRef.current.size > 0) {
+					} else if (!commandExitBarrierRef.current && activeCommandExecutionIdsRef.current.size > 0) {
 						vscode.postMessage({ type: "terminalOperation", terminalOperation: "continue" })
 					} else {
 						vscode.postMessage({
@@ -2272,11 +2320,24 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						// kilocode_change start: cross-conversation guard.
 						// Host already drops background commandExecutionStatus, but
 						// the webview must still fail-closed when the focused task
-						// id is known: unscoped events must not replace Cancel with
-						// Continue/Terminate. A same-frame focusTask replay can
+						// id is known: unscoped started/output must not replace Cancel
+						// with Continue/Terminate. A same-frame focusTask replay can
 						// arrive before React commits the new currentTaskItem; stash
 						// it and drain after the task-switch reset instead of dropping.
+						// Unscoped exit/fallback/timeout must settle even when started
+						// is still only in the pending queue (same-frame focusTask).
+						// Dropping it left drain to revive the started event, so typed
+						// input after exit was still posted as terminalOperation.
 						if (!event.taskId) {
+							const isExit =
+								event.status === "exited" ||
+								event.status === "fallback" ||
+								event.status === "timeout"
+							if (isExit) {
+								stashCommandExecutionStatus(event)
+								applyCommandExecutionStatus(event)
+								break
+							}
 							if (focusedId) {
 								break
 							}
@@ -2624,6 +2685,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		parallelWorkspaces,
 		parallelFolders,
 		parallelConversations,
+		htmlApps,
 	} = useExtensionState()
 	const parallelSessionList = useMemo(
 		() => Object.values(parallelSessions ?? {}).sort((a, b) => b.startedAt - a.startedAt),
@@ -2632,6 +2694,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	const parallelWorkspaceList = useMemo(() => parallelWorkspaces ?? [], [parallelWorkspaces])
 	const parallelFolderList = useMemo(() => parallelFolders ?? [], [parallelFolders])
 	const parallelConversationList = useMemo(() => parallelConversations ?? [], [parallelConversations])
+	const htmlAppList = useMemo(() => htmlApps ?? [], [htmlApps])
 	const handleParallelSelect = useCallback(
 		(id: string) => {
 			const resolved = resolveParallelSelectTarget(id, parallelConversationList, parallelSessionList)
@@ -3252,6 +3315,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				workspaces={parallelWorkspaceList}
 				folders={parallelFolderList}
 				conversations={parallelConversationList}
+				htmlApps={htmlAppList}
 				activeConversationId={parallelActiveConversationId}
 				currentFolderPath={cwd}
 				onSelect={handleParallelSelect}

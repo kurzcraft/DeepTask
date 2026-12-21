@@ -18,6 +18,7 @@ interface ParallelRailProps {
 	workspaces: ParallelWorkspace[]
 	folders: ParallelFolder[]
 	conversations: ParallelConversation[]
+	htmlApps?: Array<{ path: string; name: string; folderPath?: string }>
 	activeConversationId?: string | null
 	currentFolderPath?: string | null
 	selectedId?: string | null
@@ -176,6 +177,7 @@ export const ParallelRail = ({
 	workspaces,
 	folders,
 	conversations,
+	htmlApps = [],
 	activeConversationId,
 	currentFolderPath,
 	selectedId,
@@ -191,6 +193,7 @@ export const ParallelRail = ({
 	const createInputRef = useRef<HTMLInputElement>(null)
 	const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set())
 	const [collapsedWorkspaces, setCollapsedWorkspaces] = useState<Set<string>>(new Set())
+	const [collapsedHtmlApps, setCollapsedHtmlApps] = useState<Set<string>>(new Set())
 	const [unreadConversationIds, setUnreadConversationIds] = useState<Set<string>>(new Set())
 	const didStartupCollapse = useRef(false)
 	// kilocode_change: conversations stay "seen as running" until their completedAt
@@ -893,7 +896,9 @@ export const ParallelRail = ({
 					const folderWorkspaces = workspaces.filter((workspace) =>
 						samePath(parentFolderForWorkspace(workspace, folders), folder.path),
 					)
+					const folderHtmlApps = htmlApps.filter((app) => samePath(app.folderPath, folder.path))
 					const folderCollapsed = collapsedFolders.has(folder.path)
+					const htmlAppsCollapsed = collapsedHtmlApps.has(folder.path)
 					return (
 						<div key={folder.path} className="flex flex-col gap-0.5">
 							<div className="group relative flex items-center">
@@ -990,6 +995,51 @@ export const ParallelRail = ({
 							)}
 							{!folderCollapsed && (
 								<>
+									<div
+										className="flex flex-col gap-0.5"
+										data-testid="parallel-rail-html-apps"
+										data-folder-path={folder.path}>
+										<div className="group relative flex items-center pl-3">
+											<button
+												aria-label={t("chat:parallel.toggleHtmlApps")}
+												aria-expanded={!htmlAppsCollapsed}
+												data-testid="parallel-rail-html-apps-toggle"
+												className="codicon p-1 rounded text-vscode-descriptionForeground hover:bg-vscode-list-hoverBackground shrink-0"
+												onClick={(event) => {
+													event.stopPropagation()
+													setCollapsedHtmlApps((prev) => toggleSet(prev, folder.path))
+												}}>
+												<span
+													className={cn(
+														"codicon",
+														htmlAppsCollapsed
+															? "codicon-chevron-right"
+															: "codicon-chevron-down",
+													)}
+												/>
+											</button>
+											<span
+												data-testid="parallel-rail-html-apps-name"
+												className="flex-1 truncate px-1 py-1.5 text-xs text-vscode-foreground">
+												{t("chat:parallel.htmlApps")}
+											</span>
+										</div>
+										{!htmlAppsCollapsed &&
+											folderHtmlApps.map((app) => (
+												<button
+													key={app.path}
+													type="button"
+													data-testid="parallel-rail-html-app"
+													data-html-path={app.path}
+													className={cn(itemClass(false), "pl-16")}
+													onClick={() =>
+														vscode.postMessage({ type: "openHtmlApp", text: app.path })
+													}>
+													<span className="codicon codicon-globe shrink-0" />
+													<span className="truncate">{app.name}</span>
+												</button>
+											))}
+									</div>
 									{renderWorkspace(folder, "main")}
 									{folderWorkspaces.map((workspace) => renderWorkspace(folder, workspace))}
 								</>

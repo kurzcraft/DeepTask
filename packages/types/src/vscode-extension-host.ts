@@ -145,6 +145,7 @@ export interface ExtensionMessage {
 		| "invoke"
 		| "messageUpdated"
 		| "parallelSessionsUpdated" // kilocode_change: parallel subagents & workspaces
+		| "htmlAppsUpdated" // kilocode_change: workspace html apps in the parallel rail
 		| "parallelSessionMessage" // kilocode_change
 		| "parallelSessionMessageUpdated" // kilocode_change
 		| "parallelWorkspaceChanged" // kilocode_change: active workspace switched
@@ -323,6 +324,7 @@ export interface ExtensionMessage {
 	parallelConversations?: import("./parallel.js").ParallelConversation[]
 	parallelActiveConversationId?: string
 	parallelSessionId?: string
+	htmlApps?: Array<{ path: string; name: string; folderPath: string }>
 	// kilocode_change end
 	routerModels?: RouterModels
 	openAiModels?: string[]
@@ -679,6 +681,7 @@ export type ExtensionState = Pick<
 	toolRequirements?: Record<string, boolean> // Map of tool names to their requirements (e.g. {"apply_diff": true} if diffEnabled)
 
 	cwd?: string // Current working directory
+	htmlApps?: Array<{ path: string; name: string; folderPath: string }>
 	telemetrySetting: TelemetrySetting
 	telemetryKey?: string
 	machineId?: string
@@ -893,6 +896,7 @@ export interface WebviewMessage {
 		| "parallel.switchWorkspace" // kilocode_change: switch the current task workspace
 		| "parallel.newConversation" // kilocode_change: start another conversation in a folder
 		| "parallel.selectConversation" // kilocode_change: focus a registered conversation
+		| "openHtmlApp" // kilocode_change: open a workspace html app in the editor
 		| "parallel.createWorkspace" // kilocode_change: manually create a git-worktree workspace
 		| "parallel.archiveFolder" // kilocode_change: archive/unarchive a sidebar folder
 		| "parallel.archiveConversation" // kilocode_change: archive/unarchive a conversation

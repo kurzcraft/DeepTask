@@ -61,6 +61,7 @@ export interface ExtensionStateContextType extends ExtensionState {
 	transcriptWindowStartIndex?: number
 	transcriptHasPreviousPage?: boolean
 	transcriptHasNextPage?: boolean
+	transcriptTaskInstance?: { taskId: string; instanceId: string }
 	// The host may omit clineMessages on incremental state posts. The webview
 	// slice always keeps an array so ChatView never sees undefined.
 	clineMessages: ClineMessage[]
@@ -76,6 +77,7 @@ export interface ExtensionStateContextType extends ExtensionState {
 	parallelConversations?: ParallelConversation[]
 	parallelActiveConversationId?: string
 	parallelActiveWorkspace?: string
+	htmlApps?: Array<{ path: string; name: string; folderPath: string }>
 	// kilocode_change end
 	historyPreviewCollapsed?: boolean
 	showTaskTimeline?: boolean // kilocode_change
@@ -283,6 +285,7 @@ export type WebviewState = Omit<ExtensionState, "clineMessages"> & {
 	parallelConversations?: ParallelConversation[]
 	parallelActiveConversationId?: string
 	parallelActiveWorkspace?: string
+	htmlApps?: Array<{ path: string; name: string; folderPath: string }>
 }
 // kilocode_change end
 
@@ -296,6 +299,7 @@ export type ExtensionSettingsContextType = Omit<
 	| "transcriptWindowStartIndex"
 	| "transcriptHasPreviousPage"
 	| "transcriptHasNextPage"
+	| "transcriptTaskInstance"
 >
 
 export interface ExtensionMessageSlice {
@@ -304,6 +308,7 @@ export interface ExtensionMessageSlice {
 	transcriptWindowStartIndex?: number
 	transcriptHasPreviousPage?: boolean
 	transcriptHasNextPage?: boolean
+	transcriptTaskInstance?: { taskId: string; instanceId: string }
 	parallelSessionMessages?: Record<string, ClineMessage[]>
 	// kilocode_change start: bounded transcript diagnostics
 	/** Rows already outside the resident page (0 = live continuous list). */
@@ -333,6 +338,7 @@ export const mergeExtensionState = (
 		customModePrompts: prevCustomModePrompts,
 		experiments: prevExperiments,
 		clineMessages: _prevClineMessages,
+		htmlApps: prevHtmlApps,
 		...prevRest
 	} = prevState as ExtensionState
 
@@ -377,12 +383,24 @@ export const mergeExtensionState = (
 	if (effectiveTaskId !== prevTaskId && newRest.taskMessage === undefined) {
 		delete rest.taskMessage
 	}
+	// Incremental posts also omit isActivelyRunning. A leftover true from the
+	// previous conversation would keep Cancel on the newly focused chat.
+	if (effectiveTaskId !== prevTaskId && (newRest as ExtensionState).isActivelyRunning === undefined) {
+		delete (rest as { isActivelyRunning?: boolean }).isActivelyRunning
+	}
 
 	// Note that we completely replace the previous apiConfiguration and customSupportPrompts objects
 	// with new ones since the state that is broadcast is the entire objects so merging is not necessary.
 	// kilocode_change: drop clineMessages here; the webview keeps transcripts in a
 	// dedicated slice so settings context identity stays stable during streaming.
-	return { ...rest, apiConfiguration, customModePrompts, customSupportPrompts, experiments } as WebviewState
+	return {
+		...rest,
+		apiConfiguration,
+		customModePrompts,
+		customSupportPrompts,
+		experiments,
+		htmlApps: (newRest as WebviewState).htmlApps ?? prevHtmlApps ?? [],
+	} as WebviewState
 }
 
 export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -441,6 +459,7 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 		parallelWorkspaces: [],
 		parallelFolders: [],
 		parallelConversations: [],
+		htmlApps: [],
 		parallelActiveConversationId: undefined,
 		parallelActiveWorkspace: undefined,
 		// kilocode_change end
@@ -779,6 +798,13 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 					break
 				}
 				// kilocode_change start: parallel subagents & workspaces
+				case "htmlAppsUpdated": {
+					setState((prevState) => ({
+						...prevState,
+						htmlApps: message.htmlApps ?? [],
+					}))
+					break
+				}
 				case "parallelSessionsUpdated": {
 					const sessions = message.parallelSessions ?? []
 					const workspaces = message.parallelWorkspaces ?? []
@@ -1124,6 +1150,7 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 			transcriptWindowStartIndex: transcriptWindowRef.current.startIndex,
 			transcriptHasPreviousPage: transcriptWindowRef.current.hasPrevious,
 			transcriptHasNextPage: transcriptWindowRef.current.hasNext,
+			transcriptTaskInstance,
 			parallelSessionMessages,
 			// Projector keeps the host omittedHint as a count; live/fallback
 			// snapshots stay continuous (omitMiddle=false).
@@ -1131,7 +1158,14 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 			userMessageRail,
 			transcriptLength,
 		}),
-		[clineMessages, parallelSessionMessages, userMessageRail, transcriptLength, requestTranscriptPage],
+		[
+			clineMessages,
+			parallelSessionMessages,
+			userMessageRail,
+			transcriptLength,
+			requestTranscriptPage,
+			transcriptTaskInstance,
+		],
 	)
 
 	const contextValue = useMemo<ExtensionSettingsContextType>(

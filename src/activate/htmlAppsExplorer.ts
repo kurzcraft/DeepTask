@@ -1,13 +1,48 @@
 import * as path from "path"
 import * as vscode from "vscode"
 
-export const HTML_APPS_VIEW_ID = "deeptask.htmlApps"
 export const OPEN_HTML_APP_COMMAND = "deeptask.openHtmlApp"
 
 const HTML_APP_EXCLUDE = "{**/node_modules/**,**/.git/**,**/dist/**,**/out/**,**/build/**,**/EXTRA/output/**}"
 
+export type HtmlAppItem = {
+	path: string
+	name: string
+	folderPath: string
+}
+
+export type HtmlAppsPoster = (message: { type: "htmlAppsUpdated"; htmlApps: HtmlAppItem[] }) => Thenable<boolean> | Promise<void> | void
+
 export function htmlAppLabel(filePath: string): string {
-	return path.basename(filePath, path.extname(filePath)) || path.basename(filePath)
+	return path.basename(filePath)
+}
+
+export function htmlAppFolderPath(filePath: string, folders: readonly { uri: { fsPath: string } }[]): string {
+	const posix = filePath.replace(/\\/g, "/")
+	let best = ""
+	for (const folder of folders) {
+		const root = folder.uri.fsPath.replace(/\\/g, "/").replace(/\/+$/, "")
+		if (!root) {
+			continue
+		}
+		if (posix === root || posix.startsWith(`${root}/`)) {
+			if (root.length > best.length) {
+				best = folder.uri.fsPath
+			}
+		}
+	}
+	return best
+}
+
+export function toHtmlAppItems(
+	uris: readonly { fsPath: string }[],
+	folders: readonly { uri: { fsPath: string } }[] = [],
+): HtmlAppItem[] {
+	return sortHtmlAppUris(uris).map((uri) => ({
+		path: uri.fsPath,
+		name: htmlAppLabel(uri.fsPath),
+		folderPath: htmlAppFolderPath(uri.fsPath, folders),
+	}))
 }
 
 export function sortHtmlAppUris<T extends { fsPath: string }>(uris: readonly T[]): T[] {
@@ -24,6 +59,13 @@ export async function findHtmlAppUris(
 		found.push(...matches)
 	}
 	return sortHtmlAppUris(found)
+}
+
+export async function listHtmlApps(
+	folders: readonly { uri: vscode.Uri }[],
+	findFiles: typeof vscode.workspace.findFiles = vscode.workspace.findFiles.bind(vscode.workspace),
+): Promise<HtmlAppItem[]> {
+	return toHtmlAppItems(await findHtmlAppUris(folders, findFiles), folders)
 }
 
 const openHtmlAppPanels = new Map<string, vscode.WebviewPanel>()
@@ -100,67 +142,28 @@ export function rewriteHtmlAppResources(
 	)
 }
 
-export class HtmlAppsProvider implements vscode.TreeDataProvider<vscode.Uri> {
-	private readonly onDidChangeTreeDataEmitter = new vscode.EventEmitter<vscode.Uri | undefined>()
-	readonly onDidChangeTreeData = this.onDidChangeTreeDataEmitter.event
-
-	constructor(
-		private readonly getFolders: () => readonly vscode.WorkspaceFolder[] | undefined = () =>
-			vscode.workspace.workspaceFolders,
-		private readonly findFiles: typeof vscode.workspace.findFiles = vscode.workspace.findFiles.bind(
-			vscode.workspace,
-		),
-	) {}
-
-	refresh(): void {
-		this.onDidChangeTreeDataEmitter.fire(undefined)
-	}
-
-	getTreeItem(element: vscode.Uri): vscode.TreeItem {
-		const item = new vscode.TreeItem(htmlAppLabel(element.fsPath), vscode.TreeItemCollapsibleState.None)
-		item.resourceUri = element
-		item.tooltip = element.fsPath
-		item.contextValue = "htmlApp"
-		item.iconPath = new vscode.ThemeIcon("globe")
-		item.command = {
-			command: OPEN_HTML_APP_COMMAND,
-			title: "Open HTML App",
-			arguments: [element],
-		}
-		return item
-	}
-
-	async getChildren(element?: vscode.Uri): Promise<vscode.Uri[]> {
-		if (element) {
-			return []
-		}
-		return findHtmlAppUris(this.getFolders() ?? [], this.findFiles)
-	}
-
-	dispose(): void {
-		this.onDidChangeTreeDataEmitter.dispose()
-	}
-}
-
-export function registerHtmlAppsExplorer(context: vscode.ExtensionContext): HtmlAppsProvider {
-	const provider = new HtmlAppsProvider()
-	const tree = vscode.window.createTreeView(HTML_APPS_VIEW_ID, {
-		treeDataProvider: provider,
-		showCollapseAll: false,
-	})
+export function registerHtmlAppsExplorer(
+	context: vscode.ExtensionContext,
+	post?: HtmlAppsPoster,
+	getFolders: () => readonly vscode.WorkspaceFolder[] | undefined = () => vscode.workspace.workspaceFolders,
+	findFiles: typeof vscode.workspace.findFiles = vscode.workspace.findFiles.bind(vscode.workspace),
+): { refresh: () => Promise<HtmlAppItem[]> } {
 	const watcher = vscode.workspace.createFileSystemWatcher("**/*.html")
-	const refresh = () => provider.refresh()
+	const refresh = async () => {
+		const htmlApps = await listHtmlApps(getFolders() ?? [], findFiles)
+		await post?.({ type: "htmlAppsUpdated", htmlApps })
+		return htmlApps
+	}
 	context.subscriptions.push(
-		provider,
-		tree,
 		watcher,
-		watcher.onDidCreate(refresh),
-		watcher.onDidDelete(refresh),
-		watcher.onDidChange(refresh),
-		vscode.workspace.onDidChangeWorkspaceFolders(refresh),
+		watcher.onDidCreate(() => void refresh()),
+		watcher.onDidDelete(() => void refresh()),
+		watcher.onDidChange(() => void refresh()),
+		vscode.workspace.onDidChangeWorkspaceFolders(() => void refresh()),
 		vscode.commands.registerCommand(OPEN_HTML_APP_COMMAND, (target: vscode.Uri | string) =>
 			openHtmlAppInEditor(target),
 		),
 	)
-	return provider
+	void refresh()
+	return { refresh }
 }

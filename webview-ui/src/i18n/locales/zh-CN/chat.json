@@ -562,6 +562,8 @@
 		"fork": "分叉对话(复制上下文)",
 		"resizeRail": "调节文件夹列表宽度",
 		"toggleFolder": "展开或折叠文件夹",
+		"htmlApps": "html",
+		"toggleHtmlApps": "展开或折叠 html 应用",
 		"toggleWorkspace": "展开或折叠工作区",
 		"forkWorkspace": "分叉工作区",
 		"purgeNonMainWorkspaces": "删除全部非主工作区（归档对话）",

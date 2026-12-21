@@ -163,16 +163,6 @@
 					"icon": "assets/icons/kilo.png",
 					"darkIcon": "assets/icons/kilo-dark.png"
 				}
-			],
-			"explorer": [
-				{
-					"id": "deeptask.htmlApps",
-					"name": "%views.htmlApps.name%",
-					"icon": "$(globe)",
-					"contextualTitle": "%views.htmlApps.name%",
-					"visibility": "visible",
-					"order": -100
-				}
 			]
 		},
 		"commands": [

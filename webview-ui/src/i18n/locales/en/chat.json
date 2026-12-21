@@ -553,6 +553,8 @@
 		"fork": "Fork conversation (copies the context)",
 		"resizeRail": "Resize folder list",
 		"toggleFolder": "Expand or collapse folder",
+		"htmlApps": "html",
+		"toggleHtmlApps": "Expand or collapse html apps",
 		"toggleWorkspace": "Expand or collapse workspace",
 		"forkWorkspace": "Fork workspace",
 		"purgeNonMainWorkspaces": "Delete all non-main workspaces (archive chats)",

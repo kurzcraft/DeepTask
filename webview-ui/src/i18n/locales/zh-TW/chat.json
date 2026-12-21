@@ -551,6 +551,8 @@
 		"fork": "分岔對話(複製上下文)",
 		"resizeRail": "調整資料夾列表寬度",
 		"toggleFolder": "展開或摺疊資料夾",
+		"htmlApps": "html",
+		"toggleHtmlApps": "展開或摺疊 html 應用",
 		"toggleWorkspace": "展開或摺疊工作區",
 		"forkWorkspace": "分岔工作區",
 		"purgeNonMainWorkspaces": "刪除全部非主工作區（封存對話）",

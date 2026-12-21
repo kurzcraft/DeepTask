@@ -2457,6 +2457,80 @@ describe("ChatView - Command Execution Status", () => {
 		)
 	})
 
+	it("sends typed text as askResponse after the shell has already exited", async () => {
+		const { getByTestId, queryByText } = renderChatView()
+		const executionId = "command-typed-after-exit"
+
+		mockPostMessage({
+			currentTaskItem: { id: "focused-task", number: 1, ts: Date.now() - 2000 },
+			clineMessages: [
+				{
+					type: "say",
+					say: "task",
+					ts: Date.now() - 2000,
+					text: "Initial task",
+				},
+				{
+					type: "ask",
+					ask: "command",
+					ts: Date.now() - 1000,
+					text: "python long_script.py",
+					partial: false,
+					isAnswered: true,
+				},
+			],
+		})
+
+		act(() => {
+			window.postMessage(
+				{
+					type: "commandExecutionStatus",
+					text: JSON.stringify({
+						executionId,
+						status: "started",
+						command: "python long_script.py",
+						taskId: "focused-task",
+					}),
+				},
+				"*",
+			)
+			window.postMessage(
+				{
+					type: "commandExecutionStatus",
+					text: JSON.stringify({ executionId, status: "exited", exitCode: 0 }),
+				},
+				"*",
+			)
+		})
+
+		await waitFor(() => {
+			expect(queryByText("chat:proceedWhileRunning.title")).not.toBeInTheDocument()
+		})
+
+		vi.mocked(vscode.postMessage).mockClear()
+
+		const chatTextArea = getByTestId("chat-textarea")
+		const input = chatTextArea.querySelector("input")! as HTMLInputElement
+
+		await act(async () => {
+			fireEvent.change(input, { target: { value: "now continue with the next step" } })
+			fireEvent.keyDown(input, { key: "Enter", code: "Enter" })
+		})
+
+		await waitFor(() => {
+			expect(vscode.postMessage).toHaveBeenCalledWith(
+				expect.objectContaining({
+					type: "askResponse",
+					askResponse: "messageResponse",
+					text: "now continue with the next step",
+				}),
+			)
+		})
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(
+			expect.objectContaining({ type: "terminalOperation", terminalOperation: "continue" }),
+		)
+	})
+
 	it("does not resurrect controls when an unanswered command_output ask is replayed after exit", async () => {
 		const { queryByText } = renderChatView()
 		const executionId = "command-replayed-after-exit"

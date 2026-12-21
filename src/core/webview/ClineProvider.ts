@@ -273,6 +273,11 @@ export class ClineProvider
 	private taskCreationCallback: (task: Task) => void
 	private taskEventListeners: WeakMap<Task, Array<() => void>> = new WeakMap()
 	private currentWorkspacePath: string | undefined
+	private htmlApps: Array<{ path: string; name: string; folderPath: string }> = []
+
+	public setHtmlApps(htmlApps: Array<{ path: string; name: string; folderPath: string }>): void {
+		this.htmlApps = htmlApps
+	}
 	private autoPurgeScheduler?: any // kilocode_change - (Any) Prevent circular import
 	private deviceAuthHandler?: DeviceAuthHandler // kilocode_change - Device auth handler
 	private runtimeSensor?: RuntimeSensor // kilocode_change: gray-panel runtime sensor
@@ -4763,6 +4768,7 @@ export class ClineProvider
 				}
 			})(),
 			appendSystemPrompt: stateValues.appendSystemPrompt, // kilocode_change: CLI append system prompt
+			htmlApps: this.htmlApps,
 		}
 	}
 

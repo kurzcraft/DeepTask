@@ -483,7 +483,10 @@ export async function activate(context: vscode.ExtensionContext) {
 	// kilocode_change end
 
 	registerCommands({ context, outputChannel, provider })
-	registerHtmlAppsExplorer(context)
+	registerHtmlAppsExplorer(context, async (message) => {
+		provider.setHtmlApps(message.htmlApps)
+		await provider.postMessageToWebview(message)
+	})
 
 	/**
 	 * We use the text document content provider API to show the left side for diff

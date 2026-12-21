@@ -4,11 +4,12 @@ import * as vscode from "vscode"
 import {
 	findHtmlAppUris,
 	htmlAppLabel,
-	HtmlAppsProvider,
-	OPEN_HTML_APP_COMMAND,
+	listHtmlApps,
 	openHtmlAppInEditor,
+	registerHtmlAppsExplorer,
 	rewriteHtmlAppResources,
 	sortHtmlAppUris,
+	toHtmlAppItems,
 } from "../htmlAppsExplorer"
 
 vi.mock("vscode", () => {
@@ -64,10 +65,18 @@ vi.mock("vscode", () => {
 		},
 		commands: {
 			executeCommand: vi.fn(),
+			registerCommand: vi.fn(() => ({ dispose: vi.fn() })),
 		},
 		workspace: {
 			findFiles: vi.fn(),
 			workspaceFolders: [],
+			createFileSystemWatcher: vi.fn(() => ({
+				onDidCreate: vi.fn(() => ({ dispose: vi.fn() })),
+				onDidDelete: vi.fn(() => ({ dispose: vi.fn() })),
+				onDidChange: vi.fn(() => ({ dispose: vi.fn() })),
+				dispose: vi.fn(),
+			})),
+			onDidChangeWorkspaceFolders: vi.fn(() => ({ dispose: vi.fn() })),
 		},
 	}
 })
@@ -77,8 +86,8 @@ describe("htmlAppsExplorer", () => {
 		vi.clearAllMocks()
 	})
 
-	it("labels an app by basename without the html suffix", () => {
-		expect(htmlAppLabel("/ws/apps/dashboard.html")).toBe("dashboard")
+	it("labels an app by the html filename", () => {
+		expect(htmlAppLabel("/ws/apps/dashboard.html")).toBe("dashboard.html")
 		expect(htmlAppLabel("/ws/apps/.html")).toBe(".html")
 	})
 
@@ -143,20 +152,19 @@ describe("htmlAppsExplorer", () => {
 		expect(rewritten).toContain('src="https://cdn.example/x.js"')
 	})
 
-	it("wires each tree item click to the open-html-app command", async () => {
-		const provider = new HtmlAppsProvider(
-			() => [{ uri: vscode.Uri.file("/ws"), name: "ws", index: 0 }],
-			vi.fn().mockResolvedValue([vscode.Uri.file("/ws/panel.html")]),
-		)
-		const children = await provider.getChildren()
-		expect(children).toHaveLength(1)
-		const item = provider.getTreeItem(children[0]!)
-		expect(item.label).toBe("panel")
-		expect(item.command).toEqual({
-			command: OPEN_HTML_APP_COMMAND,
-			title: "Open HTML App",
-			arguments: [children[0]],
+	it("posts html filenames with their parent folder path", async () => {
+		const post = vi.fn()
+		const findFiles = vi.fn().mockResolvedValue([vscode.Uri.file("/ws/panel.html")])
+		const context = { subscriptions: [] } as unknown as vscode.ExtensionContext
+		const folders = [{ uri: vscode.Uri.file("/ws"), name: "ws", index: 0 }]
+		const registered = registerHtmlAppsExplorer(context, post, () => folders, findFiles)
+		const apps = await registered.refresh()
+		expect(apps).toEqual([{ path: "/ws/panel.html", name: "panel.html", folderPath: "/ws" }])
+		expect(toHtmlAppItems([vscode.Uri.file("/ws/panel.html")], folders)).toEqual(apps)
+		expect(post).toHaveBeenCalledWith({
+			type: "htmlAppsUpdated",
+			htmlApps: [{ path: "/ws/panel.html", name: "panel.html", folderPath: "/ws" }],
 		})
-		provider.dispose()
+		expect(listHtmlApps).toBeTypeOf("function")
 	})
 })

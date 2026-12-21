@@ -67,6 +67,7 @@ import { experimentDefault } from "../../shared/experiments"
 import { Terminal } from "../../integrations/terminal/Terminal"
 import { TerminalRegistry } from "../../integrations/terminal/TerminalRegistry" // kilocode_change
 import { openFile } from "../../integrations/misc/open-file"
+import { openHtmlAppInEditor } from "../../activate/htmlAppsExplorer"
 import { openImage, saveImage } from "../../integrations/misc/image-handler"
 import { selectImages } from "../../integrations/misc/process-images"
 import { getTheme } from "../../integrations/theme/getTheme"
@@ -1711,7 +1712,7 @@ export const webviewMessageHandler = async (
 						break
 					}
 					// kilocode_change end
-					if (task.terminalProcess) {
+					if (isLiveTerminalSession(task)) {
 						task.clearStaleWebviewAskResponse()
 						task.messageQueueService.clear()
 						void task.handleTerminalOperation(
@@ -1923,7 +1924,7 @@ export const webviewMessageHandler = async (
 				const images = message.terminalOperationImages
 				const hasMessagePayload = !!(text?.trim() || images?.length)
 
-				if (task?.terminalProcess) {
+				if (task && isLiveTerminalSession(task)) {
 					await task.handleTerminalOperation(message.terminalOperation, text, images)
 				} else if (task && message.terminalOperation === "continue") {
 					task.clearStaleWebviewAskResponse()
@@ -2623,6 +2624,13 @@ export const webviewMessageHandler = async (
 		case "saveImage":
 			saveImage(message.dataUri!)
 			break
+		case "openHtmlApp": {
+			const htmlPath = message.text ?? ""
+			if (htmlPath) {
+				await openHtmlAppInEditor(htmlPath)
+			}
+			break
+		}
 		case "openFile":
 			let filePath: string = message.text!
 			if (!path.isAbsolute(filePath)) {
