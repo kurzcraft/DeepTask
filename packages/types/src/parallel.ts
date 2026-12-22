@@ -94,6 +94,8 @@ export const parallelConversationSchema = z.object({
 	workspacePath: z.string().optional(),
 	title: z.string().optional(),
 	sessionId: z.string().optional(),
+	/** Parent task id for nested subagents; survives session-map eviction. */
+	parentTaskId: z.string().optional(),
 	createdAt: z.number(),
 	lastActiveAt: z.number(),
 	archivedAt: z.number().optional(),

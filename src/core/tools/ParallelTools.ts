@@ -336,50 +336,79 @@ export class DispatchSubagentsTool extends BaseTool<"dispatch_subagents"> {
 				}
 			}
 			if (spawned[0]) {
-				// attachSubagentConversation is synchronous; do not wait 150ms —
-				// a fast child can settle and be evicted in that window, and the
-				// subsequent history fallback then opens an empty conversation.
-				// Skip the jump when the child already settled: focusing a
-				// disposed/evicted Task paints the empty subagent chat.
-				const firstStatus = manager.getSession(spawned[0].sessionId)?.info?.status
-				if (firstStatus !== "completed" && firstStatus !== "cancelled" && firstStatus !== "error") {
-					await jumpToSession(spawned[0].sessionId)
-				}
+				// Wait until the child is on clineStack and the rail row exists.
+				// Jumping immediately used to no-op: conversationForSession was
+				// still empty because registerSubagentConversation is async.
+				// Always jump after ready — a fast child can already be
+				// completed; skipping then leaves focus on the parent forever.
+				await spawned[0].ready.catch(() => undefined)
+				await jumpToSession(spawned[0].sessionId)
 			}
 
 			// Track per-subagent completion to auto-advance the focused view.
-			// Await the jump (not just `done`) so a fast child cannot activate
-			// the parent rail before focusTask restacks the live parent.
+			// Stay on a live sibling/descendant. Return to the outer parent only
+			// after every descendant is gone, or when this parent is aborting.
 			const settledCount = { done: 0 }
+			const jumpToNextLiveDescendantOrParent = async () => {
+				const nextRunning = spawned.find((candidate) => {
+					const info = manager.getSession(candidate.sessionId)?.info
+					return info?.status === "running"
+				})
+				if (nextRunning) {
+					await jumpToSession(nextRunning.sessionId)
+					return
+				}
+				const scanRoots = [task.taskId, ...spawned.map((s) => s.sessionId)]
+				let descendant: string | undefined
+				if (typeof manager.firstRunningDescendantSessionId === "function") {
+					for (const root of scanRoots) {
+						descendant = manager.firstRunningDescendantSessionId(root)
+						if (descendant) {
+							break
+						}
+					}
+				}
+				if (descendant) {
+					await jumpToSession(descendant)
+					return
+				}
+				// A sibling can still be working after its session status
+				// dropped off "running". Jumping to the parent then steals
+				// focus and aborts that child. Stay on a remaining spawned
+				// session until every `done` promise has settled.
+				if (settledCount.done < spawned.length) {
+					const leftover = spawned.find((candidate) => {
+						const info = manager.getSession(candidate.sessionId)?.info
+						return info?.status !== "completed" && info?.status !== "cancelled" && info?.status !== "error"
+					}) ?? spawned[spawned.length - 1]
+					if (leftover) {
+						await jumpToSession(leftover.sessionId)
+					}
+					return
+				}
+				if (
+					manager.isFocusOnDescendantOf?.(task.taskId) ||
+					spawned.some((s) => manager.isFocusOnDescendantOf?.(s.sessionId))
+				) {
+					return
+				}
+				try {
+					await provider.focusTask(task.taskId)
+					const parentConversation = manager.conversationForSession(task.taskId)
+					if (
+						parentConversation &&
+						manager.getActiveConversationId() !== parentConversation.id
+					) {
+						await manager.setActiveConversation(parentConversation.id)
+					}
+				} catch {
+					// best-effort
+				}
+			}
 			const completionWatchers = spawned.map((s) =>
 				s.done.finally(async () => {
 					settledCount.done += 1
-					if (settledCount.done < spawned.length) {
-						// Jump to the next still-running subagent.
-						const nextRunning = spawned.find((candidate) => {
-							const info = manager.getSession(candidate.sessionId)?.info
-							return info?.status === "running"
-						})
-						if (nextRunning) {
-							await jumpToSession(nextRunning.sessionId)
-						}
-					} else {
-						// All finished: jump back to the parent. Same order as
-						// jumpToSession — focus the live parent first so activating
-						// the rail row cannot paint an empty chat.
-						try {
-							await provider.focusTask(task.taskId)
-							const parentConversation = manager.conversationForSession(task.taskId)
-							if (
-								parentConversation &&
-								manager.getActiveConversationId() !== parentConversation.id
-							) {
-								await manager.setActiveConversation(parentConversation.id)
-							}
-						} catch {
-							// best-effort
-						}
-					}
+					await jumpToNextLiveDescendantOrParent()
 				}),
 			)
 			// kilocode_change end
@@ -389,14 +418,19 @@ export class DispatchSubagentsTool extends BaseTool<"dispatch_subagents"> {
 			// running, persist inbox results, and resume injects the final
 			// status instead of the interrupted placeholder.
 			const allSettled = Promise.allSettled(completionWatchers)
-			while ((await raceWithTimeout(allSettled, 500)) === "timeout") {
-				if (task.abort) {
-					// Leave children running. Resume waits on waitForChildrenOf
-					// and replaces the interrupted placeholder with inbox results.
-					return
+			manager.markWaitingForChildren?.(task.taskId)
+			try {
+				while ((await raceWithTimeout(allSettled, 500)) === "timeout") {
+					if (task.abort) {
+						// Leave children running. Resume waits on waitForChildrenOf
+						// and replaces the interrupted placeholder with inbox results.
+						return
+					}
 				}
+				await allSettled
+			} finally {
+				manager.clearWaitingForChildren?.(task.taskId)
 			}
-			await allSettled
 
 			const lines: string[] = []
 			if (failures.length > 0) {

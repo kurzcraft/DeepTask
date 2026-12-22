@@ -667,6 +667,32 @@ test("does not render an unbound live session as a duplicate row", () => {
 		expect(screen.queryByTestId("parallel-conversation-waiting")).not.toBeInTheDocument()
 	})
 
+	test("waiting nested parent matches a legacy root session on conversation.id", () => {
+		render(
+			<ParallelRail
+				sessions={[
+					makeSession({
+						sessionId: "task-nested",
+						taskId: "task-nested",
+						parentTaskId: "cv-1",
+						waitingForChildren: true,
+						label: "nested parent",
+					}),
+					makeSession({ parentTaskId: "task-nested" }),
+				]}
+				workspaces={[]}
+				folders={[makeFolder()]}
+				conversations={[makeConversation({ id: "cv-1", sessionId: "cv-1" })]}
+				onSelect={onSelect}
+			/>,
+		)
+		const parent = screen.getByTestId("parallel-rail-conversation")
+		expect(parent).toHaveAttribute("data-waiting", "true")
+		expect(parent).toHaveAttribute("data-running", "false")
+		expect(screen.getByTestId("parallel-conversation-waiting")).toBeInTheDocument()
+		expect(screen.queryByTestId("parallel-conversation-running")).not.toBeInTheDocument()
+	})
+
 	test("a live root with stale parentTaskId equal to conversation.id stays running, not waiting", () => {
 		render(
 			<ParallelRail
@@ -869,11 +895,10 @@ test("does not render an unbound live session as a duplicate row", () => {
 		expect(screen.queryByTestId("parallel-conversation-running")).not.toBeInTheDocument()
 	})
 
-	// kilocode_change start: a reopened task that is streaming again must show
-	// the running spinner even while a stale completedAt marker from its earlier
-	// green completion is still on the conversation (the reopen path clears it,
-	// but the rail must not depend on that write landing first).
-	test("shows the running spinner for a reopened conversation with a stale completedAt marker", () => {
+	// kilocode_change: occupancy used to keep a settled subagent spinning
+	// because the Task was still on clineStack. A green completedAt wins;
+	// reopen must clear completedAt before the spinner can return.
+	test("hides the running spinner when completedAt is set even if occupancy still says running", () => {
 		render(
 			<ParallelRail
 				sessions={[makeSession({ sessionId: "task-2", taskId: "task-2", status: "running" })]}
@@ -884,7 +909,7 @@ test("does not render an unbound live session as a duplicate row", () => {
 					makeConversation({
 						id: "cv-2",
 						sessionId: "task-2",
-						title: "Reopened chat",
+						title: "Finished chat",
 						lastActiveAt: 2,
 						completedAt: 1,
 					}),
@@ -893,9 +918,9 @@ test("does not render an unbound live session as a duplicate row", () => {
 				onSelect={onSelect}
 			/>,
 		)
-		const row = screen.getByText("Reopened chat").closest("[data-testid='parallel-rail-conversation']")
-		expect(row).toHaveAttribute("data-running", "true")
-		expect(screen.getByTestId("parallel-conversation-running")).toBeInTheDocument()
+		const row = screen.getByText("Finished chat").closest("[data-testid='parallel-rail-conversation']")
+		expect(row).toHaveAttribute("data-running", "false")
+		expect(screen.queryByTestId("parallel-conversation-running")).not.toBeInTheDocument()
 	})
 	// kilocode_change end
 

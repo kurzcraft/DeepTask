@@ -273,6 +273,25 @@ describe("ExtensionStateContext", () => {
 		expect(JSON.parse(screen.getByTestId("sound-enabled").textContent!)).toBe(true)
 	})
 
+	it("keeps scanned htmlApps when an incremental state post sends an empty list", () => {
+		const scanned = [
+			{
+				path: "/media/kurz/aleber/RSI/self-wake-test.html",
+				name: "self-wake-test.html",
+				folderPath: "/media/kurz/aleber/RSI",
+			},
+		]
+		const previous = {
+			apiConfiguration: { apiProvider: "anthropic" } as ProviderSettings,
+			htmlApps: scanned,
+		} as unknown as ExtensionState
+		const merged = mergeExtensionState(previous, {
+			apiConfiguration: { apiProvider: "anthropic" },
+			htmlApps: [],
+		} as unknown as ExtensionState)
+		expect(merged.htmlApps).toEqual(scanned)
+	})
+
 	it("drops the previous transcript when task identity changes without clineMessages", () => {
 		render(
 			<ExtensionStateContextProvider>

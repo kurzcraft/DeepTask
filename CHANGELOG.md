@@ -1,5 +1,22 @@
 # Deeptask
 
+## 9.5.7
+
+### Patch Changes
+
+- Any parent blocked on `dispatch_subagents` (including nested parents) now marks `waitingForChildren` as soon as the wait loop starts, not only on resume `waitForChildrenOf`. The left-rail row uses the yellow waiting pulse instead of the blue running spinner, and the marker is cleared when children settle or the wait ends. Broadcast keeps a waiting parent from being rewritten to `completed`, and the rail matches a nested parent even when the live session is a legacy `parentTaskId === conversation.id` row.
+- Composer send, Cancel, and Resume/yes-no asks from a focused subagent (or any parallel conversation) pin `targetSessionId` so the host focuses that Task instead of the stack-top parent. `cancelTask` also focuses the target session before aborting.
+- Child settlement no longer `focusTask`s the parent while a descendant is still running or has an unanswered ask. Auto-jump stays on that descendant; it returns to the outer parent only after every descendant is gone (or the parent is aborting). Sticky focus applies only while the focused descendant is still live.
+- After spawn re-keys `sa-` → `child.taskId`, `getSession(sa-)` still resolves via `sessionAliases` so auto-jump does not treat a live child as missing/settled.
+- In-process subagent `followup` asks wait for the user instead of auto-answering "Proceed with your best judgment." That auto-answer settled `runPromise` and jumped the outer parent while the grandchild still needed the rail.
+- Auto-jump and live-parent settlement treat an unanswered descendant ask as live. Focus stays on that grandchild instead of returning to the outer parent.
+- `execute_command` no longer returns a finished tool result while the shell is still running. That early "still running" reply let the model start another tool (search) and overwrite the eventual package/install output.
+- First auto-jump after `dispatch_subagents` waits for `spawn.ready` (child on `clineStack` and rail conversation registered). Jumping before that no-oped and left focus on the parent. After ready, the jump always fires even if the child already completed — skipping a settled first child also left focus on the parent.
+- Nested descendant scan walks `parentTaskId` from the conversation table when the middle session is gone, so a settled L1 cannot steal the rail from a still-live grandchild. Dispatch auto-jump also scans spawned child session ids, not only the outer parent, so a completed L1 still jumps to its live grandchild.
+- A conversation row without a live session is not live. Occupancy leftover on `clineStack` after a green `completedAt` must not resurrect the rail spinner or block auto-jump back to the parent.
+- Auto-jump must not return to the parent until every spawned `done` promise has settled. A sibling whose session status already left `running` was still working; focusing the parent aborted it.
+- Nested dispatch must not flash the outer parent: skip `postStateToWebview` while registering a child, and skip parent-focus while the nested dispatcher is still `waitingForChildren`.
+
 ## 9.5.6
 
 ### Patch Changes

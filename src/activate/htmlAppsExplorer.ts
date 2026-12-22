@@ -90,8 +90,8 @@ export async function openHtmlAppInEditor(
 	const url = uri.with({ scheme: "file" }).toString()
 	try {
 		await executeCommand("simpleBrowser.api.open", url, {
-			viewColumn: vscode.ViewColumn.Active,
-			preserveFocus: false,
+			viewColumn: vscode.ViewColumn.Beside,
+			preserveFocus: true,
 		})
 		return
 	} catch {
@@ -114,13 +114,13 @@ export async function openHtmlAppWebview(
 	const key = htmlAppPanelKey(uri)
 	const existing = openHtmlAppPanels.get(key)
 	if (existing) {
-		existing.reveal(vscode.ViewColumn.Active, false)
+		existing.reveal(vscode.ViewColumn.Beside, true)
 		return
 	}
 	const panel = createWebviewPanel(
 		"deeptask.htmlApp",
 		htmlAppLabel(uri.fsPath),
-		{ viewColumn: vscode.ViewColumn.Active, preserveFocus: false },
+		{ viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
 		{
 			enableScripts: true,
 			retainContextWhenHidden: true,

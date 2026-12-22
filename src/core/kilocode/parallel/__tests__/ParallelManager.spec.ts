@@ -911,6 +911,11 @@ describe("ParallelManager conversations", () => {
 		expect(spawned.sessionId).toBe("child-task")
 		// info.sessionId must match the public key (rail rows + focus chain).
 		expect(manager.getSession("child-task")?.info.sessionId).toBe("child-task")
+		const aliases = (manager as unknown as { sessionAliases: Map<string, string> }).sessionAliases
+		expect([...aliases.values()]).toEqual(["child-task"])
+		const saKey = [...aliases.keys()][0]
+		expect(saKey).toMatch(/^sa-/)
+		expect(manager.getSession(saKey)?.info.sessionId).toBe("child-task")
 		// The map holds exactly one entry, keyed by the public taskId.
 		const sessionsMap = (manager as unknown as { sessions: Map<string, unknown> }).sessions
 		expect([...sessionsMap.keys()]).toEqual(["child-task"])
@@ -921,6 +926,43 @@ describe("ParallelManager conversations", () => {
 		const last = posted.at(-1)
 		expect(last?.type).toBe("parallelSessionMessage")
 		expect(last?.parallelSessionId).toBe("child-task")
+		createSpy.mockRestore()
+	})
+
+	test("spawn.ready waits until the child is stacked and the rail conversation exists", async () => {
+		const { manager } = setup()
+		await manager.registerMainFolder("/repo")
+		let releaseStack: (() => void) | undefined
+		const stacked = new Promise<void>((resolve) => {
+			releaseStack = resolve
+		})
+		;(manager as unknown as { provider: { addBackgroundClineToStack: (task: Task) => Promise<void> } }).provider
+			.addBackgroundClineToStack = () => stacked
+		const createSpy = vi.spyOn(Task, "create").mockImplementation((options) => {
+			const subagent = (options as { subagent?: { sessionId: string } }).subagent
+			return [{ taskId: "child-ready", subagent } as Task, Promise.resolve()]
+		})
+		const parent = {
+			taskId: "parent-ready",
+			cwd: "/repo",
+			apiConfiguration: { apiProvider: "openai" },
+			enableCheckpoints: false,
+			diffEnabled: false,
+			checkpointTimeout: 42,
+			subagent: undefined,
+		} as unknown as Task
+
+		const spawned = manager.spawn(parent, { label: "ready", task: "wait for stack" })
+		let readySettled = false
+		void spawned.ready.then(() => {
+			readySettled = true
+		})
+		await Promise.resolve()
+		expect(readySettled).toBe(false)
+		releaseStack?.()
+		await spawned.ready
+		expect(readySettled).toBe(true)
+		expect(manager.conversationForSession("child-ready")?.sessionId).toBe("child-ready")
 		createSpy.mockRestore()
 	})
 	// kilocode_change end
@@ -1209,6 +1251,36 @@ describe("ParallelManager conversations", () => {
 		createSpy.mockRestore()
 	})
 
+	test("markWaitingForChildren broadcasts waiting even without waitForChildrenOf", async () => {
+		const { manager, posted } = setup()
+		;(manager as any).sessions.set("parent-task", {
+			info: {
+				sessionId: "parent-task",
+				taskId: "parent-task",
+				parentTaskId: "parent-task",
+				label: "parent",
+				task: "parent",
+				status: "running",
+				startedAt: 1,
+			},
+			messages: [],
+		})
+		manager.markWaitingForChildren("parent-task")
+		expect((manager as any).waitingParentTaskIds.has("parent-task")).toBe(true)
+		await vi.waitFor(() => {
+			const message = posted.filter((item) => item.type === "parallelSessionsUpdated").at(-1)
+			const parentSession = message?.parallelSessions?.find((session) => session.taskId === "parent-task")
+			expect(parentSession?.waitingForChildren).toBe(true)
+		})
+		manager.clearWaitingForChildren("parent-task")
+		expect((manager as any).waitingParentTaskIds.has("parent-task")).toBe(false)
+		await vi.waitFor(() => {
+			const message = posted.filter((item) => item.type === "parallelSessionsUpdated").at(-1)
+			const parentSession = message?.parallelSessions?.find((session) => session.taskId === "parent-task")
+			expect(parentSession?.waitingForChildren).toBe(false)
+		})
+	})
+
 	test("parent abort still persists the child inbox after waitForChildrenOf", async () => {
 		const { manager } = setup()
 		const os = await import("node:os")
@@ -1427,5 +1499,324 @@ describe("ParallelManager live parent settlement push", () => {
 		expect(focusTask).toHaveBeenCalledWith("parent-task")
 		expect(say).toHaveBeenCalledTimes(1)
 		expect(say).toHaveBeenCalledWith("subtask_result", "child finished work")
+	})
+
+	test("does not focus parent while a grandchild is still running", async () => {
+		const say = vi.fn().mockResolvedValue(undefined)
+		const focusTask = vi.fn().mockResolvedValue(undefined)
+		const parent = {
+			taskId: "parent-task",
+			clineMessages: [],
+			say,
+		}
+		const provider = {
+			context: { globalState: makeStorage(new Map()) },
+			postMessageToWebview: async () => undefined,
+			focusTask,
+			getCurrentTask: () => parent,
+		} as unknown as ConstructorParameters<typeof ParallelManager>[0]
+		const manager = new ParallelManager(provider, new WorkspaceRegistry(makeStorage(new Map()) as never))
+		;(manager as any).sessions.set("child-task", {
+			info: {
+				sessionId: "child-task",
+				taskId: "child-task",
+				parentTaskId: "parent-task",
+				label: "child",
+				task: "child",
+				status: "completed",
+				createdAt: Date.now(),
+			},
+		})
+		;(manager as any).sessions.set("grandchild-task", {
+			info: {
+				sessionId: "grandchild-task",
+				taskId: "grandchild-task",
+				parentTaskId: "child-task",
+				label: "grandchild",
+				task: "grandchild",
+				status: "running",
+				createdAt: Date.now(),
+			},
+		})
+
+		await manager.notifyLiveParentOfChildSettlement("child-task", "parent-task", "child finished work")
+
+		expect(focusTask).not.toHaveBeenCalled()
+		expect(say).toHaveBeenCalledWith("subtask_result", "child finished work")
+	})
+
+	test("does not focus parent while the nested dispatcher is waiting for children", async () => {
+		const say = vi.fn().mockResolvedValue(undefined)
+		const focusTask = vi.fn().mockResolvedValue(undefined)
+		const parent = {
+			taskId: "parent-task",
+			clineMessages: [],
+			say,
+		}
+		const provider = {
+			context: { globalState: makeStorage(new Map()) },
+			postMessageToWebview: async () => undefined,
+			focusTask,
+			getCurrentTask: () => parent,
+		} as unknown as ConstructorParameters<typeof ParallelManager>[0]
+		const manager = new ParallelManager(provider, new WorkspaceRegistry(makeStorage(new Map()) as never))
+		manager.markWaitingForChildren("parent-task")
+		;(manager as any).sessions.set("child-task", {
+			info: {
+				sessionId: "child-task",
+				taskId: "child-task",
+				parentTaskId: "parent-task",
+				label: "child",
+				task: "child",
+				status: "completed",
+				createdAt: Date.now(),
+			},
+		})
+
+		await manager.notifyLiveParentOfChildSettlement("child-task", "parent-task", "child finished work")
+
+		expect(focusTask).not.toHaveBeenCalled()
+	})
+
+	test("does not focus parent while a grandchild has an unanswered followup", async () => {
+		const say = vi.fn().mockResolvedValue(undefined)
+		const focusTask = vi.fn().mockResolvedValue(undefined)
+		const parent = {
+			taskId: "parent-task",
+			clineMessages: [],
+			say,
+		}
+		const provider = {
+			context: { globalState: makeStorage(new Map()) },
+			postMessageToWebview: async () => undefined,
+			focusTask,
+			getCurrentTask: () => parent,
+		} as unknown as ConstructorParameters<typeof ParallelManager>[0]
+		const manager = new ParallelManager(provider, new WorkspaceRegistry(makeStorage(new Map()) as never))
+		;(manager as any).sessions.set("child-task", {
+			info: {
+				sessionId: "child-task",
+				taskId: "child-task",
+				parentTaskId: "parent-task",
+				label: "child",
+				task: "child",
+				status: "completed",
+				createdAt: Date.now(),
+			},
+		})
+		;(manager as any).sessions.set("grandchild-task", {
+			info: {
+				sessionId: "grandchild-task",
+				taskId: "grandchild-task",
+				parentTaskId: "child-task",
+				label: "grandchild",
+				task: "grandchild",
+				status: "completed",
+				createdAt: Date.now(),
+			},
+			messages: [{ type: "ask", ask: "followup", text: "stay?", isAnswered: false }],
+		})
+
+		await manager.notifyLiveParentOfChildSettlement("child-task", "parent-task", "child finished work")
+
+		expect(focusTask).not.toHaveBeenCalled()
+		expect(manager.firstRunningDescendantSessionId("parent-task")).toBe("grandchild-task")
+	})
+
+	test("walks parentTaskId from conversations after the middle session is gone", async () => {
+		const say = vi.fn().mockResolvedValue(undefined)
+		const focusTask = vi.fn().mockResolvedValue(undefined)
+		const parent = {
+			taskId: "parent-task",
+			clineMessages: [],
+			say,
+		}
+		const provider = {
+			context: { globalState: makeStorage(new Map()) },
+			postMessageToWebview: async () => undefined,
+			focusTask,
+			getCurrentTask: () => parent,
+		} as unknown as ConstructorParameters<typeof ParallelManager>[0]
+		const manager = new ParallelManager(provider, new WorkspaceRegistry(makeStorage(new Map()) as never))
+		;(manager as any).conversations = [
+			{
+				id: "cv-child",
+				folderPath: "/repo",
+				sessionId: "child-task",
+				parentTaskId: "parent-task",
+				createdAt: Date.now(),
+				lastActiveAt: Date.now(),
+			},
+			{
+				id: "cv-grand",
+				folderPath: "/repo",
+				sessionId: "grandchild-task",
+				parentTaskId: "child-task",
+				createdAt: Date.now(),
+				lastActiveAt: Date.now(),
+			},
+		]
+		;(manager as any).sessions.set("grandchild-task", {
+			info: {
+				sessionId: "grandchild-task",
+				taskId: "grandchild-task",
+				parentTaskId: "child-task",
+				label: "grandchild",
+				task: "grandchild",
+				status: "running",
+				createdAt: Date.now(),
+			},
+			messages: [{ type: "ask", ask: "followup", text: "stay?", isAnswered: false }],
+		})
+
+		expect(manager.firstRunningDescendantSessionId("parent-task")).toBe("grandchild-task")
+		await manager.notifyLiveParentOfChildSettlement("child-task", "parent-task", "child finished work")
+		expect(focusTask).not.toHaveBeenCalled()
+	})
+
+	test("does not treat a conversation-only descendant as live after every session settled", async () => {
+		const say = vi.fn().mockResolvedValue(undefined)
+		const focusTask = vi.fn().mockResolvedValue(undefined)
+		const parent = {
+			taskId: "parent-task",
+			clineMessages: [],
+			say,
+		}
+		const provider = {
+			context: { globalState: makeStorage(new Map()) },
+			postMessageToWebview: async () => undefined,
+			focusTask,
+			getCurrentTask: () => parent,
+		} as unknown as ConstructorParameters<typeof ParallelManager>[0]
+		const manager = new ParallelManager(provider, new WorkspaceRegistry(makeStorage(new Map()) as never))
+		;(manager as any).conversations = [
+			{
+				id: "cv-child",
+				folderPath: "/repo",
+				sessionId: "child-task",
+				parentTaskId: "parent-task",
+				createdAt: Date.now(),
+				lastActiveAt: Date.now(),
+			},
+			{
+				id: "cv-grand",
+				folderPath: "/repo",
+				sessionId: "grandchild-task",
+				parentTaskId: "child-task",
+				createdAt: Date.now(),
+				lastActiveAt: Date.now(),
+			},
+		]
+		;(manager as any).sessions.set("child-task", {
+			info: {
+				sessionId: "child-task",
+				taskId: "child-task",
+				parentTaskId: "parent-task",
+				label: "child",
+				task: "child",
+				status: "completed",
+				createdAt: Date.now(),
+			},
+		})
+
+		expect(manager.firstRunningDescendantSessionId("parent-task")).toBeUndefined()
+		await manager.notifyLiveParentOfChildSettlement("child-task", "parent-task", "child finished work")
+		expect(focusTask).toHaveBeenCalledWith("parent-task")
+	})
+
+	test("does not focus parent when the rail is already on a live descendant", async () => {
+		const say = vi.fn().mockResolvedValue(undefined)
+		const focusTask = vi.fn().mockResolvedValue(undefined)
+		const parent = {
+			taskId: "parent-task",
+			clineMessages: [],
+			say,
+		}
+		const provider = {
+			context: { globalState: makeStorage(new Map()) },
+			postMessageToWebview: async () => undefined,
+			focusTask,
+			getCurrentTask: () => parent,
+		} as unknown as ConstructorParameters<typeof ParallelManager>[0]
+		const manager = new ParallelManager(provider, new WorkspaceRegistry(makeStorage(new Map()) as never))
+		;(manager as any).sessions.set("child-task", {
+			info: {
+				sessionId: "child-task",
+				taskId: "child-task",
+				parentTaskId: "parent-task",
+				label: "child",
+				task: "child",
+				status: "completed",
+				createdAt: Date.now(),
+			},
+		})
+		;(manager as any).sessions.set("grandchild-task", {
+			info: {
+				sessionId: "grandchild-task",
+				taskId: "grandchild-task",
+				parentTaskId: "child-task",
+				label: "grandchild",
+				task: "grandchild",
+				status: "running",
+				createdAt: Date.now(),
+			},
+		})
+		;(manager as any).conversations = [
+			{ id: "cv-grandchild", sessionId: "grandchild-task" },
+		]
+		;(manager as any).activeConversationId = "cv-grandchild"
+
+		await manager.notifyLiveParentOfChildSettlement("child-task", "parent-task", "child finished work")
+
+		expect(focusTask).not.toHaveBeenCalled()
+		expect(manager.isFocusOnDescendantOf("parent-task")).toBe(true)
+	})
+
+	test("focuses parent when the rail is on a completed descendant", async () => {
+		const say = vi.fn().mockResolvedValue(undefined)
+		const focusTask = vi.fn().mockResolvedValue(undefined)
+		const parent = {
+			taskId: "parent-task",
+			clineMessages: [],
+			say,
+		}
+		const provider = {
+			context: { globalState: makeStorage(new Map()) },
+			postMessageToWebview: async () => undefined,
+			focusTask,
+			getCurrentTask: () => parent,
+		} as unknown as ConstructorParameters<typeof ParallelManager>[0]
+		const manager = new ParallelManager(provider, new WorkspaceRegistry(makeStorage(new Map()) as never))
+		;(manager as any).sessions.set("child-task", {
+			info: {
+				sessionId: "child-task",
+				taskId: "child-task",
+				parentTaskId: "parent-task",
+				label: "child",
+				task: "child",
+				status: "completed",
+				createdAt: Date.now(),
+			},
+		})
+		;(manager as any).sessions.set("grandchild-task", {
+			info: {
+				sessionId: "grandchild-task",
+				taskId: "grandchild-task",
+				parentTaskId: "child-task",
+				label: "grandchild",
+				task: "grandchild",
+				status: "completed",
+				createdAt: Date.now(),
+			},
+		})
+		;(manager as any).conversations = [
+			{ id: "cv-grandchild", sessionId: "grandchild-task" },
+		]
+		;(manager as any).activeConversationId = "cv-grandchild"
+
+		await manager.notifyLiveParentOfChildSettlement("child-task", "parent-task", "child finished work")
+
+		expect(focusTask).toHaveBeenCalledWith("parent-task")
+		expect(manager.isFocusOnDescendantOf("parent-task")).toBe(false)
 	})
 })

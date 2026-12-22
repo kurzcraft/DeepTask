@@ -302,7 +302,7 @@ function subagentAutoApprovalState<T extends object | undefined>(state: T): T {
 		alwaysAllowProviderProfileSwitch: true,
 		alwaysAllowSubtasks: true,
 		alwaysAllowExecute: true,
-		alwaysAllowFollowupQuestions: true,
+		alwaysAllowFollowupQuestions: false,
 	} as T
 }
 // kilocode_change end
@@ -2461,8 +2461,10 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const approval = await checkAutoApproval({ state: effectiveState, ask: type, text, isProtected })
 		if (this.subagent && approval.decision === "ask" && !isResumeAsk) {
 			if (type === "followup") {
-				// No user will answer a subagent's follow-up; proceed autonomously.
-				this.handleWebviewAskResponse("messageResponse", "Proceed with your best judgment.", undefined)
+				// In-process subagents share the rail; a follow-up must wait
+				// for the user. Auto-answering here settles runPromise and
+				// auto-jumps the outer parent while the grandchild is still
+				// supposed to occupy the chat.
 			} else {
 				this.approveAsk()
 			}

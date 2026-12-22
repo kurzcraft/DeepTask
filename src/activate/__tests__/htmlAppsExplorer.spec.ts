@@ -124,8 +124,8 @@ describe("htmlAppsExplorer", () => {
 		const uri = vscode.Uri.file("/ws/app.html")
 		await openHtmlAppInEditor(uri, executeCommand as typeof vscode.commands.executeCommand)
 		expect(executeCommand).toHaveBeenCalledWith("simpleBrowser.api.open", "file:///ws/app.html", {
-			viewColumn: vscode.ViewColumn.Active,
-			preserveFocus: false,
+			viewColumn: vscode.ViewColumn.Beside,
+			preserveFocus: true,
 		})
 	})
 

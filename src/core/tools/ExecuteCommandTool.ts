@@ -641,16 +641,12 @@ export async function executeCommandInTerminal(
 		}
 
 		return [false, `Command executed in terminal ${workingDirInfo}. ${exitStatus}\nOutput:\n${result}`]
-	} else {
-		return [
-			false,
-			[
-				`Command is still running in terminal ${workingDir ? ` from '${workingDir.toPosix()}'` : ""}.`,
-				result.length > 0 ? `Here's the output so far:\n${result}\n` : "\n",
-				"You will be updated on the terminal status and new output in the future.",
-			].join("\n"),
-		]
 	}
+
+	task.processQueuedMessages?.()
+	result += "<VSCE exit code was not reported; terminal output completed.>"
+	const workingDirInfo = ` within working directory '${terminal.getCurrentWorkingDirectory().toPosix()}'`
+	return [false, `Command executed in terminal ${workingDirInfo}. Exit code: <unavailable>\nOutput:\n${result}`]
 }
 
 // kilocode_change start

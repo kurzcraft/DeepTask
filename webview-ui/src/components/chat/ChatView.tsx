@@ -449,6 +449,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	const lastMessageTsForOwnerRef = useRef<number | undefined>(undefined)
 	const transcriptOwnerTaskIdRef = useRef<string | undefined>(undefined)
 	currentTaskItemIdRef.current = currentTaskItem?.id
+	const focusedTaskTargetId = () =>
+		currentTaskItemIdRef.current ?? conversationIdRef.current ?? parallelActiveConversationId
 	const applyCommandExecutionStatus = (event: CommandExecutionStatus) => {
 		const { executionId, status } = event
 		if (status === "started") {
@@ -1777,6 +1779,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							text,
 							images,
 							askTs: currentAskTsRef.current,
+							targetSessionId: focusedTaskTargetId(),
 						})
 					} else {
 						vscode.postMessage({
@@ -1799,6 +1802,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							text,
 							images,
 							askTs: currentAskTsRef.current,
+							targetSessionId: focusedTaskTargetId(),
 						})
 						setInputValue("")
 						setSelectedImages([])
@@ -1863,6 +1867,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 									text,
 									images,
 									askTs: currentAskTsRef.current,
+									targetSessionId: focusedTaskTargetId(),
 								})
 							}
 							// kilocode_change end
@@ -1883,6 +1888,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 								text,
 								images,
 								askTs: currentAskTsRef.current,
+								targetSessionId: focusedTaskTargetId(),
 							})
 							break
 						// There is no other case that a textfield should be enabled.
@@ -1895,6 +1901,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						text,
 						images,
 						askTs: currentAskTsRef.current,
+						targetSessionId: focusedTaskTargetId(),
 					})
 				}
 
@@ -1999,6 +2006,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							text: trimmedInput,
 							images: images,
 							askTs: currentAskTsRef.current,
+							targetSessionId: focusedTaskTargetId(),
 						})
 						// Clear input state after sending
 						setInputValue("")
@@ -2008,6 +2016,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							type: "askResponse",
 							askResponse: "yesButtonClicked",
 							askTs: currentAskTsRef.current,
+							targetSessionId: focusedTaskTargetId(),
 						})
 					}
 					break
@@ -2025,6 +2034,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							text: trimmedInput,
 							images: images,
 							askTs: currentAskTsRef.current,
+							targetSessionId: focusedTaskTargetId(),
 						})
 						// Clear input state after sending
 						setInputValue("")
@@ -2034,6 +2044,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							type: "askResponse",
 							askResponse: "yesButtonClicked",
 							askTs: currentAskTsRef.current,
+							targetSessionId: focusedTaskTargetId(),
 						})
 					}
 					break
@@ -2063,6 +2074,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 								text: trimmedInput,
 								images: images,
 								askTs: currentAskTsRef.current,
+								targetSessionId: focusedTaskTargetId(),
 							})
 							// kilocode_change end
 							// Clear input state after sending
@@ -2073,6 +2085,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 								type: "askResponse",
 								askResponse: "yesButtonClicked",
 								askTs: currentAskTsRef.current,
+								targetSessionId: focusedTaskTargetId(),
 							})
 						}
 					}
@@ -2103,6 +2116,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 								text: trimmedInput,
 								images,
 								askTs: currentAskTsRef.current,
+								targetSessionId: focusedTaskTargetId(),
 							})
 						}
 						setInputValue("")
@@ -2114,6 +2128,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							type: "askResponse",
 							askResponse: "yesButtonClicked",
 							askTs: currentAskTsRef.current,
+							targetSessionId: focusedTaskTargetId(),
 						})
 					}
 					// kilocode_change end
@@ -2160,7 +2175,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				// path left the task occupied after the terminal stopped, making the Cancel
 				// button appear clickable while every subsequent click was ignored.
 				vscode.postMessage({ type: "terminalOperation", terminalOperation: "abort" })
-				vscode.postMessage({ type: "cancelTask" })
+				vscode.postMessage({ type: "cancelTask", targetSessionId: focusedTaskTargetId() })
 				setDidClickCancel(true)
 				cancelSettledThisConversationRef.current = true
 				armDeadLetterWatchdog(true)
@@ -2168,7 +2183,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			}
 
 			if (isStreaming || isActivelyRunning === true || activeCommandCount > 0 || didClickCancel) {
-				vscode.postMessage({ type: "cancelTask" })
+				vscode.postMessage({ type: "cancelTask", targetSessionId: focusedTaskTargetId() })
 				setDidClickCancel(true)
 				cancelSettledThisConversationRef.current = true
 				// kilocode_change: cancel-click dead-letter guard. If the host never
@@ -2197,6 +2212,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							text: trimmedInput,
 							images: images,
 							askTs: currentAskTsRef.current,
+							targetSessionId: focusedTaskTargetId(),
 						})
 						// Clear input state after sending
 						setInputValue("")
@@ -2207,6 +2223,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							type: "askResponse",
 							askResponse: "noButtonClicked",
 							askTs: currentAskTsRef.current,
+							targetSessionId: focusedTaskTargetId(),
 						})
 					}
 					break
@@ -2228,7 +2245,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	const handleWatchdogCancel = useCallback(() => {
 		// Keep the watchdog path task-level and idempotent so a stale command ask
 		// cannot swallow the user's explicit cancellation.
-		vscode.postMessage({ type: "cancelTask" })
+		vscode.postMessage({ type: "cancelTask", targetSessionId: focusedTaskTargetId() })
 		setDidClickCancel(true)
 		cancelSettledThisConversationRef.current = true
 		// Keep sendingDisabled true so the composer stays consistent with a
@@ -2957,7 +2974,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	const handleBatchFileResponse = useCallback((response: { [key: string]: boolean }) => {
 		// Handle batch file response, e.g., for file uploads
-		vscode.postMessage({ type: "askResponse", askResponse: "objectResponse", text: JSON.stringify(response) })
+		vscode.postMessage({
+			type: "askResponse",
+			askResponse: "objectResponse",
+			text: JSON.stringify(response),
+			targetSessionId: focusedTaskTargetId(),
+		})
 	}, [])
 
 	const itemContent = useCallback(

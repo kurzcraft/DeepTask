@@ -2735,6 +2735,17 @@ export const webviewMessageHandler = async (
 		}
 		case "cancelTask":
 			{
+				if (message.targetSessionId) {
+					try {
+						await provider.focusTask(message.targetSessionId)
+					} catch (error) {
+						provider.log(
+							`[cancelTask] Failed to focus ${message.targetSessionId}: ${
+								error instanceof Error ? error.message : String(error)
+							}`,
+						)
+					}
+				}
 				const focused =
 					provider.getFocusedChatTask?.() ?? provider.getCurrentTask?.()
 				provider.clearPendingCancelledTaskContinuation?.(focused?.taskId)

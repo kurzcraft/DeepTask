@@ -357,6 +357,9 @@ export const mergeExtensionState = (
 	const customModePrompts = { ...prevCustomModePrompts, ...newCustomModePrompts }
 	const experiments = { ...prevExperiments, ...newExperiments }
 	const rest = { ...prevRest, ...newRest }
+	const incomingHtmlApps = Array.isArray((newRest as WebviewState).htmlApps)
+		? ((newRest as WebviewState).htmlApps ?? [])
+		: []
 	const prevTaskItem = (prevRest as ExtensionState).currentTaskItem
 	const prevTaskId = prevTaskItem?.id
 	const boundPageTaskId = (newRest as { transcriptPageTaskId?: string }).transcriptPageTaskId
@@ -399,7 +402,7 @@ export const mergeExtensionState = (
 		customModePrompts,
 		customSupportPrompts,
 		experiments,
-		htmlApps: (newRest as WebviewState).htmlApps ?? prevHtmlApps ?? [],
+		htmlApps: incomingHtmlApps.length > 0 ? incomingHtmlApps : (prevHtmlApps ?? []),
 	} as WebviewState
 }
 

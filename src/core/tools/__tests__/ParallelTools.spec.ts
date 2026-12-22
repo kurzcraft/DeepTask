@@ -151,7 +151,11 @@ describe("DispatchSubagentsTool", () => {
 		provider.customModesManager = { getCustomModes: vi.fn(async () => []) }
 		provider.parallelManager = {
 			folderPathForPath: (cwd: string) => cwd,
-			spawn: vi.fn(() => ({ sessionId: "sa-inherit", done: Promise.resolve() })),
+			spawn: vi.fn(() => ({
+				sessionId: "sa-inherit",
+				done: Promise.resolve(),
+				ready: Promise.resolve(),
+			})),
 			getSession: () => ({
 				info: {
 					label: "subagent-1",
@@ -239,7 +243,11 @@ describe("DispatchSubagentsTool", () => {
 		const provider = makeDispatchProvider()
 		provider.parallelManager = {
 			folderPathForPath: (cwd: string) => cwd,
-			spawn: vi.fn(() => ({ sessionId: "sa-grandchild", done: Promise.resolve() })),
+			spawn: vi.fn(() => ({
+				sessionId: "sa-grandchild",
+				done: Promise.resolve(),
+				ready: Promise.resolve(),
+			})),
 			getSession: () => ({
 				info: {
 					label: "grandchild",
@@ -277,7 +285,7 @@ describe("DispatchSubagentsTool", () => {
 		})
 		provider.parallelManager = {
 			folderPathForPath: (cwd: string) => cwd,
-			spawn: vi.fn(() => ({ sessionId: "child-1", done })),
+			spawn: vi.fn(() => ({ sessionId: "child-1", done, ready: Promise.resolve() })),
 			getSession: () => ({
 				info: { label: "reader", status, result: "ok" },
 			}),
@@ -311,7 +319,7 @@ describe("DispatchSubagentsTool", () => {
 		])
 	})
 
-	test("auto-jump skips a settled child so it cannot paint an empty chat", async () => {
+	test("first auto-jump still focuses a child that already completed after ready", async () => {
 		const callbacks = makeCallbacks()
 		const order: string[] = []
 		const provider = makeDispatchProvider()
@@ -320,7 +328,11 @@ describe("DispatchSubagentsTool", () => {
 		})
 		provider.parallelManager = {
 			folderPathForPath: (cwd: string) => cwd,
-			spawn: vi.fn(() => ({ sessionId: "child-1", done: Promise.resolve() })),
+			spawn: vi.fn(() => ({
+				sessionId: "child-1",
+				done: Promise.resolve(),
+				ready: Promise.resolve(),
+			})),
 			getSession: () => ({
 				info: { label: "reader", status: "completed", result: "ok", workspaceName: "reader" },
 			}),
@@ -340,8 +352,268 @@ describe("DispatchSubagentsTool", () => {
 			makeTask(provider),
 			callbacks,
 		)
-		expect(provider.focusTask).not.toHaveBeenCalledWith("child-1")
-		expect(order).toEqual(["focus:task-1", "activate:cv-parent"])
+		expect(order[0]).toBe("focus:child-1")
+		expect(order[1]).toBe("activate:cv-child")
+	})
+
+	test("auto-jump stays on a running grandchild instead of returning to the parent", async () => {
+		const callbacks = makeCallbacks()
+		const order: string[] = []
+		const provider = makeDispatchProvider()
+		provider.focusTask = vi.fn(async (id: string) => {
+			order.push(`focus:${id}`)
+		})
+		let childStatus = "running"
+		let resolveDone!: () => void
+		const done = new Promise<void>((resolve) => {
+			resolveDone = resolve
+		})
+		provider.parallelManager = {
+			folderPathForPath: (cwd: string) => cwd,
+			spawn: vi.fn(() => ({ sessionId: "child-1", done, ready: Promise.resolve() })),
+			getSession: (id: string) =>
+				id === "child-1"
+					? { info: { label: "reader", status: childStatus, result: "ok" } }
+					: { info: { label: "grandchild", status: "running" } },
+			conversationForSession: (id: string) =>
+				id === "grandchild-1"
+					? { id: "cv-grandchild", sessionId: "grandchild-1" }
+					: id === "child-1"
+						? { id: "cv-child", sessionId: "child-1" }
+						: { id: "cv-parent", sessionId: "task-1" },
+			getActiveConversationId: () => undefined,
+			setActiveConversation: vi.fn(async (id: string) => {
+				order.push(`activate:${id}`)
+			}),
+			firstRunningDescendantSessionId: vi.fn((rootId: string) =>
+				childStatus === "completed" && (rootId === "task-1" || rootId === "child-1")
+					? "grandchild-1"
+					: undefined,
+			),
+			cancelChildrenOf: vi.fn(),
+			broadcast: vi.fn(async () => undefined),
+		}
+		const executePromise = dispatchSubagentsTool.execute(
+			{ tasks: [{ task: "read files", label: "reader", needs_workspace: false }] },
+			makeTask(provider),
+			callbacks,
+		)
+		await vi.waitFor(() => {
+			expect(order).toEqual(["focus:child-1", "activate:cv-child"])
+		})
+		childStatus = "completed"
+		resolveDone()
+		await executePromise
+		expect(order).toEqual([
+			"focus:child-1",
+			"activate:cv-child",
+			"focus:grandchild-1",
+			"activate:cv-grandchild",
+		])
+		expect(order).not.toContain("focus:task-1")
+		expect(provider.parallelManager.firstRunningDescendantSessionId).toHaveBeenCalledWith("task-1")
+	})
+
+	test("auto-jump scans spawned child ids when the outer parent scan misses the grandchild", async () => {
+		const callbacks = makeCallbacks()
+		const order: string[] = []
+		const provider = makeDispatchProvider()
+		provider.focusTask = vi.fn(async (id: string) => {
+			order.push(`focus:${id}`)
+		})
+		let childStatus = "running"
+		let resolveDone!: () => void
+		const done = new Promise<void>((resolve) => {
+			resolveDone = resolve
+		})
+		provider.parallelManager = {
+			folderPathForPath: (cwd: string) => cwd,
+			spawn: vi.fn(() => ({ sessionId: "child-1", done, ready: Promise.resolve() })),
+			getSession: (id: string) =>
+				id === "child-1"
+					? { info: { label: "reader", status: childStatus, result: "ok" } }
+					: { info: { label: "grandchild", status: "running" } },
+			conversationForSession: (id: string) =>
+				id === "grandchild-1"
+					? { id: "cv-grandchild", sessionId: "grandchild-1" }
+					: id === "child-1"
+						? { id: "cv-child", sessionId: "child-1" }
+						: { id: "cv-parent", sessionId: "task-1" },
+			getActiveConversationId: () => undefined,
+			setActiveConversation: vi.fn(async (id: string) => {
+				order.push(`activate:${id}`)
+			}),
+			firstRunningDescendantSessionId: vi.fn((rootId: string) =>
+				rootId === "child-1" && childStatus === "completed" ? "grandchild-1" : undefined,
+			),
+			cancelChildrenOf: vi.fn(),
+			broadcast: vi.fn(async () => undefined),
+		}
+		const executePromise = dispatchSubagentsTool.execute(
+			{ tasks: [{ task: "read files", label: "reader", needs_workspace: false }] },
+			makeTask(provider),
+			callbacks,
+		)
+		await vi.waitFor(() => {
+			expect(order).toEqual(["focus:child-1", "activate:cv-child"])
+		})
+		childStatus = "completed"
+		resolveDone()
+		await executePromise
+		expect(order).toEqual([
+			"focus:child-1",
+			"activate:cv-child",
+			"focus:grandchild-1",
+			"activate:cv-grandchild",
+		])
+		expect(order).not.toContain("focus:task-1")
+	})
+
+	test("auto-jump stays on the remaining sibling until every spawned done settles", async () => {
+		const callbacks = makeCallbacks()
+		const order: string[] = []
+		const provider = makeDispatchProvider()
+		provider.focusTask = vi.fn(async (id: string) => {
+			order.push(`focus:${id}`)
+		})
+		let resolveA!: () => void
+		let resolveB!: () => void
+		const doneA = new Promise<void>((resolve) => {
+			resolveA = resolve
+		})
+		const doneB = new Promise<void>((resolve) => {
+			resolveB = resolve
+		})
+		const statuses: Record<string, string> = { "child-a": "running", "child-b": "running" }
+		let spawnIndex = 0
+		provider.parallelManager = {
+			folderPathForPath: (cwd: string) => cwd,
+			spawn: vi.fn(() => {
+				spawnIndex += 1
+				return spawnIndex === 1
+					? { sessionId: "child-a", done: doneA, ready: Promise.resolve() }
+					: { sessionId: "child-b", done: doneB, ready: Promise.resolve() }
+			}),
+			getSession: (id: string) => ({
+				info: { label: id, status: statuses[id] ?? "completed", result: "ok" },
+			}),
+			conversationForSession: (id: string) =>
+				id === "child-a"
+					? { id: "cv-a", sessionId: "child-a" }
+					: id === "child-b"
+						? { id: "cv-b", sessionId: "child-b" }
+						: { id: "cv-parent", sessionId: "task-1" },
+			getActiveConversationId: () => undefined,
+			setActiveConversation: vi.fn(async (id: string) => {
+				order.push(`activate:${id}`)
+			}),
+			firstRunningDescendantSessionId: vi.fn(() => undefined),
+			cancelChildrenOf: vi.fn(),
+			broadcast: vi.fn(async () => undefined),
+		}
+		const executePromise = dispatchSubagentsTool.execute(
+			{
+				tasks: [
+					{ task: "a", label: "a", needs_workspace: false },
+					{ task: "b", label: "b", needs_workspace: false },
+				],
+			},
+			makeTask(provider),
+			callbacks,
+		)
+		await vi.waitFor(() => {
+			expect(order[0]).toBe("focus:child-a")
+		})
+		statuses["child-a"] = "completed"
+		resolveA()
+		await vi.waitFor(() => {
+			expect(order).toContain("focus:child-b")
+		})
+		expect(order).not.toContain("focus:task-1")
+		statuses["child-b"] = "completed"
+		resolveB()
+		await executePromise
+		expect(order).toContain("focus:task-1")
+	})
+
+	test("auto-jump does not steal focus when the rail is already on a descendant", async () => {
+		const callbacks = makeCallbacks()
+		const order: string[] = []
+		const provider = makeDispatchProvider()
+		provider.focusTask = vi.fn(async (id: string) => {
+			order.push(`focus:${id}`)
+		})
+		let childStatus = "running"
+		let resolveDone!: () => void
+		const done = new Promise<void>((resolve) => {
+			resolveDone = resolve
+		})
+		provider.parallelManager = {
+			folderPathForPath: (cwd: string) => cwd,
+			spawn: vi.fn(() => ({ sessionId: "child-1", done, ready: Promise.resolve() })),
+			getSession: () => ({ info: { label: "reader", status: childStatus, result: "ok" } }),
+			conversationForSession: (id: string) =>
+				id === "child-1" ? { id: "cv-child", sessionId: "child-1" } : { id: "cv-parent", sessionId: "task-1" },
+			getActiveConversationId: () => "cv-grandchild",
+			setActiveConversation: vi.fn(async (id: string) => {
+				order.push(`activate:${id}`)
+			}),
+			firstRunningDescendantSessionId: vi.fn(() => undefined),
+			isFocusOnDescendantOf: vi.fn((rootId: string) => rootId === "task-1"),
+			cancelChildrenOf: vi.fn(),
+			broadcast: vi.fn(async () => undefined),
+		}
+		const executePromise = dispatchSubagentsTool.execute(
+			{ tasks: [{ task: "read files", label: "reader", needs_workspace: false }] },
+			makeTask(provider),
+			callbacks,
+		)
+		await vi.waitFor(() => {
+			expect(order).toEqual(["focus:child-1", "activate:cv-child"])
+		})
+		childStatus = "completed"
+		resolveDone()
+		await executePromise
+		expect(order).toEqual(["focus:child-1", "activate:cv-child"])
+		expect(order).not.toContain("focus:task-1")
+		expect(provider.parallelManager.isFocusOnDescendantOf).toHaveBeenCalledWith("task-1")
+	})
+
+	test("first auto-jump still fires after ready even if the child already completed", async () => {
+		const callbacks = makeCallbacks()
+		const order: string[] = []
+		const provider = makeDispatchProvider()
+		provider.focusTask = vi.fn(async (id: string) => {
+			order.push(`focus:${id}`)
+		})
+		provider.parallelManager = {
+			folderPathForPath: (cwd: string) => cwd,
+			spawn: vi.fn(() => ({
+				sessionId: "child-fast",
+				done: Promise.resolve(),
+				ready: Promise.resolve(),
+			})),
+			getSession: () => ({ info: { label: "fast", status: "completed", result: "ok" } }),
+			conversationForSession: (id: string) =>
+				id === "child-fast"
+					? { id: "cv-fast", sessionId: "child-fast" }
+					: { id: "cv-parent", sessionId: "task-1" },
+			getActiveConversationId: () => "cv-parent",
+			setActiveConversation: vi.fn(async (id: string) => {
+				order.push(`activate:${id}`)
+			}),
+			firstRunningDescendantSessionId: vi.fn(() => undefined),
+			isFocusOnDescendantOf: vi.fn(() => false),
+			cancelChildrenOf: vi.fn(),
+			broadcast: vi.fn(async () => undefined),
+		}
+		await dispatchSubagentsTool.execute(
+			{ tasks: [{ task: "fast complete", label: "fast", needs_workspace: false }] },
+			makeTask(provider),
+			callbacks,
+		)
+		expect(order[0]).toBe("focus:child-fast")
+		expect(order[1]).toBe("activate:cv-fast")
 	})
 
 	test("parent abort does not cancel still-running children", async () => {
@@ -350,7 +622,7 @@ describe("DispatchSubagentsTool", () => {
 		const provider = makeDispatchProvider()
 		provider.parallelManager = {
 			folderPathForPath: (cwd: string) => cwd,
-			spawn: vi.fn(() => ({ sessionId: "sa-keep", done })),
+			spawn: vi.fn(() => ({ sessionId: "sa-keep", done, ready: Promise.resolve() })),
 			getSession: () => ({
 				info: { label: "keep", status: "running", workspaceName: "keep" },
 			}),
@@ -376,7 +648,11 @@ describe("DispatchSubagentsTool", () => {
 		const provider = makeDispatchProvider()
 		provider.parallelManager = {
 			folderPathForPath: (cwd: string) => cwd,
-			spawn: vi.fn(() => ({ sessionId: "sa-impl", done: Promise.resolve() })),
+			spawn: vi.fn(() => ({
+				sessionId: "sa-impl",
+				done: Promise.resolve(),
+				ready: Promise.resolve(),
+			})),
 			getSession: () => ({
 				info: { label: "impl", status: "completed", workspaceName: "impl", result: "ok" },
 			}),
@@ -409,7 +685,11 @@ describe("DispatchSubagentsTool", () => {
 		const provider = makeDispatchProvider()
 		provider.parallelManager = {
 			folderPathForPath: (cwd: string) => cwd,
-			spawn: vi.fn(() => ({ sessionId: "sa-default", done: Promise.resolve() })),
+			spawn: vi.fn(() => ({
+				sessionId: "sa-default",
+				done: Promise.resolve(),
+				ready: Promise.resolve(),
+			})),
 			getSession: () => ({
 				info: { label: "default-ws", status: "completed", workspaceName: "default-ws", result: "ok" },
 			}),
@@ -442,7 +722,11 @@ describe("DispatchSubagentsTool", () => {
 		const provider = makeDispatchProvider()
 		provider.parallelManager = {
 			folderPathForPath: (cwd: string) => cwd,
-			spawn: vi.fn(() => ({ sessionId: "sa-readonly", done: Promise.resolve() })),
+			spawn: vi.fn(() => ({
+				sessionId: "sa-readonly",
+				done: Promise.resolve(),
+				ready: Promise.resolve(),
+			})),
 			getSession: () => ({
 				info: { label: "reader", status: "completed", workspaceName: "reader", result: "read ok" },
 			}),
@@ -485,7 +769,11 @@ describe("DispatchSubagentsTool", () => {
 		const provider = makeDispatchProvider()
 		provider.parallelManager = {
 			folderPathForPath: (cwd: string) => cwd,
-			spawn: vi.fn(() => ({ sessionId: "sa-inbox", done: Promise.resolve() })),
+			spawn: vi.fn(() => ({
+				sessionId: "sa-inbox",
+				done: Promise.resolve(),
+				ready: Promise.resolve(),
+			})),
 			getSession: () => ({
 				info: {
 					label: "stale",
@@ -534,7 +822,11 @@ describe("DispatchSubagentsTool", () => {
 		const provider = makeDispatchProvider()
 		provider.parallelManager = {
 			folderPathForPath: (cwd: string) => cwd,
-			spawn: vi.fn(() => ({ sessionId: "sa-ro-main", done: Promise.resolve() })),
+			spawn: vi.fn(() => ({
+				sessionId: "sa-ro-main",
+				done: Promise.resolve(),
+				ready: Promise.resolve(),
+			})),
 			getSession: () => ({
 				info: { label: "reader-main", status: "completed", workspaceName: "reader-main", result: "read ok" },
 			}),
@@ -573,7 +865,11 @@ describe("DispatchSubagentsTool", () => {
 		const provider = makeDispatchProvider()
 		provider.parallelManager = {
 			folderPathForPath: (cwd: string) => cwd,
-			spawn: vi.fn(() => ({ sessionId: "sa-write", done: Promise.resolve() })),
+			spawn: vi.fn(() => ({
+				sessionId: "sa-write",
+				done: Promise.resolve(),
+				ready: Promise.resolve(),
+			})),
 			getSession: () => ({
 				info: {
 					label: "writer",
@@ -607,7 +903,11 @@ describe("DispatchSubagentsTool", () => {
 		const provider = makeDispatchProvider()
 		provider.parallelManager = {
 			folderPathForPath: (cwd: string) => cwd,
-			spawn: vi.fn(() => ({ sessionId: "sa-err", done: Promise.resolve() })),
+			spawn: vi.fn(() => ({
+				sessionId: "sa-err",
+				done: Promise.resolve(),
+				ready: Promise.resolve(),
+			})),
 			getSession: () => ({
 				info: { label: "broken", status: "error", workspaceName: "broken", error: "boom" },
 			}),
@@ -675,7 +975,11 @@ describe("DispatchSubagentsTool", () => {
 		const provider = makeDispatchProvider()
 		provider.parallelManager = {
 			folderPathForPath: (cwd: string) => cwd,
-			spawn: vi.fn(() => ({ sessionId: "sa-silent", done: Promise.resolve() })),
+			spawn: vi.fn(() => ({
+				sessionId: "sa-silent",
+				done: Promise.resolve(),
+				ready: Promise.resolve(),
+			})),
 			getSession: () => ({
 				info: {
 					label: "silent",
@@ -726,6 +1030,7 @@ describe("DispatchSubagentsTool", () => {
 			spawn: vi.fn((_parent: unknown, spec: { label: string }) => ({
 				sessionId: spec.label === "writer" ? "sa-writer" : "sa-silent",
 				done: Promise.resolve(),
+				ready: Promise.resolve(),
 			})),
 			getSession: (sessionId: string) => sessions[sessionId],
 			cancelChildrenOf: vi.fn(),

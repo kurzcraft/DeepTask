@@ -256,10 +256,13 @@ export const ParallelRail = ({
 	const runningConversationIds = useMemo(() => {
 		const ids = new Set<string>()
 		for (const conversation of conversations) {
-			// kilocode_change start: a running session wins over a stale
-			// completedAt marker left by an earlier green completion. The task
-			// was reopened and is streaming again, so the spinner must show.
-			// Root chats may have no sessionId; match by conversation.id too.
+			// kilocode_change: occupancy used to resurrect a settled
+			// subagent as "running" while the Task was still on clineStack.
+			// A green completedAt wins unless the session is running AND
+			// completedAt was cleared by reopen.
+			if (conversation.completedAt) {
+				continue
+			}
 			if (
 				sessions.some(
 					(session) =>
@@ -293,7 +296,9 @@ export const ParallelRail = ({
 			if (
 				sessions.some(
 					(session) =>
-					session.waitingForChildren && sessionMatchesConversation(session, conversation),
+						session.waitingForChildren &&
+						(sessionMatchesConversation(session, conversation) ||
+							isLegacyRootSession(session, conversation)),
 				)
 			) {
 				ids.add(conversation.id)

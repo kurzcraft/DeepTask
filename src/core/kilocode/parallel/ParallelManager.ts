@@ -129,6 +129,8 @@ export function worktreeWatchTargets(
 
 export class ParallelManager {
 	private sessions: Map<string, SessionState> = new Map()
+	/** Internal `sa-` spawn keys → public child.taskId after re-key. */
+	private sessionAliases = new Map<string, string>()
 	private waitingParentTaskIds = new Set<string>()
 	private mainFolders: ParallelFolder[] | undefined
 	private conversations: ParallelConversation[] | undefined
@@ -161,6 +163,10 @@ export class ParallelManager {
 		// kilocode_change: accept either the public session key (child.taskId,
 		// used by conversations / focusTask / jumpToSession) or the internal
 		// `sa-` key so older callers keep working.
+		const aliased = this.sessionAliases.get(sessionId)
+		if (aliased) {
+			return this.sessions.get(aliased) ?? this.findByTaskId(aliased)
+		}
 		return this.sessions.get(sessionId) ?? this.findByTaskId(sessionId)
 	}
 
@@ -257,8 +263,108 @@ export class ParallelManager {
 		return [...this.sessions.values()].filter((s) => s.info.status === "running")
 	}
 
+	private sessionHasOpenAsk(state: SessionState): boolean {
+		const messages = state.task?.clineMessages ?? state.messages ?? []
+		for (let i = messages.length - 1; i >= 0; i--) {
+			const msg = messages[i]
+			if (msg?.type !== "ask") {
+				continue
+			}
+			return msg.isAnswered !== true
+		}
+		return false
+	}
+
+	private parentIdForNode(nodeId: string): string | undefined {
+		const state = this.getSession(nodeId)
+		if (state?.info.parentTaskId) {
+			return state.info.parentTaskId
+		}
+		return this.conversationForSession(nodeId)?.parentTaskId
+	}
+
+	/** True when `nodeId` is `rootTaskId` or a descendant via parentTaskId. */
+	sessionIsUnderTask(nodeId: string | undefined, rootTaskId: string): boolean {
+		if (!nodeId || !rootTaskId) {
+			return false
+		}
+		const seen = new Set<string>()
+		let current: string | undefined = nodeId
+		while (current && !seen.has(current)) {
+			if (current === rootTaskId) {
+				return true
+			}
+			seen.add(current)
+			current = this.parentIdForNode(current)
+		}
+		return false
+	}
+
+	/**
+	 * Direct and nested live children of a parent task (running or open ask).
+	 * Ancestry walks sessions AND conversation.parentTaskId so a completed
+	 * middle node cannot hide a live grandchild. A conversation row without a
+	 * live session is NOT live — treating those as live left the parent
+	 * stuck after every child finished, and kept the rail spinner spinning.
+	 */
+	runningDescendantSessionIds(rootTaskId: string): string[] {
+		if (!rootTaskId) {
+			return []
+		}
+		const ids: string[] = []
+		const seen = new Set<string>()
+		for (const state of this.sessions.values()) {
+			const childId = state.info.sessionId || state.info.taskId
+			if (!childId || seen.has(childId) || childId === rootTaskId) {
+				continue
+			}
+			if (!this.sessionIsUnderTask(state.info.parentTaskId, rootTaskId)) {
+				continue
+			}
+			const live = state.info.status === "running" || this.sessionHasOpenAsk(state)
+			if (!live) {
+				continue
+			}
+			seen.add(childId)
+			ids.push(childId)
+		}
+		return ids
+	}
+
+	firstRunningDescendantSessionId(rootTaskId: string): string | undefined {
+		return this.runningDescendantSessionIds(rootTaskId)[0]
+	}
+
+	/** True when the rail is already on a *live* descendant of `rootTaskId`. */
+	isFocusOnDescendantOf(rootTaskId: string): boolean {
+		if (!rootTaskId) {
+			return false
+		}
+		const focusedId = this.activeConversationId
+		if (!focusedId) {
+			return false
+		}
+		const conversation = this.getConversationById(focusedId) ?? this.conversationForSession(focusedId)
+		const sessionId = conversation?.sessionId ?? focusedId
+		if (!sessionId || sessionId === rootTaskId) {
+			return false
+		}
+		const state = this.getSession(sessionId)
+		const parentId = state?.info.parentTaskId
+		const under = this.sessionIsUnderTask(sessionId, rootTaskId) || this.sessionIsUnderTask(parentId, rootTaskId)
+		if (!under || !state) {
+			return false
+		}
+		return state.info.status === "running" || this.sessionHasOpenAsk(state)
+	}
+
 	/** Spawns a subagent Task; resolves when the subagent fully settles. */
-	spawn(parentTask: Task, spec: SubagentSpec): { sessionId: string; done: Promise<void> } {
+	spawn(parentTask: Task, spec: SubagentSpec): {
+		sessionId: string
+		done: Promise<void>
+		/** Resolves after the child is on clineStack and the rail conversation exists. */
+		ready: Promise<void>
+	} {
 		const sessionId = `sa-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`
 		const workspacePath = spec.workspacePath ?? parentTask.cwd
 		const info: ParallelSession = {
@@ -361,11 +467,12 @@ export class ParallelManager {
 		// kilocode_change end
 		state.task = child
 		state.info.taskId = child.taskId
+		let stacked = Promise.resolve()
 		if (typeof this.provider.addBackgroundClineToStack === "function") {
 			// kilocode_change: auto-jump used to fire while this insert was still
 			// in flight. focusTask then missed the child, history was not
 			// persisted yet, and the chat painted an empty conversation.
-			void this.provider.addBackgroundClineToStack(child).catch((error) => {
+			stacked = this.provider.addBackgroundClineToStack(child).catch((error) => {
 				const detail = error instanceof Error ? error.message : String(error)
 				console.error(`[ParallelManager] failed to stack subagent ${child.taskId}:`, detail)
 			})
@@ -381,6 +488,7 @@ export class ParallelManager {
 		state.info.sessionId = child.taskId
 		this.sessions.delete(sessionId)
 		this.sessions.set(child.taskId, state)
+		this.sessionAliases.set(sessionId, child.taskId)
 		// The child Task routes sink messages through subagent.sessionId —
 		// rewrite it in place (same object reference) so recordMessage*
 		// resolves under the public key without a map alias.
@@ -429,6 +537,7 @@ export class ParallelManager {
 				if (!state.forceSettled) {
 					state.info.status = "completed"
 					state.info.result = this.extractResult(state)
+					void this.markConversationCompleted(child.taskId)
 				}
 				await this.persistSessionInbox(state, parentTask)
 			})
@@ -520,7 +629,11 @@ export class ParallelManager {
 		// id — conversations, focusTask, and jumpToSession are all keyed by
 		// child.taskId, while the internal `sa-` key stays for message routing.
 		// getSession() resolves both, so no duplicate map entries are needed.
-		return { sessionId: child.taskId, done }
+		// First auto-jump must wait until the child is on clineStack AND the
+		// rail conversation exists; otherwise jumpToSession no-ops and the
+		// parent never leaves its own row.
+		const ready = Promise.all([stacked, registered]).then(() => undefined)
+		return { sessionId: child.taskId, done, ready }
 	}
 
 	private async persistSessionInbox(state: SessionState, parentTask?: Task): Promise<void> {
@@ -589,13 +702,25 @@ export class ParallelManager {
 		if (!provider || state.liveParentResultPushed) {
 			return
 		}
-		try {
-			await provider.focusTask(parentTaskId)
-		} catch (error) {
-			console.error(
-				`[ParallelManager] failed to focus parent ${parentTaskId} after child ${state.info.sessionId} settled:`,
-				error,
-			)
+		// A still-running descendant (grandchild) must keep the rail. Focusing
+		// the parent here races auto-jump and paints the outer chat too early.
+		// Also skip while this parent is blocked on dispatch_subagents: the
+		// grandchild is not yet marked running, and focusing the outer parent
+		// flashes the rail off the nested dispatcher.
+		const runningDescendants = this.runningDescendantSessionIds(parentTaskId)
+		if (
+			runningDescendants.length === 0 &&
+			!this.isFocusOnDescendantOf(parentTaskId) &&
+			!this.isWaitingForChildren(parentTaskId)
+		) {
+			try {
+				await provider.focusTask(parentTaskId)
+			} catch (error) {
+				console.error(
+					`[ParallelManager] failed to focus parent ${parentTaskId} after child ${state.info.sessionId} settled:`,
+					error,
+				)
+			}
 		}
 		const current = provider.getCurrentTask?.()
 		const liveParent = parentTask ?? (current?.taskId === parentTaskId ? current : undefined)
@@ -820,6 +945,36 @@ export class ParallelManager {
 	// waits here so injectUndeliveredSubagentInbox sees durable final results
 	// instead of the interrupted placeholder. Already-settled `done` promises
 	// resolve immediately; also wait through inbox persist, not just status.
+	markWaitingForChildren(parentTaskId: string): void {
+		if (!parentTaskId || this.waitingParentTaskIds.has(parentTaskId)) {
+			return
+		}
+		this.waitingParentTaskIds.add(parentTaskId)
+		void this.broadcast()
+	}
+
+	clearWaitingForChildren(parentTaskId: string): void {
+		if (!parentTaskId || !this.waitingParentTaskIds.delete(parentTaskId)) {
+			return
+		}
+		void this.broadcast()
+	}
+
+	isWaitingForChildren(parentTaskId: string | undefined): boolean {
+		if (!parentTaskId) {
+			return false
+		}
+		if (this.waitingParentTaskIds.has(parentTaskId)) {
+			return true
+		}
+		const conversation = this.conversationForLiveTask(parentTaskId)
+		return Boolean(
+			conversation &&
+				(this.waitingParentTaskIds.has(conversation.id) ||
+					(conversation.sessionId ? this.waitingParentTaskIds.has(conversation.sessionId) : false)),
+		)
+	}
+
 	async waitForChildrenOf(parentTaskId: string): Promise<void> {
 		const pending = this.sessionsForParent(parentTaskId)
 			.map((state) => state.done)
@@ -1305,6 +1460,7 @@ export class ParallelManager {
 			workspacePath,
 			title: spec.label ?? spec.task.slice(0, 48),
 			sessionId,
+			parentTaskId: parentTask.taskId,
 			createdAt: now,
 			lastActiveAt: now,
 		}
@@ -1341,6 +1497,7 @@ export class ParallelManager {
 							workspacePath,
 							title: spec.label ?? spec.task.slice(0, 48),
 							sessionId,
+							parentTaskId: parentTask.taskId,
 							createdAt: now,
 							lastActiveAt: now,
 						},
@@ -1359,7 +1516,8 @@ export class ParallelManager {
 			}
 			// kilocode_change end
 			void this.broadcast()
-			await this.provider.postStateToWebview()
+			// Do not postStateToWebview here: it paints getCurrentTask() (the
+			// outer parent) before jumpToSession can focus the new child.
 		} catch (error) {
 			console.error("[ParallelManager] failed to register subagent conversation:", error)
 		}
@@ -1842,12 +2000,13 @@ export class ParallelManager {
 		await this.reloadConversationsFromStorage()
 		const sessions = [...this.sessions.values()].map((s) => ({
 			...s.info,
-			waitingForChildren: this.waitingParentTaskIds.has(s.info.taskId),
+			waitingForChildren: this.isWaitingForChildren(s.info.taskId) || this.isWaitingForChildren(s.info.sessionId),
 		}))
 		const liveTasks = typeof this.provider.getLiveTasks === "function" ? this.provider.getLiveTasks() : []
 		for (const task of liveTasks) {
+			const isWaiting = this.isWaitingForChildren(task.taskId)
 			const isActivelyRunning = task.isActivelyRunning ?? task.isStreaming
-			if (!isActivelyRunning) {
+			if (!isActivelyRunning && !isWaiting) {
 				continue
 			}
 			const existing = sessions.find(
@@ -1855,18 +2014,26 @@ export class ParallelManager {
 			)
 			const conversation = this.conversationForLiveTask(task.taskId, existing)
 			if (existing) {
-				existing.waitingForChildren = this.waitingParentTaskIds.has(task.taskId)
-				// kilocode_change: a live task (including a wait-command loop)
-				// must upgrade a stale completed/cancelled session. Skipping
-				// here used to hide the rail spinner after clicking that chat.
-				if (existing.status !== "running") {
+				existing.waitingForChildren = isWaiting
+				// kilocode_change: occupancy used to resurrect a settled
+				// subagent as "running" while its Task was still on clineStack.
+				// That pinned the rail spinner and made auto-jump think a
+				// descendant was still live, so the parent never regained focus.
+				// Only reopen (completedAt cleared) may upgrade a terminal row.
+				const settledConversation = this.conversationForSession(task.taskId)
+				const hasGreenCompletion = Boolean(settledConversation?.completedAt)
+				if (
+					existing.status !== "running" &&
+					isActivelyRunning &&
+					!hasGreenCompletion
+				) {
 					existing.status = "running"
 					existing.endedAt = undefined
 				}
 				const state =
 					this.getSession(task.taskId) ??
 					(existing.sessionId ? this.getSession(existing.sessionId) : undefined)
-				if (state && state.info.status !== "running") {
+				if (state && state.info.status !== "running" && isActivelyRunning && !hasGreenCompletion) {
 					state.info.status = "running"
 					state.info.endedAt = undefined
 				}
@@ -1894,12 +2061,12 @@ export class ParallelManager {
 			if (!conversation) {
 				continue
 			}
-			// kilocode_change start: a live task that is actively running again
-			// must show the running spinner even if a stale completedAt marker
-			// from an earlier green completion is still persisted. The reopen
-			// path clears the marker, but a broadcast can race ahead of that
-			// write, so do not skip the backfill here.
-			// kilocode_change end
+			// kilocode_change: occupancy leftover on clineStack after a green
+			// completion must not synthesize a running session. Reopen clears
+			// completedAt first; until then the rail stays idle.
+			if (conversation.completedAt) {
+				continue
+			}
 			sessions.push({
 				sessionId: conversation.sessionId ?? conversation.id,
 				taskId: task.taskId,
@@ -1910,7 +2077,7 @@ export class ParallelManager {
 				label: conversation.title ?? conversation.id,
 				task: conversation.title ?? conversation.id,
 				status: "running",
-				waitingForChildren: this.waitingParentTaskIds.has(task.taskId),
+				waitingForChildren: isWaiting,
 				workspacePath: conversation.workspacePath ?? task.cwd,
 				startedAt: conversation.lastActiveAt ?? Date.now(),
 			})
@@ -1935,7 +2102,7 @@ export class ParallelManager {
 			if (!liveMatch) {
 				continue
 			}
-			if (!liveRunningIds.has(liveMatch.taskId)) {
+			if (!liveRunningIds.has(liveMatch.taskId) && !this.isWaitingForChildren(liveMatch.taskId) && !session.waitingForChildren) {
 				session.status = "completed"
 				session.endedAt = now
 				for (const state of this.sessions.values()) {
