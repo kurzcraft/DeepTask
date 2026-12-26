@@ -2019,21 +2019,22 @@ export class ParallelManager {
 				// subagent as "running" while its Task was still on clineStack.
 				// That pinned the rail spinner and made auto-jump think a
 				// descendant was still live, so the parent never regained focus.
-				// Only reopen (completedAt cleared) may upgrade a terminal row.
+				// Leftover occupancy still cannot upgrade a green row. A live
+				// task loop after continuation/retry must, even if completedAt
+				// was not cleared yet.
 				const settledConversation = this.conversationForSession(task.taskId)
 				const hasGreenCompletion = Boolean(settledConversation?.completedAt)
-				if (
-					existing.status !== "running" &&
-					isActivelyRunning &&
-					!hasGreenCompletion
-				) {
+				if (existing.status !== "running" && isActivelyRunning) {
 					existing.status = "running"
 					existing.endedAt = undefined
+					if (hasGreenCompletion && settledConversation) {
+						void this.clearConversationCompleted(settledConversation.id)
+					}
 				}
 				const state =
 					this.getSession(task.taskId) ??
 					(existing.sessionId ? this.getSession(existing.sessionId) : undefined)
-				if (state && state.info.status !== "running" && isActivelyRunning && !hasGreenCompletion) {
+				if (state && state.info.status !== "running" && isActivelyRunning) {
 					state.info.status = "running"
 					state.info.endedAt = undefined
 				}
@@ -2062,10 +2063,13 @@ export class ParallelManager {
 				continue
 			}
 			// kilocode_change: occupancy leftover on clineStack after a green
-			// completion must not synthesize a running session. Reopen clears
-			// completedAt first; until then the rail stays idle.
-			if (conversation.completedAt) {
+			// completion must not synthesize a running session. A live task
+			// loop after continuation/retry may, then clear completedAt.
+			if (conversation.completedAt && !isActivelyRunning) {
 				continue
+			}
+			if (conversation.completedAt && isActivelyRunning) {
+				void this.clearConversationCompleted(conversation.id)
 			}
 			sessions.push({
 				sessionId: conversation.sessionId ?? conversation.id,

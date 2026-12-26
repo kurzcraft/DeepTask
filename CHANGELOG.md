@@ -1,5 +1,11 @@
 # Deeptask
 
+## 9.5.9
+
+### Patch Changes
+
+- A live conversation after continuation or retry no longer stays idle on the left rail because a stale `completedAt` marker blocked the spinner. Broadcast upgrades the session back to `running` and clears that marker when the task loop is actually live; leftover occupancy after a green completion still cannot resurrect a settled row.
+
 ## 9.5.8
 
 ### Patch Changes

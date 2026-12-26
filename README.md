@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.5.8</strong></a>
+  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>下载 Deeptask 9.5.9</strong></a>
   ·
   <a href="#三分钟开始">快速开始</a>
   ·
@@ -35,6 +35,8 @@
   <a href="#架构与可信度">架构</a>
 </p>
 
+> **Deeptask 9.5.9** 续聊或重试后仍在跑的对话，左轨不再因过期 `completedAt` 显示空闲图标。广播会把会话升回 `running` 并清掉该标记；绿色完成后残留 occupancy 仍不能把已结算行复活成转圈。证伪：运行中对话左轨仍是空闲图标；已完成子代理因残留 occupancy 又转圈。
+>
 > **Deeptask 9.5.8** 对话中或 API 重试中切换提供商只换当前会话，不再把上一档的密钥/模型写进目标配置名。同提供商的两路对话可各持不同模型。新会话二次点击会重推空快照，界面不再停在上一对话。暂停/取消不再把输入框里的上一条用户消息当新回合发出。证伪：切到 B 档后 B 的密钥变成 A；同档两路对话模型被最后一次切换同步；新会话仍显示上一对话正文；点暂停后聊天里多出一条旧用户消息。
 >
 > **Deeptask 9.5.6** 左栏 ParallelRail 新增可展开 `html` 夹，列出工作区每个 `*.html` 文件名；点击用 Simple Browser 或编辑区 webview 打开。独立 Explorer TreeView 贡献点已去掉。取消不再把上一轮 `user_feedback` 重说成新气泡。切对话第一次点左轨立刻画出转录。左栏跳转条用全量绝对下标，分页窗口不再把最近若干条挤没。命令结束后残留 `terminalProcess` 不再把下一句打字当终端输入。绑定 EXTRA/task 全部完成后发真结案，不再因用过工作工具而软完成。取消的并行子代理在左轨和会话面板显示 Resume；Resume 切到该对话并把会话标回 running。聊天按钮跟宿主循环：请求进行中显示取消；执行时继续只出现在本对话未继续的活命令上，后续 `api_req_started` 会藏掉，其它主按钮不叠到别的对话。停稳后才显示 Resume/Terminate。成功请求进行中锁定提供商框；`api_req_failed`、重试延迟、限流等待或连接错误时解锁，不必等无限重试。左轨按对话 ID 显示运行中转圈，即使还没有 `sessionId`。父代理阻塞在 `dispatch_subagents` 时用黄色等待脉冲（`data-waiting`），不与子代理蓝色执行转圈（`data-running`）共用；等待会从执行集合剔除，即使父会话仍标 running。主工作区行保留 fork，并常驻清空清单（清非主），无垃圾桶；非主行仍 hover 垃圾桶。暂停/取消后第一句打字会重建成真正续聊。内置 `universe-memory`：发现路径直接读 VSIX `defaults/skills`，用户目录没有副本仍可见；用户/项目副本可覆盖。系统提示词注入 `UNIVERSE MEMORY`。设置页内置技能不可删。证伪：等待中的父代理仍 `data-running=true` 或与子代理共用 `parallel-conversation-running`；主工作区仍显示垃圾桶，或清空清单仍 `opacity-0`/`group-hover`；删掉用户副本后面板/提示词里没有该 skill；用户副本盖不住 bundled；设置页仍给内置 skill 删除按钮。

@@ -407,6 +407,58 @@ describe("ParallelManager conversations", () => {
 		expect(session?.endedAt).toBeUndefined()
 	})
 
+	test("broadcast clears completedAt when the live task loop is running again", async () => {
+		const store = new Map<string, unknown>()
+		const posted: ExtensionMessage[] = []
+		const liveTasks = [
+			{
+				taskId: "task-resume",
+				cwd: "/repo",
+				abort: false,
+				abandoned: false,
+				isStreaming: true,
+				isActivelyRunning: true,
+			},
+		]
+		const provider = {
+			context: { globalState: makeStorage(store) },
+			postMessageToWebview: async (message: ExtensionMessage) => {
+				posted.push(message)
+			},
+			getLiveTasks: () => liveTasks,
+		} as unknown as ConstructorParameters<typeof ParallelManager>[0]
+		const manager = new ParallelManager(provider, new WorkspaceRegistry(makeStorage(store) as never))
+		const created = await manager.createConversation("/repo", {
+			sessionId: "task-resume",
+			title: "resume chat",
+		})
+		await manager.markConversationCompleted(created.id)
+		;(
+			manager as unknown as { sessions: Map<string, { info: Record<string, unknown>; messages: unknown[] }> }
+		).sessions.set("task-resume", {
+			info: {
+				sessionId: "task-resume",
+				taskId: "task-resume",
+				parentTaskId: "parent",
+				label: "resume chat",
+				task: "resume chat",
+				status: "completed",
+				startedAt: 1,
+				endedAt: 2,
+			},
+			messages: [],
+		})
+		posted.length = 0
+		await manager.broadcast()
+		const conversations = store.get("parallelConversations") as Array<{ id: string; completedAt?: number }>
+		expect(conversations.find((entry) => entry.id === created.id)?.completedAt).toBeUndefined()
+		const message = posted.find((entry) => entry.type === "parallelSessionsUpdated")
+		const session = message?.parallelSessions?.find(
+			(entry) => entry.sessionId === "task-resume" || entry.taskId === "task-resume",
+		)
+		expect(session?.status).toBe("running")
+	})
+
 	test("broadcast rewrites a stale live-root parentTaskId so the row stays running, not waiting", async () => {
 		const store = new Map<string, unknown>()
 		const posted: ExtensionMessage[] = []

@@ -259,7 +259,7 @@ export const ParallelRail = ({
 			// kilocode_change: occupancy used to resurrect a settled
 			// subagent as "running" while the Task was still on clineStack.
 			// A green completedAt wins unless the session is running AND
-			// completedAt was cleared by reopen.
+			// completedAt was cleared by reopen/continuation.
 			if (conversation.completedAt) {
 				continue
 			}
