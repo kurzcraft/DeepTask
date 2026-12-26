@@ -241,5 +241,27 @@ describe("consolidateCommands", () => {
 
 			expect(incremental).toBe(previousOutput)
 		})
+
+		it("refolds when the same command_output object is mutated with exitCode", () => {
+			const command: ClineMessage = { type: "ask", ask: "command", text: "ls", ts: 1000 }
+			const output: ClineMessage = { type: "say", say: "command_output", text: "ok", ts: 1001 }
+			const previousInput = [command, output]
+			const previousOutput = consolidateCommands(previousInput)
+
+			expect(previousOutput[0]?.metadata?.exitCode).toBeUndefined()
+
+			output.metadata = { ...(output.metadata ?? {}), exitCode: 0 }
+
+			const sameArray = consolidateCommandsIncremental(previousInput, previousInput, previousOutput)
+			expect(sameArray).not.toBe(previousOutput)
+			expect(sameArray[0]?.metadata?.exitCode).toBe(0)
+			expect(sameArray).toEqual(consolidateCommands(previousInput))
+
+			const clonedArray = [command, output]
+			const clonedIncremental = consolidateCommandsIncremental(clonedArray, previousInput, previousOutput)
+			expect(clonedIncremental).not.toBe(previousOutput)
+			expect(clonedIncremental[0]?.metadata?.exitCode).toBe(0)
+			expect(clonedIncremental).toEqual(consolidateCommands(clonedArray))
+		})
 	})
 })

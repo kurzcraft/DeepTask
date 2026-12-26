@@ -9,6 +9,9 @@
 - After a command finishes, the integrated terminal scrolls back to the bottom prompt instead of remaining at the top of a `selectAll` capture. `getTerminalContents` keeps the captured `LOG=` / `EXIT=` tail so the model can read the verdict without opening the log file.
 - The latest finished command keeps its green/red status dot. The chat infers `EXIT=` / `Exit code` from the captured output when the live `exited` event is gone; the last row no longer stays on a spinner just because it is `isLast`.
 - Compacting a huge newest command dump no longer keeps only the webpack head. The model still sees the captured `LOG=` / `EXIT=` tail instead of a 24k prefix that hides the verdict.
+- Incremental command folding no longer keeps a stale command block when `say()` mutates the same `command_output` object with `exitCode`. The finished-command status dot stays green/red after remount instead of flashing once and going blank.
+- Condensing the transcript no longer wipes the in-memory todo list just because `updateTodoList` rows were dropped. `restoreTodoListForTask` keeps the live list when the remaining messages have none.
+- Switching chats no longer leaves a leftover Force Continue button. Watchdog controls paint only when the dead-letter watchdog is armed, not because a restored `clineAsk` exists on an idle conversation.
 
 ## 9.5.8
 

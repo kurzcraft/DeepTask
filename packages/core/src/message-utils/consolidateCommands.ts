@@ -79,6 +79,70 @@ function changedRegionHasOutputBeforeNextStart(
 	return false
 }
 
+function lastCommandOutputExitCode(messages: readonly ClineMessage[]): number | undefined {
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const msg = messages[i]
+		if (!msg) {
+			continue
+		}
+		if (isCommandOutput(msg)) {
+			return typeof msg.metadata?.exitCode === "number" ? msg.metadata.exitCode : undefined
+		}
+		if (isCommandStart(msg)) {
+			return typeof msg.metadata?.exitCode === "number" ? msg.metadata.exitCode : undefined
+		}
+	}
+	return undefined
+}
+
+function lastFoldedCommandExitCode(folded: readonly ClineMessage[]): number | undefined {
+	for (let i = folded.length - 1; i >= 0; i--) {
+		const msg = folded[i]
+		if (msg && isCommandStart(msg)) {
+			return typeof msg.metadata?.exitCode === "number" ? msg.metadata.exitCode : undefined
+		}
+	}
+	return undefined
+}
+
+function inPlaceCommandNeedsRefold(
+	messages: readonly ClineMessage[],
+	previousOutput: readonly ClineMessage[],
+): boolean {
+	return lastCommandOutputExitCode(messages) !== lastFoldedCommandExitCode(previousOutput)
+}
+
+function refoldFromLastCommand(
+	messages: ClineMessage[],
+	previousInput: readonly ClineMessage[],
+	previousOutput: readonly ClineMessage[],
+): ClineMessage[] {
+	let lastStart = -1
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const msg = messages[i]
+		if (msg && isCommandStart(msg)) {
+			lastStart = i
+			break
+		}
+	}
+	if (lastStart <= 0) {
+		return consolidateCommands(messages)
+	}
+	const outputPrefixLength = countKeptMessages(previousInput, lastStart)
+	if (outputPrefixLength > previousOutput.length) {
+		return consolidateCommands(messages)
+	}
+	const foldedPrefix = previousOutput.slice(0, outputPrefixLength)
+	const foldedSuffix = consolidateCommands(messages.slice(lastStart))
+	if (foldedPrefix.length === 0) {
+		return foldedSuffix
+	}
+	if (foldedSuffix.length === 0) {
+		return foldedPrefix as ClineMessage[]
+	}
+	return foldedPrefix.concat(foldedSuffix)
+}
+
 function findRefoldStart(
 	messages: readonly ClineMessage[],
 	previousInput: readonly ClineMessage[],
@@ -132,6 +196,9 @@ export function consolidateCommandsIncremental(
 		return messages
 	}
 	if (messages === previousInput) {
+		if (inPlaceCommandNeedsRefold(messages, previousOutput)) {
+			return refoldFromLastCommand(messages, previousInput, previousOutput)
+		}
 		return previousOutput as ClineMessage[]
 	}
 
@@ -145,6 +212,9 @@ export function consolidateCommandsIncremental(
 		return consolidateCommands(messages)
 	}
 	if (commonPrefixLength === messages.length && commonPrefixLength === previousInput.length) {
+		if (inPlaceCommandNeedsRefold(messages, previousOutput)) {
+			return refoldFromLastCommand(messages, previousInput, previousOutput)
+		}
 		return previousOutput as ClineMessage[]
 	}
 

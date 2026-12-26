@@ -20,6 +20,18 @@ The latest finished command keeps its green/red status dot. The chat infers `EXI
 
 Compacting a huge newest command dump no longer keeps only the webpack head. The model still sees the captured `LOG=` / `EXIT=` tail instead of a 24k prefix that hides the verdict.
 
+## Finished command status dots survive remount
+
+`say()` mutates the same `command_output` object with `exitCode`. Incremental folding now refolds when that exit code is missing from the cached command block, so the green/red status dot stays after remount.
+
+## Condensing keeps the live todo list
+
+Condensing drops `updateTodoList` rows. `restoreTodoListForTask` keeps the in-memory list when the remaining transcript has none.
+
+## Force Continue stays on the stalled chat
+
+Switching into an idle conversation no longer paints leftover Force Continue just because a restored `clineAsk` exists. Watchdog controls paint only when the dead-letter watchdog is armed.
+
 ## Verify
 
 - `src/core/kilocode/parallel/__tests__/ParallelManager.spec.ts`
@@ -28,3 +40,6 @@ Compacting a huge newest command dump no longer keeps only the webpack head. The
 - `src/integrations/terminal/__tests__/Terminal.getTerminalContents.spec.ts`
 - `webview-ui/src/components/chat/__tests__/CommandExecution.spec.tsx`
 - `webview-ui/src/kilocode/agent-manager/components/__tests__/CommandExecutionBlock.spec.tsx`
+- `packages/core/src/message-utils/__tests__/consolidateCommands.spec.ts`
+- `src/core/tools/__tests__/updateTodoListTool.spec.ts`
+- `webview-ui/src/components/chat/__tests__/ChatView.watchdog-controls.spec.tsx`

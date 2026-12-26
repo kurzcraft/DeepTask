@@ -639,4 +639,31 @@ describe("ChatView - control watchdog fallback row", () => {
 			expect(document.querySelector('[data-testid="watchdog-controls"]')).toBeNull()
 		})
 	})
+
+	it("does not keep Force Continue after switching into an idle chat with a restored ask", async () => {
+		renderChatView()
+		mockPostMessage({
+			currentTaskItem: { id: "running-task", number: 1, ts: 100 },
+			clineMessages: streamingMessages,
+			isActivelyRunning: true,
+		})
+		await waitForActionButtons()
+		fireEvent.click(getCancel())
+		await settle()
+
+		mockPostMessage({
+			currentTaskItem: { id: "idle-task", number: 2, ts: 200 },
+			clineMessages: [
+				{ type: "say", say: "text", text: "hello", ts: 1 },
+				{ type: "ask", ask: "command", text: "ls", ts: 2 },
+			],
+			isActivelyRunning: false,
+		})
+
+		await waitFor(() => {
+			expect(document.querySelector('[data-testid="watchdog-controls"]')).toBeNull()
+			const labels = Array.from(document.querySelectorAll("button")).map((button) => button.textContent)
+			expect(labels).not.toContain("chat:proceedWhileRunning.title")
+		})
+	})
 })

@@ -3298,7 +3298,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		!liveLoopCancelOnly &&
 		// Frozen isStreaming is already liveLoopCancelOnly (clickable Cancel).
 		// Never stack this fallback on Cancel, Resume, or Terminate.
-		(deadLetterForceControls || clineAsk !== undefined)
+		// A restored clineAsk after switching chats is that conversation's own
+		// ask, not a dead-letter stall. Only the armed watchdog may paint
+		// Force Continue; otherwise switching into an idle chat keeps the
+		// leftover button forever.
+		deadLetterForceControls
 	// kilocode_change end
 
 	// kilocode_change start: cancel-stuck hard recovery.

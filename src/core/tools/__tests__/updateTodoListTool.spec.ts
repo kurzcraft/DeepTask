@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest"
-import { parseMarkdownChecklist, updateTodoListTool } from "../UpdateTodoListTool"
+import { parseMarkdownChecklist, restoreTodoListForTask, updateTodoListTool } from "../UpdateTodoListTool"
 import { TodoItem } from "@roo-code/types"
 import { Task } from "../../task/Task"
 
@@ -422,6 +422,43 @@ Just some text
 			const result1 = parseMarkdownChecklist(md1)
 			const result2 = parseMarkdownChecklist(md2)
 			expect(result1[0].id).toBe(result2[0].id)
+		})
+	})
+
+	describe("restoreTodoListForTask", () => {
+		it("keeps the in-memory list when condensed messages no longer contain updateTodoList", () => {
+			const existing: TodoItem[] = [
+				{ id: "1", content: "keep me", status: "in_progress" },
+				{ id: "2", content: "still pending", status: "pending" },
+			]
+			const cline = {
+				todoList: existing,
+				clineMessages: [{ type: "say", say: "text", text: "condensed summary", ts: 1 }],
+			} as unknown as Task
+
+			restoreTodoListForTask(cline)
+
+			expect(cline.todoList).toEqual(existing)
+		})
+
+		it("replaces the in-memory list when messages still contain a later updateTodoList", () => {
+			const existing: TodoItem[] = [{ id: "old", content: "stale", status: "pending" }]
+			const next: TodoItem[] = [{ id: "new", content: "from transcript", status: "completed" }]
+			const cline = {
+				todoList: existing,
+				clineMessages: [
+					{
+						type: "ask",
+						ask: "tool",
+						ts: 2,
+						metadata: { tool: "updateTodoList", todos: next },
+					},
+				],
+			} as unknown as Task
+
+			restoreTodoListForTask(cline)
+
+			expect(cline.todoList).toEqual(next)
 		})
 	})
 })

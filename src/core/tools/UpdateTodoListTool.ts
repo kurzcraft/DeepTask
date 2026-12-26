@@ -204,7 +204,17 @@ export function restoreTodoListForTask(cline: Task, todoList?: TodoItem[]) {
 		cline.todoList = Array.isArray(todoList) ? todoList : []
 		return
 	}
-	cline.todoList = getLatestTodo(cline.clineMessages)
+	const latest = getLatestTodo(cline.clineMessages)
+	if (latest.length > 0) {
+		cline.todoList = latest
+		return
+	}
+	// Condensing drops updateTodoList rows. Do not wipe an in-memory list
+	// just because the remaining transcript no longer contains it.
+	if (Array.isArray(cline.todoList) && cline.todoList.length > 0) {
+		return
+	}
+	cline.todoList = latest
 }
 
 function todoListToMarkdown(todos: TodoItem[]): string {
