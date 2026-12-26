@@ -16,6 +16,10 @@ After a command finishes, the integrated terminal scrolls back to the bottom pro
 
 The latest finished command keeps its green/red status dot. The chat infers `EXIT=` / `Exit code` from the captured output when the live `exited` event is gone; the last row no longer stays on a spinner just because it is `isLast`.
 
+## Huge command dumps keep the LOG=/EXIT= tail
+
+Compacting a huge newest command dump no longer keeps only the webpack head. The model still sees the captured `LOG=` / `EXIT=` tail instead of a 24k prefix that hides the verdict.
+
 ## Verify
 
 - `src/core/kilocode/parallel/__tests__/ParallelManager.spec.ts`
