@@ -32,6 +32,8 @@ interface CommandExecutionProps {
 	messageTs?: number
 	/** Live last row may auto-expand; historical rows must stay collapsed. */
 	isLast?: boolean
+	/** Persisted shell exit code from the command message. */
+	exitCode?: number
 }
 
 export const CommandExecution = ({
@@ -42,6 +44,7 @@ export const CommandExecution = ({
 	commandOutputTruncated,
 	messageTs,
 	isLast = false,
+	exitCode,
 }: CommandExecutionProps) => {
 	const {
 		terminalShellIntegrationDisabled = true, // kilocode_change: default
@@ -68,12 +71,13 @@ export const CommandExecution = ({
 	// streaming output (this is the case for running commands).
 	const output = streamingOutput || fullOutput || parsedOutput
 	const inferredExitCode = useMemo(() => parseExitCodeFromOutput(output), [output])
+	const liveExitCode = status?.status === "exited" && typeof status.exitCode === "number" ? status.exitCode : undefined
+	const persistedExitCode = typeof exitCode === "number" ? exitCode : undefined
+	const resolvedExitCode = liveExitCode ?? persistedExitCode ?? inferredExitCode
 	const displayStatus =
-		status?.status === "exited"
-			? status
-			: inferredExitCode !== undefined
-				? { status: "exited" as const, exitCode: inferredExitCode, executionId }
-				: status
+		resolvedExitCode !== undefined
+			? { status: "exited" as const, exitCode: resolvedExitCode, executionId }
+			: null
 
 	// Extract command patterns from the actual command that was executed
 	const commandPatterns = useMemo<CommandPattern[]>(() => {

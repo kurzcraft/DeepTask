@@ -240,6 +240,7 @@ export function consolidateCommands(messages: ClineMessage[]): ClineMessage[] {
 			let j = i + 1
 			let previous: { type: "ask" | "say"; text: string } | undefined
 			let lastProcessedIndex = i
+			let foldedExitCode: number | undefined
 
 			while (j < messages.length) {
 				const currentMsg = messages[j]
@@ -272,6 +273,11 @@ export function consolidateCommands(messages: ClineMessage[]): ClineMessage[] {
 						consolidatedText += text
 					}
 
+					const outputExitCode = currentMsg.metadata?.exitCode
+					if (typeof outputExitCode === "number") {
+						foldedExitCode = outputExitCode
+					}
+
 					previous = { type, text }
 					processedIndices.add(j)
 					lastProcessedIndex = j
@@ -282,7 +288,14 @@ export function consolidateCommands(messages: ClineMessage[]): ClineMessage[] {
 
 			// Only clone the command when outputs were actually folded in.
 			if (lastProcessedIndex > i) {
-				consolidatedMessages.set(msg.ts, { ...msg, text: consolidatedText })
+				consolidatedMessages.set(msg.ts, {
+					...msg,
+					text: consolidatedText,
+					metadata:
+						typeof foldedExitCode === "number"
+							? { ...msg.metadata, exitCode: foldedExitCode }
+							: msg.metadata,
+				})
 				i = lastProcessedIndex
 			}
 		}

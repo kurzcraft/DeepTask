@@ -278,6 +278,20 @@ EXIT=1`
 		expect(container.querySelector(".bg-red-600")).toBeInTheDocument()
 	})
 
+	it("keeps a green status dot from persisted exitCode=0 even without EXIT= in output", () => {
+		const commandText = `ls
+Output:
+file1.txt`
+
+		const { container } = render(
+			<ExtensionStateWrapper>
+				<CommandExecution executionId="test-1" text={commandText} isLast={true} exitCode={0} />
+			</ExtensionStateWrapper>,
+		)
+
+		expect(container.querySelector(".bg-green-600")).toBeInTheDocument()
+	})
+
 	it("should parse command with output", () => {
 		const commandText = `npm install
 Output:

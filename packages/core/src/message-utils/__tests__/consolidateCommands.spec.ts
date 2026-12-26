@@ -61,6 +61,24 @@ describe("consolidateCommands", () => {
 			expect(result.length).toBe(1)
 			expect(result[0]!.text).toBe(`ls\n${COMMAND_OUTPUT_STRING}same output`)
 		})
+
+		it("folds command_output exitCode onto the command so the latest row can keep its status dot", () => {
+			const messages: ClineMessage[] = [
+				{ type: "ask", ask: "command", text: "ls", ts: 1000 },
+				{
+					type: "say",
+					say: "command_output",
+					text: "file1.txt",
+					ts: 1001,
+					metadata: { exitCode: 0 },
+				},
+			]
+
+			const result = consolidateCommands(messages)
+
+			expect(result.length).toBe(1)
+			expect(result[0]!.metadata?.exitCode).toBe(0)
+		})
 	})
 
 	describe("MCP server sequences", () => {

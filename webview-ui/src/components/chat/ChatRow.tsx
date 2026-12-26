@@ -1984,6 +1984,7 @@ export const ChatRowContent = ({
 							commandOutputTruncated={message.commandOutputTruncated}
 							messageTs={message.ts}
 							isLast={isLast}
+							exitCode={message.metadata?.exitCode}
 						/>
 					)
 				case "use_mcp_server":

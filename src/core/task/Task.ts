@@ -3766,6 +3766,7 @@ ${protocolHint}
 						partial,
 						contextCondense,
 						contextTruncation,
+						metadata: options.metadata,
 					})
 				}
 			} else {

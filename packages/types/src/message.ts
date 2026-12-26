@@ -330,6 +330,7 @@ export const clineMessageSchema = z.object({
 		.object({
 			kiloCode: kiloCodeMetaDataSchema.optional(),
 			agentManagerServerUserFeedback: z.boolean().optional(),
+			exitCode: z.number().optional(),
 		})
 		.optional(),
 	// kilocode_change end

@@ -391,7 +391,10 @@ export async function executeCommandInTerminal(
 				undefined,
 				undefined,
 				undefined,
-				{ isNonInteractive: true },
+				{
+					isNonInteractive: true,
+					metadata: { exitCode: exitDetails?.exitCode },
+				},
 			)
 			// kilocode_change end
 			completed = true
@@ -467,6 +470,7 @@ export async function executeCommandInTerminal(
 			finalCommandOutputPersisted ??
 			task.say("command_output", result, undefined, undefined, undefined, undefined, {
 				isNonInteractive: true,
+				metadata: { exitCode: exitDetails?.exitCode },
 			})
 		completed = true
 		if (!finalStatusPosted) {
