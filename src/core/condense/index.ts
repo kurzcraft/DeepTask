@@ -106,7 +106,13 @@ function truncateToolResultText(text: string, maxChars: number): string {
 	if (text.length <= maxChars) {
 		return text
 	}
-	return `${text.slice(0, maxChars)}\n[Truncated stale tool result]`
+	const marker = "\n[Truncated stale tool result]\n"
+	const budget = Math.max(0, maxChars - marker.length)
+	// Keep a short head so the command is identifiable, then the tail so
+	// LOG=/EXIT= and other verdicts still reach the model.
+	const headChars = Math.min(Math.floor(budget * 0.2), 800)
+	const tailChars = Math.max(0, budget - headChars)
+	return `${text.slice(0, headChars)}${marker}${text.slice(-tailChars)}`
 }
 
 /** Keep the newest tool_result nearly intact; older dumps caused 32k→200k rebound. */

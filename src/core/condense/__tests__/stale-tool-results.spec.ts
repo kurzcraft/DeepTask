@@ -95,7 +95,28 @@ describe("compactStaleToolResults", () => {
 		expect(toolResultText(compacted[4]).length).toBeLessThanOrEqual(RECENT_TOOL_RESULT_MAX_CHARS + 40)
 		expect(toolResultText(compacted[6]).length).toBeLessThanOrEqual(MOST_RECENT_TOOL_RESULT_MAX_CHARS + 40)
 		expect(toolResultText(compacted[6]).startsWith("N")).toBe(true)
+		expect(toolResultText(compacted[6]).endsWith("N")).toBe(true)
 		expect(toolResultText(messages[2])).toHaveLength(20_000)
+	})
+
+	it("keeps LOG=/EXIT= from a huge newest command dump instead of only the webpack head", () => {
+		const head = Array.from({ length: 2000 }, (_, i) => `chunk-${i}.js  ${String(i).padStart(5, "0")}.00 kB`).join("\n")
+		const newest = `${head}\nLOG=EXTRA/output/package_install_959.log\nEXIT=0`
+		expect(newest.length).toBeGreaterThan(MOST_RECENT_TOOL_RESULT_MAX_CHARS)
+		const messages: ApiMessage[] = [
+			{ role: "user", content: "task", ts: 1 },
+			toolUse("pack", 2),
+			toolResult("pack", newest, 3),
+		]
+
+		const compacted = compactStaleToolResults(messages)
+		const text = toolResultText(compacted[2])
+		expect(text.length).toBeLessThanOrEqual(MOST_RECENT_TOOL_RESULT_MAX_CHARS + 40)
+		expect(text).toContain("[Truncated stale tool result]")
+		expect(text).toContain("LOG=EXTRA/output/package_install_959.log")
+		expect(text).toContain("EXIT=0")
+		expect(text.trim().endsWith("EXIT=0")).toBe(true)
+		expect(text.indexOf("[Truncated stale tool result]")).toBeLessThan(text.indexOf("EXIT=0"))
 	})
 })
 
