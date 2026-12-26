@@ -3865,7 +3865,11 @@ export class ClineProvider
 		if (!focusedId) {
 			return this.getCurrentTask()?.taskId
 		}
-		return this.parallelManager.getConversationById(focusedId)?.sessionId
+		const conversation = this.parallelManager.getConversationById(focusedId)
+		// A settled chat may keep its conversation id after the live Task
+		// leaves clineStack and before sessionId is rebound. Falling through
+		// to undefined made the empty snapshot look like New Chat.
+		return conversation?.sessionId || conversation?.id || this.getCurrentTask()?.taskId
 	}
 
 	private pageTranscriptSnapshot(
@@ -5074,9 +5078,10 @@ export class ClineProvider
 		if (!focusedId) {
 			return this.getCurrentTask()
 		}
-		const sessionId = this.parallelManager.getConversationById(focusedId)?.sessionId
+		const conversation = this.parallelManager.getConversationById(focusedId)
+		const sessionId = conversation?.sessionId || conversation?.id
 		if (!sessionId) {
-			return undefined
+			return this.getCurrentTask()
 		}
 		return (
 			this.clineStack.find((task) => task.taskId === sessionId || task.subagent?.sessionId === sessionId) ??
@@ -5084,7 +5089,8 @@ export class ClineProvider
 			// while its ParallelManager session still holds the live Task. Falling
 			// back to the stack top here would paint the parent; returning undefined
 			// paints an empty chat. Bind the session Task so auto-jump cannot blank.
-			this.parallelManager.getSession?.(sessionId)?.task
+			this.parallelManager.getSession?.(sessionId)?.task ??
+			this.getCurrentTask()
 		)
 	}
 

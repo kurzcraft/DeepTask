@@ -445,6 +445,16 @@ export class Terminal extends BaseTerminal {
 			// Ensure clipboard is restored even if an error occurs
 			await vscode.env.clipboard.writeText(tempCopyBuffer)
 			throw error
+		} finally {
+			// kilocode_change start
+			// selectAll / selectToPreviousCommand move the viewport to the
+			// start of the selection. Restore the live prompt after recovery.
+			try {
+				await vscode.commands.executeCommand("workbench.action.terminal.scrollToBottom")
+			} catch {
+				// Viewport restore is best-effort and must not hide copy errors.
+			}
+			// kilocode_change end
 		}
 	}
 

@@ -13,6 +13,7 @@ function makeProvider(overrides?: Record<string, unknown>) {
 		pendingNewConversation: undefined,
 		getState: vi.fn().mockResolvedValue({ agentWorkspaceManagementEnabled: true }),
 		getWorkspaceService: vi.fn().mockReturnValue({ create, claim }),
+		incrementalImageOmitter: { invalidate: vi.fn() },
 		postMessageToWebview: vi.fn(),
 		log: vi.fn(),
 		parallelManager: {
@@ -273,5 +274,27 @@ describe("ClineProvider workspace routing", () => {
 		provider.parallelManager.getSession.mockReturnValue({ task: child })
 
 		expect(provider.getFocusedChatTask()).toBe(child)
+	})
+
+	it("getFocusedChatTask matches a settled task by conversation id after sessionId is cleared", () => {
+		const settled = { taskId: "cv-done", clineMessages: [{ text: "done" }] }
+		const { provider } = makeProvider({
+			clineStack: [settled],
+		})
+		provider.parallelManager.focusedConversationId = "cv-done"
+		provider.parallelManager.getConversationById = vi.fn(() => ({ id: "cv-done" }))
+		provider.parallelManager.getSession.mockReturnValue(undefined)
+
+		expect(provider.getFocusedChatTask()).toBe(settled)
+	})
+
+	it("focusedSessionId falls back to conversation id so a settled chat is not posted as New Chat", () => {
+		const { provider } = makeProvider({
+			clineStack: [],
+		})
+		provider.parallelManager.focusedConversationId = "cv-done"
+		provider.parallelManager.getConversationById = vi.fn(() => ({ id: "cv-done" }))
+
+		expect((provider as any).focusedSessionId()).toBe("cv-done")
 	})
 })
