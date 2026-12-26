@@ -248,6 +248,36 @@ Installing...`
 		expect(screen.queryByText("Installing...")).not.toBeInTheDocument()
 	})
 
+	it("keeps a green status dot from EXIT=0 without a live exited event", () => {
+		const commandText = `bash EXTRA/bash/run.sh
+Output:
+LOG=EXTRA/output/run.log
+EXIT=0`
+
+		const { container } = render(
+			<ExtensionStateWrapper>
+				<CommandExecution executionId="test-1" text={commandText} isLast={true} />
+			</ExtensionStateWrapper>,
+		)
+
+		expect(container.querySelector(".bg-green-600")).toBeInTheDocument()
+	})
+
+	it("keeps a red status dot from EXIT=1 without a live exited event", () => {
+		const commandText = `bash EXTRA/bash/run.sh
+Output:
+LOG=EXTRA/output/run.log
+EXIT=1`
+
+		const { container } = render(
+			<ExtensionStateWrapper>
+				<CommandExecution executionId="test-1" text={commandText} isLast={true} />
+			</ExtensionStateWrapper>,
+		)
+
+		expect(container.querySelector(".bg-red-600")).toBeInTheDocument()
+	})
+
 	it("should parse command with output", () => {
 		const commandText = `npm install
 Output:

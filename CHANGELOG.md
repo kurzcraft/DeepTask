@@ -6,7 +6,8 @@
 
 - A live conversation after continuation or retry no longer stays idle on the left rail because a stale `completedAt` marker blocked the spinner. Broadcast upgrades the session back to `running` and clears that marker when the task loop is actually live; leftover occupancy after a green completion still cannot resurrect a settled row.
 - Completing a task no longer jumps the webview to an empty New Chat snapshot. A settled conversation keeps its rail id after the live Task leaves `clineStack`, so `focusedSessionId` / `getFocusedChatTask` still bind that chat instead of posting a blank home.
-- After a command finishes, the integrated terminal scrolls back to the bottom prompt instead of remaining at the top of a `selectAll` capture. `getTerminalContents` also returns the captured tail so the model still sees `LOG=` / `EXIT=`.
+- After a command finishes, the integrated terminal scrolls back to the bottom prompt instead of remaining at the top of a `selectAll` capture. `getTerminalContents` keeps the captured `LOG=` / `EXIT=` tail so the model can read the verdict without opening the log file.
+- The latest finished command keeps its green/red status dot. The chat infers `EXIT=` / `Exit code` from the captured output when the live `exited` event is gone; the last row no longer stays on a spinner just because it is `isLast`.
 
 ## 9.5.8
 

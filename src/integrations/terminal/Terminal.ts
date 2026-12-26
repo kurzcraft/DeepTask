@@ -426,7 +426,10 @@ export class Terminal extends BaseTerminal {
 				return ""
 			}
 
-			// Process multi-line content
+			// Process multi-line content. The last captured line is often the
+			// live prompt, but script-first commands print LOG=/EXIT= there.
+			// Always keep that tail so the model sees the verdict without
+			// opening the log file.
 			const lines = terminalContents.split("\n")
 			const lastLine = lines.pop()?.trim()
 
@@ -437,7 +440,8 @@ export class Terminal extends BaseTerminal {
 					i--
 				}
 
-				terminalContents = lines.slice(Math.max(i, 0)).join("\n")
+				const body = lines.slice(Math.max(i, 0)).join("\n")
+				terminalContents = body ? `${body}\n${lastLine}` : lastLine
 			}
 
 			return terminalContents

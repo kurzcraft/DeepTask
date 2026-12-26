@@ -55,4 +55,17 @@ describe("Terminal.getTerminalContents viewport restore", () => {
 		expect(executeCommand).toHaveBeenCalledWith("workbench.action.terminal.scrollToBottom")
 		expect(lastCommand()).toBe("workbench.action.terminal.scrollToBottom")
 	})
+
+	it("keeps the captured LOG=/EXIT= tail so the model does not need the log file", async () => {
+		readText.mockReset()
+		readText.mockResolvedValueOnce("old-clipboard").mockResolvedValueOnce(
+			["prompt$", "running...", "LOG=EXTRA/output/run.log", "EXIT=0"].join("\n"),
+		)
+
+		const contents = await Terminal.getTerminalContents(-1)
+
+		expect(contents).toContain("LOG=EXTRA/output/run.log")
+		expect(contents).toContain("EXIT=0")
+		expect(contents.trim().endsWith("EXIT=0")).toBe(true)
+	})
 })

@@ -82,11 +82,27 @@ describe("CommandExecutionBlock", () => {
 			expect(container.querySelector(".animate-spin")).toBeInTheDocument()
 		})
 
-		it("shows running indicator (spinner) when Output marker present and isLast but no output", () => {
+		it("keeps the green status dot on the latest finished command instead of a spinner", () => {
 			const text = `npm install\n${COMMAND_OUTPUT_STRING}`
 			const { container } = render(<CommandExecutionBlock text={text} isLast={true} />)
 
-			expect(container.querySelector(".animate-spin")).toBeInTheDocument()
+			expect(container.querySelector(".animate-spin")).not.toBeInTheDocument()
+			expect(container.querySelector(".bg-green-500")).toBeInTheDocument()
+		})
+
+		it("infers a green status dot from EXIT=0 when the host did not pass exitCode", () => {
+			const text = `bash EXTRA/bash/run.sh\n${COMMAND_OUTPUT_STRING}LOG=EXTRA/output/run.log\nEXIT=0`
+			const { container } = render(<CommandExecutionBlock text={text} isLast={true} />)
+
+			expect(container.querySelector(".bg-green-500")).toBeInTheDocument()
+			expect(container.querySelector(".animate-spin")).not.toBeInTheDocument()
+		})
+
+		it("infers a red status dot from EXIT=1 when the host did not pass exitCode", () => {
+			const text = `bash EXTRA/bash/run.sh\n${COMMAND_OUTPUT_STRING}LOG=EXTRA/output/run.log\nEXIT=1`
+			const { container } = render(<CommandExecutionBlock text={text} isLast={true} />)
+
+			expect(container.querySelector(".bg-red-500")).toBeInTheDocument()
 		})
 
 		it("shows error indicator (red) when exitCode is non-zero", () => {

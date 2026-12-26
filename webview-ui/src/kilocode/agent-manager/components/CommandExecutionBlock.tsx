@@ -45,6 +45,20 @@ function parseCommandAndOutput(text: string | undefined): { command: string; out
 	}
 }
 
+function parseExitCodeFromOutput(output: string | undefined): number | undefined {
+	if (!output) {
+		return undefined
+	}
+
+	const match = output.match(/(?:^|\n)\s*(?:EXIT|Exit code)\s*[:=]\s*(-?\d+)\s*$/im)
+	if (!match) {
+		return undefined
+	}
+
+	const parsed = Number(match[1])
+	return Number.isNaN(parsed) ? undefined : parsed
+}
+
 /**
  * Strip terminal escape sequences and non-printable control characters.
  * This prevents "blank" outputs caused by ANSI control codes.
@@ -77,25 +91,30 @@ export const CommandExecutionBlock = memo(
 		const output = useMemo(() => sanitizeOutput(rawOutput), [rawOutput])
 		const hasOutput = useMemo(() => /\S/.test(output), [output])
 		const hasOutputMarker = useMemo(() => text.indexOf(COMMAND_OUTPUT_STRING) !== -1, [text])
-		const isCompleted = exitCode !== undefined || terminalStatus === "timeout" || terminalStatus === "exited"
+		const inferredExitCode = useMemo(() => parseExitCodeFromOutput(output), [output])
+		const resolvedExitCode = exitCode ?? inferredExitCode
+		const isCompleted =
+			resolvedExitCode !== undefined || terminalStatus === "timeout" || terminalStatus === "exited"
 
 		// Determine status - deterministic based on exit code
 		const status: CommandStatus = useMemo(() => {
-			// Running: has output marker but no output yet, only for the most recent command
-			if (!isCompleted && (isRunning || (hasOutputMarker && isLast)) && !hasOutput) {
+			// Running only while the host still marks the command live. An
+			// isLast + Output: row with no body used to stay on a spinner
+			// after exit, which dropped the green/red status dot.
+			if (!isCompleted && isRunning && !hasOutput) {
 				return "running"
 			}
 			// Error: timeout or non-zero exit code
-			if (terminalStatus === "timeout" || (exitCode !== undefined && exitCode !== 0)) {
+			if (terminalStatus === "timeout" || (resolvedExitCode !== undefined && resolvedExitCode !== 0)) {
 				return "error"
 			}
 			// Success: zero exit code, has output, or has output marker (executed but no visible output)
-			if (exitCode === 0 || hasOutput || hasOutputMarker) {
+			if (resolvedExitCode === 0 || hasOutput || hasOutputMarker) {
 				return "success"
 			}
 			// Pending: waiting for approval/execution
 			return "pending"
-		}, [isCompleted, isRunning, hasOutputMarker, isLast, hasOutput, terminalStatus, exitCode])
+		}, [isCompleted, isRunning, hasOutputMarker, isLast, hasOutput, terminalStatus, resolvedExitCode])
 
 		const isError = status === "error"
 

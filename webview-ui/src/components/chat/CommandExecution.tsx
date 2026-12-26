@@ -67,6 +67,13 @@ export const CommandExecution = ({
 	// task message (this is the case for completed commands) or from the
 	// streaming output (this is the case for running commands).
 	const output = streamingOutput || fullOutput || parsedOutput
+	const inferredExitCode = useMemo(() => parseExitCodeFromOutput(output), [output])
+	const displayStatus =
+		status?.status === "exited"
+			? status
+			: inferredExitCode !== undefined
+				? { status: "exited" as const, exitCode: inferredExitCode, executionId }
+				: status
 
 	// Extract command patterns from the actual command that was executed
 	const commandPatterns = useMemo<CommandPattern[]>(() => {
@@ -186,14 +193,14 @@ export const CommandExecution = ({
 				<div className="flex flex-row items-center gap-2">
 					{icon}
 					{title}
-					{status?.status === "exited" && (
+					{displayStatus?.status === "exited" && (
 						<div className="flex flex-row items-center gap-2 font-mono text-xs">
 							<StandardTooltip
-								content={t("chat.commandExecution.exitStatus", { exitStatus: status.exitCode })}>
+								content={t("chat.commandExecution.exitStatus", { exitStatus: displayStatus.exitCode })}>
 								<div
 									className={cn(
 										"rounded-full size-2",
-										status.exitCode === 0 ? "bg-green-600" : "bg-red-600",
+										displayStatus.exitCode === 0 ? "bg-green-600" : "bg-red-600",
 									)}
 								/>
 							</StandardTooltip>
@@ -285,4 +292,18 @@ const parseCommandAndOutput = (text: string | undefined) => {
 		command: text.slice(0, index),
 		output: text.slice(index + COMMAND_OUTPUT_STRING.length),
 	}
+}
+
+const parseExitCodeFromOutput = (output: string | undefined): number | undefined => {
+	if (!output) {
+		return undefined
+	}
+
+	const match = output.match(/(?:^|\n)\s*(?:EXIT|Exit code)\s*[:=]\s*(-?\d+)\s*$/im)
+	if (!match) {
+		return undefined
+	}
+
+	const parsed = Number(match[1])
+	return Number.isNaN(parsed) ? undefined : parsed
 }
