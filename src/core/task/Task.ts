@@ -2761,6 +2761,17 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	// kilocode_change start
+	/**
+	 * Config the UI and sticky persistence must observe. During a stream the
+	 * live handler stays on the in-flight snapshot, but a profile switch has
+	 * already been accepted into `pendingApiConfiguration`. Posting the stale
+	 * live object under the new profile name lets Settings/retry upsert the
+	 * previous credentials onto the target profile.
+	 */
+	public getEffectiveApiConfiguration(): ProviderSettings {
+		return this.pendingApiConfiguration ?? this.apiConfiguration
+	}
+
 	private applyApiConfiguration(newApiConfiguration: ProviderSettings): void {
 		this.apiConfiguration = newApiConfiguration
 		this.api = buildApiHandler(this.apiConfiguration)

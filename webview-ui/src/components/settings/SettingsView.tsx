@@ -313,7 +313,10 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>((props, ref)
 			return
 		}
 
-		setCachedState((prevCachedState) => ({ ...prevCachedState, ...extensionState }))
+		// A profile switch only changes the name. Merging the previous chat's
+		// cached apiConfiguration onto the newly selected profile rewrote the
+		// target credentials while the UI still showed the old provider.
+		setCachedState(extensionState)
 		prevApiConfigName.current = currentApiConfigName
 		setChangeDetected(false)
 		// kilocode_change start - Don't reset editingApiConfigName if we have an editingProfile prop (from auth return)

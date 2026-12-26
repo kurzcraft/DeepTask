@@ -761,6 +761,35 @@ describe("ProviderSettingsManager", () => {
 			expect(storedConfig).toEqual(expectedConfig)
 		})
 
+		it("refuses to overwrite a named profile with another profile's config object", async () => {
+			const existingConfig: ProviderProfiles = {
+				currentApiConfigName: "source",
+				apiConfigs: {
+					source: {
+						apiProvider: "anthropic",
+						apiKey: "source-key",
+						id: "source-id",
+					},
+					target: {
+						apiProvider: "deepseek",
+						deepSeekApiKey: "target-key",
+						id: "target-id",
+					},
+				},
+			}
+
+			mockSecrets.get.mockResolvedValue(JSON.stringify(existingConfig))
+
+			await expect(
+				providerSettingsManager.saveConfig("target", {
+					apiProvider: "anthropic",
+					apiKey: "source-key",
+					id: "source-id",
+				}),
+			).rejects.toThrow("Refusing to overwrite profile 'target'")
+			expect(mockSecrets.store).not.toHaveBeenCalled()
+		})
+
 		it("should throw error if secrets storage fails", async () => {
 			mockSecrets.get.mockResolvedValue(
 				JSON.stringify({

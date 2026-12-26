@@ -1036,6 +1036,7 @@ export const webviewMessageHandler = async (
 				currentBound?.workspacePath ??
 				folderPath
 			if (provider.pendingNewConversation && !requestedFolder && !requestedWorkspace) {
+				await provider.postStateToWebview()
 				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
 				break
 			}
@@ -1044,6 +1045,7 @@ export const webviewMessageHandler = async (
 				provider.pendingNewConversation.folderPath === folderPath &&
 				(provider.pendingNewConversation.workspacePath ?? folderPath) === workspacePath
 			) {
+				await provider.postStateToWebview()
 				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
 				break
 			}
@@ -3730,6 +3732,34 @@ export const webviewMessageHandler = async (
 					)
 
 					vscode.window.showErrorMessage(t("common:errors.rename_api_config"))
+				}
+			}
+			break
+		case "switchProviderProfile":
+			if (message.text) {
+				try {
+					const task = provider.getCurrentTask()
+					const modelId =
+						typeof message.values?.modelId === "string" && message.values.modelId.length > 0
+							? message.values.modelId
+							: undefined
+					if (task) {
+						const result = await provider.switchProviderProfileWithPreflight(
+							message.text,
+							task,
+							modelId,
+						)
+						if (!result.ok) {
+							vscode.window.showErrorMessage(result.reason)
+						}
+					} else {
+						await provider.activateProviderProfile({ name: message.text })
+					}
+				} catch (error) {
+					provider.log(
+						`Error switch provider profile: ${JSON.stringify(error, Object.getOwnPropertyNames(error), 2)}`,
+					)
+					vscode.window.showErrorMessage(t("common:errors.load_api_config"))
 				}
 			}
 			break

@@ -5016,6 +5016,7 @@ describe("Queued message processing after condense", () => {
 		expect(task.api).toBe(activeApi)
 		expect(task.apiConfiguration).toBe(apiConfig)
 		expect((task as any).pendingApiConfiguration).toEqual(nextConfiguration)
+		expect(task.getEffectiveApiConfiguration()).toEqual(nextConfiguration)
 
 		task.isStreaming = false
 		;(task as any).applyPendingApiConfiguration()

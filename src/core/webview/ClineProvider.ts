@@ -3090,8 +3090,15 @@ export class ClineProvider
 			// the same profile can hold different models. Guard the call: test
 			// doubles and partial Task-like objects may omit the setter, and a
 			// throw here used to skip the history write entirely.
+			// During a stream/retry the live handler is still the previous
+			// snapshot; persist the pending/effective overlay so the new
+			// profile name is not paired with the old model.
 			if (typeof task.setTaskApiModelId === "function") {
-				task.setTaskApiModelId(task.apiConfiguration ? getModelId(task.apiConfiguration) : undefined)
+				const effective =
+					typeof task.getEffectiveApiConfiguration === "function"
+						? task.getEffectiveApiConfiguration()
+						: task.apiConfiguration
+				task.setTaskApiModelId(effective ? getModelId(effective) : undefined)
 			}
 
 			const history = this.getGlobalState("taskHistory") ?? []
@@ -3173,11 +3180,18 @@ export class ClineProvider
 				return { ok: false, reason: `Model "${candidateModel.id}" did not return a valid response.` }
 			}
 			await iterator.return?.(undefined)
-
-			if (modelId) {
-				await this.providerSettingsManager.saveConfig(name, providerSettings)
-			}
+			// Never persist a conversation-scoped model overlay onto the shared
+			// named profile. saveConfig(name, overlay) used to rewrite the target
+			// profile with this chat's model (and, on a mismatched object, the
+			// previous profile's credentials). Other conversations on the same
+			// profile then inherited that pollution.
 			await this.activateProviderProfile({ name })
+			if (modelId) {
+				this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
+				if (typeof task.setTaskApiModelId === "function") {
+					task.setTaskApiModelId(modelId)
+				}
+			}
 			return { ok: true, modelId: candidateModel.id }
 		} catch (error) {
 			return {
@@ -3984,7 +3998,16 @@ export class ClineProvider
 				clineMessagesTombstoned: 0,
 				userMessageRail: [],
 				transcriptLength: 0,
-				taskMessage: undefined,
+				// Use null so postMessage keeps the field. `undefined` is dropped
+				// and the webview merge then restores the previous chat's
+				// taskMessage / transcriptPageTaskId, so New Chat never leaves
+				// the last conversation.
+				taskMessage: null,
+				transcriptPageTaskId: null,
+				transcriptPageInstanceId: null,
+				transcriptPageStartIndex: 0,
+				transcriptPageHasPrevious: false,
+				transcriptPageHasNext: false,
 			}
 		}
 		const focusedTask = this.getFocusedChatTask()
@@ -4241,7 +4264,9 @@ export class ClineProvider
 		// from the unrelated conversation just left. Own/parent first; if
 		// neither exists, leave the name unset rather than showing other-profile.
 		const postedApiConfiguration = focusedChatTask
-			? (focusedChatTask.apiConfiguration ?? apiConfiguration)
+			? ((typeof focusedChatTask.getEffectiveApiConfiguration === "function"
+					? focusedChatTask.getEffectiveApiConfiguration()
+					: focusedChatTask.apiConfiguration) ?? apiConfiguration)
 			: apiConfiguration
 		const postedApiConfigName = focusedChatTask
 			? this.resolveFocusedStickyProfileName(focusedChatTask)
@@ -4277,7 +4302,7 @@ export class ClineProvider
 				await getKilocodeDefaultModel(apiConfiguration.kilocodeToken, apiConfiguration.kilocodeOrganizationId)
 			).defaultModel,
 			currentTaskItem: this.pendingNewConversation
-				? undefined
+				? null
 				: (taskHistory || []).find(
 						(item: HistoryItem) =>
 							item.id === (this.getFocusedChatTask()?.taskId ?? this.focusedSessionId()),

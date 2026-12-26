@@ -1,5 +1,13 @@
 # Deeptask
 
+## 9.5.8
+
+### Patch Changes
+
+- Switching a provider profile (chat, tool, or API retry) no longer writes the previous conversation's credentials or model overlay onto the newly selected named profile. `saveConfig` refuses a config object whose id belongs to another profile; preflight keeps conversation-scoped models off the shared profile; the chat model picker uses `switchProviderProfile` instead of `upsertApiConfiguration`.
+- Two conversations on the same provider can keep different models. Mid-stream/retry UI posts `getEffectiveApiConfiguration()` so the new profile name is not paired with the in-flight snapshot.
+- New Chat on an already-pending empty conversation re-posts the empty snapshot (`taskMessage`/`currentTaskItem`/`transcriptPageTaskId` as `null`) so the webview does not merge back the previous chat. Pause/Cancel no longer treats leftover composer text as a new user turn.
+
 ## 9.5.7
 
 ### Patch Changes

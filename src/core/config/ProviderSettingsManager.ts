@@ -636,8 +636,9 @@ export class ProviderSettingsManager {
 
 	/**
 	 * Save a config with the given name.
-	 * Preserves the ID from the input 'config' object if it exists,
-	 * otherwise generates a new one (for creation scenarios).
+	 * Existing names keep their stored id. Incoming objects that already belong
+	 * to a different named profile must not clobber this name (switch/retry used
+	 * to write the previous chat's credentials under the newly selected name).
 	 */
 	public async saveConfig(name: string, config: ProviderSettingsWithId): Promise<string> {
 		try {
@@ -648,6 +649,13 @@ export class ProviderSettingsManager {
 				await this.validateAutocompleteConstraint(providerProfiles, name, config.profileType)
 
 				const existingEntry = providerProfiles.apiConfigs[name]
+				const incomingId = typeof config.id === "string" && config.id.length > 0 ? config.id : undefined
+				if (existingEntry?.id && incomingId && incomingId !== existingEntry.id) {
+					throw new Error(
+						`Refusing to overwrite profile '${name}' with a config that belongs to another profile`,
+					)
+				}
+
 				const existingIds = new Set(
 					Object.values(providerProfiles.apiConfigs)
 						.map((c) => c.id)

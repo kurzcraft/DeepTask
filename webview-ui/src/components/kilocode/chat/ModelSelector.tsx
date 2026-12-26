@@ -1,6 +1,6 @@
 import { useMemo } from "react"
 import { SelectDropdown, DropdownOptionType, type DropdownOption } from "@/components/ui"
-import { OPENROUTER_DEFAULT_PROVIDER_NAME, type ProviderSettings } from "@roo-code/types"
+import { type ProviderSettings } from "@roo-code/types"
 import { vscode } from "@src/utils/vscode"
 import { useAppTranslation } from "@src/i18n/TranslationContext"
 import { cn } from "@src/lib/utils"
@@ -103,13 +103,14 @@ export const ModelSelector = ({
 			// don't reset openRouterSpecificProvider
 			return
 		}
+		// Conversation-scoped overlay only. upsertApiConfiguration used to
+		// rewrite the shared named profile, so the last chat's model leaked
+		// into every other conversation on the same provider.
 		vscode.postMessage({
-			type: "upsertApiConfiguration",
+			type: "switchProviderProfile",
 			text: currentApiConfigName,
-			apiConfiguration: {
-				...apiConfiguration,
-				[modelIdKey]: value,
-				openRouterSpecificProvider: OPENROUTER_DEFAULT_PROVIDER_NAME,
+			values: {
+				modelId: value,
 			},
 		})
 	}

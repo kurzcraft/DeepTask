@@ -353,7 +353,8 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			expect(createMessage).toHaveBeenCalledOnce()
 		})
 
-		it("saves the selected model only after a successful connectivity and context preflight", async () => {
+		it("keeps a conversation model overlay off the shared named profile", async () => {
+			task.setTaskApiModelId = vi.fn()
 			buildApiHandlerMock.mockReturnValueOnce({
 				getModel: vi.fn().mockReturnValue({ id: "openai/gpt-4.1", info: { contextWindow: 128000 } }),
 				createMessage: vi.fn(() =>
@@ -366,17 +367,9 @@ describe("ClineProvider - API Handler Rebuild Guard", () => {
 			const result = await provider.switchProviderProfileWithPreflight("target-config", task, "openai/gpt-4.1")
 
 			expect(result).toEqual({ ok: true, modelId: "openai/gpt-4.1" })
-			expect((provider as any).providerSettingsManager.saveConfig).toHaveBeenCalledWith(
-				"target-config",
-				expect.objectContaining({
-					apiProvider: "openrouter",
-					openRouterModelId: "openai/gpt-4.1",
-				}),
-			)
+			expect((provider as any).providerSettingsManager.saveConfig).not.toHaveBeenCalled()
 			expect(provider.activateProviderProfile).toHaveBeenCalledWith({ name: "target-config" })
-			const saveOrder = (provider as any).providerSettingsManager.saveConfig.mock.invocationCallOrder[0]
-			const activateOrder = vi.mocked(provider.activateProviderProfile).mock.invocationCallOrder[0]
-			expect(saveOrder).toBeLessThan(activateOrder)
+			expect(task.setTaskApiModelId).toHaveBeenCalledWith("openai/gpt-4.1")
 		})
 	})
 

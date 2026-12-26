@@ -2168,7 +2168,16 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			// secondary (usually Terminate) path as well.
 			armDeadLetterWatchdog()
 
-			const trimmedInput = text?.trim()
+			// Pause/cancel must never treat leftover composer text as a new
+			// user turn. Passing inputValue into this handler used to re-insert
+			// the previous prompt when Cancel raced past isStreaming.
+			const isPauseOrCancel =
+				isStreaming ||
+				isActivelyRunning === true ||
+				activeCommandCount > 0 ||
+				didClickCancel ||
+				clineAsk === "command_output"
+			const trimmedInput = isPauseOrCancel ? "" : text?.trim()
 
 			if (clineAsk === "command_output" || activeCommandCount > 0) {
 				// Abort the foreground command and cancel the owning task. The command-only
@@ -2301,14 +2310,18 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							const focusedId = parallelActiveConversationId
 							if (inputValueRef.current && leavingId && leavingId !== focusedId) {
 								writeChatDraft(inputValueRef.current, leavingId)
-							} else if (inputValueRef.current) {
-								writeChatDraft(inputValueRef.current, leavingId ?? focusedId)
+							} else if (inputValueRef.current && leavingId === focusedId) {
+								writeChatDraft(inputValueRef.current, leavingId)
 							}
-							const restoreId = leavingId === focusedId ? leavingId : focusedId
-							const restored = readChatDraft(restoreId)
 							skipDraftWriteRef.current = true
 							handleChatReset()
 							setOptimisticHomeTask(undefined)
+							// Opening a pending empty conversation must land on a
+							// blank composer. Restoring the leaving chat's draft
+							// made New Chat look like the previous prompt was
+							// re-inserted, and kept the UI on that conversation.
+							const restoreId = leavingId === focusedId ? leavingId : focusedId
+							const restored = leavingId && leavingId === focusedId ? readChatDraft(restoreId) : ""
 							inputValueRef.current = restored
 							skipDraftWriteRef.current = true
 							setInputValue(restored)
@@ -3740,7 +3753,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 															: "flex-[2] ml-0"
 													: "flex-1 ml-[6px]"
 											}
-											onClick={() => handleSecondaryButtonClick(inputValue, selectedImages)}>
+											onClick={() =>
+												liveLoopCancelOnly
+													? handleSecondaryButtonClick()
+													: handleSecondaryButtonClick(inputValue, selectedImages)
+											}>
 											{liveLoopCancelOnly ? t("chat:cancel.title") : secondaryButtonText}
 										</Button>
 									</StandardTooltip>
