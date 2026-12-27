@@ -117,6 +117,20 @@ describe("ClineProvider live-command registry (fix 6)", () => {
 		])
 	})
 
+	it("keeps a backgrounded daemon when a later exited event carries a dead pid", () => {
+		const child = { pid: process.pid }
+		provider.trackCommandExecutionStatus("task-a", "e1", "started", "self_wake.py start")
+		provider.trackCommandExecutionStatus("task-a", "e1", "backgrounded", "self_wake.py start", child.pid)
+		provider.trackCommandExecutionStatus("task-a", "e1", "exited", "self_wake.py start", 1)
+		expect(provider.getActiveCommands()).toEqual([
+			{
+				taskId: "task-a",
+				executionId: "e1",
+				command: "self_wake.py start",
+				pid: child.pid,
+			},
+		])
+	})
 
 	it("drops the row on exit when no live pid remains", () => {
 		provider.trackCommandExecutionStatus("task-a", "e1", "started", "echo done")

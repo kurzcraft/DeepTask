@@ -618,6 +618,23 @@ export async function executeCommandInTerminal(
 	// grouping command_output messages despite any gaps anyways).
 	await delay(50)
 
+	// After the parent has exited, re-register a still-alive pid= from the
+	// captured output. Live onLine / exited events often race that parse and
+	// drop the rail row; this post-return upsert is the durable path.
+	const detachedPidAfterReturn = parseDetachedPid(accumulatedOutput) ?? parseDetachedPid(result)
+	if (detachedPidAfterReturn) {
+		postCommandStatusToWebview(
+			provider,
+			{
+				executionId,
+				status: "backgrounded",
+				taskId: task.taskId,
+				command,
+			},
+			detachedPidAfterReturn,
+		)
+	}
+
 	// kilocode_change start
 	message = message ?? task.consumePendingCommandOutputFeedback()
 	// kilocode_change end

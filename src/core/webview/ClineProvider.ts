@@ -5153,10 +5153,11 @@ export class ClineProvider
 		if (status === "exited") {
 			// Only a still-alive detached daemon pid keeps the rail row.
 			// Do not reuse a `started` shell pid: that process is the parent
-			// that just exited. Prefer an explicit pid on this event, else the
-			// pid already stored on a backgrounded row.
-			const daemonPid =
-				pid && pid > 1 ? pid : existing?.status === "backgrounded" ? existing.pid : undefined
+			// that just exited. A dead pid on this event must not wipe a live
+			// backgrounded daemon already recorded from `pid=` output.
+			const eventPid = pid && pid > 1 ? pid : undefined
+			const storedDaemonPid = existing?.status === "backgrounded" ? existing.pid : undefined
+			const daemonPid = ClineProvider.isPidAlive(eventPid) ? eventPid : storedDaemonPid
 			if (ClineProvider.isPidAlive(daemonPid)) {
 				if (existing) {
 					existing.status = "backgrounded"

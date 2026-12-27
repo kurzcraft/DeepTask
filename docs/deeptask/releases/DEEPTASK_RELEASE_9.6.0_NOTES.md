@@ -6,7 +6,7 @@ The folder rail keeps a persistent Background Commands heading above the folder 
 
 The list shows only `execute_command` processes that no longer block inference (`backgrounded`). A wait that still holds the model (`started` / fallback) stays off the rail; switching back to that chat still restores Run/Kill/Continue. Hard `timeout` abort still removes the row. `trackCommandExecutionStatus` posts `activeCommands` into webview state so the heading is not missing after install.
 
-A start script that forks and exits immediately (`self_wake.py start`) no longer drops the daemon from the rail: the parent `exited` event keeps the row when a parsed `pid=` is still alive, and Kill sends SIGTERM to that pid. System prompts now require daemon start scripts to fork and exit 0 immediately so the next model turn is not blocked.
+A start script that forks and exits immediately (`self_wake.py start`) no longer drops the daemon from the rail: the parent `exited` event keeps the row when a parsed `pid=` is still alive, and Kill sends SIGTERM to that pid. A later `exited` event that carries a dead pid (the parent shell, or pid `1`) no longer overwrites a live `backgrounded` daemon already recorded from `pid=` output. After the command returns, a still-alive `pid=` is re-registered as `backgrounded`. System prompts now require daemon start scripts to fork and exit 0 immediately so the next model turn is not blocked.
 
 ## Force Continue is command-wait only
 
