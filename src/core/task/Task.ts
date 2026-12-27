@@ -1947,11 +1947,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			if (session) {
 				session.info.status = "completed"
 				session.info.result = result
-				await this.providerRef.deref()?.parallelManager?.notifyLiveParentOfChildSettlement?.(
-					this.taskId,
-					this.parentTaskId,
-					result,
-				)
+				await this.providerRef
+					.deref()
+					?.parallelManager?.notifyLiveParentOfChildSettlement?.(this.taskId, this.parentTaskId, result)
 			}
 		} catch (error) {
 			const message =
@@ -4167,9 +4165,7 @@ ${protocolHint}
 			}
 			const lastUi = this.clineMessages.at(-1)
 			const alreadyPaintedSameFeedback =
-				lastUi?.type === "say" &&
-				lastUi.say === "user_feedback" &&
-				(lastUi.text ?? "") === (text ?? "")
+				lastUi?.type === "say" && lastUi.say === "user_feedback" && (lastUi.text ?? "") === (text ?? "")
 			if (!alreadyPaintedSameFeedback) {
 				await this.say("user_feedback", text, images)
 			}
@@ -4357,10 +4353,11 @@ ${protocolHint}
 		}
 		// kilocode_change end
 
-		// A parked continuation after pause/cancel is a NEW user turn. Reusing the
-		// previous user text/images would resend the last prompt as if it were typed again.
-		// Edited resends still replace that same user turn and must keep the prefix.
-		if (pendingContinuation && pendingContinuation.options?.kind !== "edited_resend") {
+		// Pause/cancel resume is a NEW user turn. Reusing the previous user
+		// text/images would resend the last prompt as if it were typed again
+		// (yesButtonClicked and parked continuations both hit this). Edited
+		// resends still replace that same user turn and must keep the prefix.
+		if (!isEditedResend) {
 			modifiedOldUserContent = modifiedOldUserContent.filter((block) => block.type === "tool_result")
 		}
 
@@ -5795,9 +5792,7 @@ ${protocolHint}
 						// kilocode_change: only a deliberate cancel/replace is
 						// non-retryable. Transport AbortError must auto-retry.
 						const cancelled = this.isNonRetryableCancelledStream(error, streamAbortSignal)
-						const cancelReason: ClineApiReqCancelReason = cancelled
-							? "user_cancelled"
-							: "streaming_failed"
+						const cancelReason: ClineApiReqCancelReason = cancelled ? "user_cancelled" : "streaming_failed"
 
 						const rawErrorMessage = error.message ?? JSON.stringify(serializeError(error), null, 2)
 						const streamingFailedMessage = cancelled
@@ -7113,9 +7108,7 @@ ${protocolHint}
 			await this.backoffAndAnnounce(retryAttempt, error)
 
 			if (this.abort) {
-				throw new Error(
-					`[Task#attemptApiRequest] task ${this.taskId}.${this.instanceId} aborted during retry`,
-				)
+				throw new Error(`[Task#attemptApiRequest] task ${this.taskId}.${this.instanceId} aborted during retry`)
 			}
 
 			yield* this.attemptApiRequest(retryAttempt + 1, options)
@@ -7910,11 +7903,7 @@ ${protocolHint}
 				if (!entry.isFile() || !entry.name.endsWith(".md")) continue
 				const content = await fsp.readFile(entryPath, "utf8")
 				const identity = this.getTaskProgressIdentity(content)
-				if (
-					!forceContinueEnabled &&
-					identity &&
-					!this.isOwnedTaskProgressIdentity(identity)
-				) {
+				if (!forceContinueEnabled && identity && !this.isOwnedTaskProgressIdentity(identity)) {
 					continue
 				}
 				collectIncompleteLines(entryPath, content)

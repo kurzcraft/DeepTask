@@ -276,6 +276,9 @@ describe("SYSTEM_PROMPT", () => {
 		expect(prompt).toContain("Do not use inline heredocs")
 		expect(prompt).toContain("HARD LIMIT")
 		expect(prompt).toContain("more than 2 physical lines")
+		expect(prompt).toContain("self_wake.py start")
+		expect(prompt).toContain("fork and exit 0 immediately")
+		expect(prompt).toContain("Do not sleep, poll, or wait in the foreground")
 	})
 
 	it("requires progressive thinking instead of repeating the same analysis", async () => {
@@ -1101,11 +1104,15 @@ describe("SYSTEM_PROMPT", () => {
 		expect(enabledPrompt).not.toContain("longer than 80 lines")
 		expect(enabledPrompt).toContain("every item in THIS host's own files must be done")
 		expect(enabledPrompt).toContain("strictly distinguish THIS host's task files")
-		expect(enabledPrompt).toContain("the root is unfinished until every item on it AND every still-active light file")
+		expect(enabledPrompt).toContain(
+			"the root is unfinished until every item on it AND every still-active light file",
+		)
 		expect(enabledPrompt).toContain("Completing a child or light file does not complete the root")
 		expect(enabledPrompt).toContain("The root task cannot finish until the whole owned tree is done")
 		expect(enabledPrompt).toContain("Do not lower the bar")
-		expect(enabledPrompt).toContain("Partial progress, a child/light-file finish, or a convenient summary is not completion")
+		expect(enabledPrompt).toContain(
+			"Partial progress, a child/light-file finish, or a convenient summary is not completion",
+		)
 		expect(enabledPrompt).toContain("ordinary feedback, and edited resends are not new task starts")
 		expect(enabledPrompt).toContain("independently verifiable subtasks, not tool calls")
 		expect(enabledPrompt).toContain("Multiple tools in one subtask do not need repeated progress-file writes")

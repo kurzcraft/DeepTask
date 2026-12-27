@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import type { ParallelConversation, ParallelFolder, ParallelSession, ParallelWorkspace } from "@roo-code/types"
+import type {
+	ActiveCommandExecution,
+	ParallelConversation,
+	ParallelFolder,
+	ParallelSession,
+	ParallelWorkspace,
+} from "@roo-code/types"
 import { PARALLEL_MAIN_WORKSPACE } from "@roo-code/types"
 
 import { useAppTranslation } from "@/i18n/TranslationContext"
@@ -19,6 +25,7 @@ interface ParallelRailProps {
 	folders: ParallelFolder[]
 	conversations: ParallelConversation[]
 	htmlApps?: Array<{ path: string; name: string; folderPath?: string }>
+	activeCommands?: ActiveCommandExecution[]
 	activeConversationId?: string | null
 	currentFolderPath?: string | null
 	selectedId?: string | null
@@ -48,8 +55,7 @@ const itemClass = (active: boolean) =>
 			: "hover:bg-vscode-list-hoverBackground text-vscode-foreground",
 	)
 
-const normalizePath = (value: string | undefined) =>
-	(value ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
+const normalizePath = (value: string | undefined) => (value ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
 
 const samePath = (left: string | null | undefined, right: string | null | undefined) =>
 	normalizePath(left ?? undefined) === normalizePath(right ?? undefined) && Boolean(normalizePath(left ?? undefined))
@@ -78,10 +84,7 @@ const conversationWorkspacePath = (conversation: ParallelConversation) =>
 	conversation.workspacePath ?? conversation.folderPath
 
 const RunningRadialSpinner = ({ testId = "parallel-conversation-running" }: { testId?: string }) => (
-	<span
-		data-testid={testId}
-		aria-hidden="true"
-		className="relative w-3 h-3 shrink-0">
+	<span data-testid={testId} aria-hidden="true" className="relative w-3 h-3 shrink-0">
 		<span className="absolute inset-0 rounded-full border border-vscode-descriptionForeground/30" />
 		<span className="absolute inset-0 rounded-full border-2 border-transparent border-t-vscode-charts-blue animate-spin" />
 	</span>
@@ -89,10 +92,7 @@ const RunningRadialSpinner = ({ testId = "parallel-conversation-running" }: { te
 
 /** Parent blocked on dispatch_subagents: pulse, not the child-task spin. */
 const WaitingRadialSpinner = ({ testId = "parallel-conversation-waiting" }: { testId?: string }) => (
-	<span
-		data-testid={testId}
-		aria-hidden="true"
-		className="relative w-3 h-3 shrink-0">
+	<span data-testid={testId} aria-hidden="true" className="relative w-3 h-3 shrink-0">
 		<span className="absolute inset-0 rounded-full border border-vscode-charts-yellow/40" />
 		<span className="absolute inset-[2px] rounded-full bg-vscode-charts-yellow/85 animate-pulse" />
 	</span>
@@ -198,6 +198,7 @@ export const ParallelRail = ({
 	folders,
 	conversations,
 	htmlApps = [],
+	activeCommands = [],
 	activeConversationId,
 	currentFolderPath,
 	selectedId,
@@ -281,8 +282,7 @@ export const ParallelRail = ({
 		for (const conversation of conversations) {
 			if (
 				sessions.some(
-					(session) =>
-						session.status === "cancelled" && sessionMatchesConversation(session, conversation),
+					(session) => session.status === "cancelled" && sessionMatchesConversation(session, conversation),
 				)
 			) {
 				ids.add(conversation.id)
@@ -384,10 +384,7 @@ export const ParallelRail = ({
 		setCollapsedWorkspaces((prev) => {
 			const next = new Set(prev)
 			for (const conversation of conversations) {
-				if (
-					!executingConversationIds.has(conversation.id) &&
-					!waitingConversationIds.has(conversation.id)
-				) {
+				if (!executingConversationIds.has(conversation.id) && !waitingConversationIds.has(conversation.id)) {
 					continue
 				}
 				next.delete(`${conversation.folderPath}::${conversationWorkspacePath(conversation)}`)
@@ -563,11 +560,7 @@ export const ParallelRail = ({
 		})
 	}
 
-	const openWorkspaceOrExisting = (
-		folderPath: string,
-		workspacePath: string,
-		nested: ParallelConversation[],
-	) => {
+	const openWorkspaceOrExisting = (folderPath: string, workspacePath: string, nested: ParallelConversation[]) => {
 		const existing = nested.find((conversation) => conversation.sessionId) ?? nested[0]
 		if (existing) {
 			onSelect(`cv:${existing.id}`)
@@ -587,7 +580,10 @@ export const ParallelRail = ({
 		const running = session.status === "running"
 		const cancelled = session.status === "cancelled"
 		return (
-			<div key={session.sessionId} className="group relative flex items-center" data-testid="parallel-session-row">
+			<div
+				key={session.sessionId}
+				className="group relative flex items-center"
+				data-testid="parallel-session-row">
 				<button
 					aria-label={label}
 					onClick={() => onSelect(session.sessionId)}
@@ -700,7 +696,10 @@ export const ParallelRail = ({
 								<span className="truncate flex-1">{label}</span>
 								{cancelled && (
 									<span
-										className={cn("w-1.5 h-1.5 rounded-full shrink-0", sessionStatusColor.cancelled)}
+										className={cn(
+											"w-1.5 h-1.5 rounded-full shrink-0",
+											sessionStatusColor.cancelled,
+										)}
 									/>
 								)}
 								{unreadConversationIds.has(conversation.id) && (
@@ -781,8 +780,7 @@ export const ParallelRail = ({
 			}
 			return nestedConversations.some(
 				(conversation) =>
-					session.parentTaskId === conversation.id ||
-					session.parentTaskId === conversation.sessionId,
+					session.parentTaskId === conversation.id || session.parentTaskId === conversation.sessionId,
 			)
 		})
 		const workspaceActive = nestedConversations.some((conversation) => conversation.id === activeConversationId)
@@ -791,8 +789,7 @@ export const ParallelRail = ({
 				key={collapseKey}
 				className="flex flex-col gap-0.5"
 				data-testid="parallel-workspace-row"
-				data-workspace-path={workspacePath}
-			>
+				data-workspace-path={workspacePath}>
 				<div className="group relative flex items-center pl-3">
 					<button
 						aria-label={t("chat:parallel.toggleWorkspace")}
@@ -914,6 +911,51 @@ export const ParallelRail = ({
 						onClick={() => vscode.postMessage({ type: "parallel.openFolder" })}
 					/>
 				</StandardTooltip>
+			</div>
+
+			<div
+				className="px-1 pt-1 pb-1 flex flex-col gap-0.5 border-b border-vscode-panel-border"
+				data-testid="parallel-background-commands">
+				<span className="px-2 text-[11px] font-semibold uppercase tracking-wide text-vscode-descriptionForeground">
+					{t("chat:parallel.activeCommands")}
+				</span>
+				{activeCommands.length === 0 ? (
+					<span
+						className="px-2 text-[11px] text-vscode-descriptionForeground"
+						data-testid="parallel-no-active-commands">
+						{t("chat:parallel.noActiveCommands")}
+					</span>
+				) : (
+					activeCommands.map((cmd) => (
+						<div
+							key={`${cmd.taskId}:${cmd.executionId}`}
+							className="flex items-center gap-1 px-1 min-w-0"
+							data-testid="parallel-active-command">
+							<span
+								className="flex-1 min-w-0 truncate font-mono text-[11px] text-vscode-foreground"
+								title={cmd.command}>
+								{cmd.command || cmd.executionId}
+							</span>
+							<StandardTooltip content={t("chat:parallel.killCommand")}>
+								<button
+									aria-label={t("chat:parallel.killCommand")}
+									className="codicon codicon-trash p-1 rounded hover:bg-vscode-list-hoverBackground shrink-0"
+									data-testid="parallel-kill-command"
+									onClick={(e) => {
+										e.preventDefault()
+										e.stopPropagation()
+										vscode.postMessage({
+											type: "terminalOperation",
+											terminalOperation: "abort",
+											taskId: cmd.taskId,
+											executionId: cmd.executionId,
+										})
+									}}
+								/>
+							</StandardTooltip>
+						</div>
+					))
+				)}
 			</div>
 
 			<div className="px-1 pt-1 flex flex-col gap-0.5 pb-2">

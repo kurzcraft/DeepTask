@@ -7,6 +7,7 @@ import type { ModeConfig, PromptComponent } from "./mode.js"
 import type { TelemetrySetting } from "./telemetry.js"
 import type { Experiments } from "./experiment.js"
 import type { ClineMessage, QueuedMessage } from "./message.js"
+import type { ActiveCommandExecution } from "./terminal.js"
 import {
 	type MarketplaceItem,
 	type InstallMarketplaceItemOptions,
@@ -682,6 +683,8 @@ export type ExtensionState = Pick<
 
 	cwd?: string // Current working directory
 	htmlApps?: Array<{ path: string; name: string; folderPath: string }>
+	/** Live execute_command processes across all conversations (folder-rail list). */
+	activeCommands?: ActiveCommandExecution[]
 	telemetrySetting: TelemetrySetting
 	telemetryKey?: string
 	machineId?: string
@@ -1129,6 +1132,8 @@ export interface WebviewMessage {
 	terminalOperation?: "continue" | "abort"
 	terminalOperationText?: string // kilocode_change
 	terminalOperationImages?: string[] // kilocode_change
+	taskId?: string
+	executionId?: string
 	restoreCheckpoint?: boolean
 	historyPreviewCollapsed?: boolean
 	filters?: { type?: string; search?: string; tags?: string[] }

@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>Download Deeptask 9.5.9</strong></a>
+  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>Download Deeptask 9.6.0</strong></a>
   ·
   <a href="#start-in-three-minutes">Quick Start</a>
   ·
@@ -35,6 +35,8 @@
   <a href="#architecture-and-trust">Architecture</a>
 </p>
 
+> **Deeptask 9.6.0** The left folder rail keeps a persistent Background Commands heading above the folder list even when no rows are running. The list shows only `execute_command` processes that no longer block inference (`backgrounded`); a wait that still holds the model stays off the rail, and switching back to that chat still restores Run/Kill/Continue. Each listed row has a kill button that aborts that task's shell instead of the focused chat. A start script that forks and exits immediately (`self_wake.py start`) keeps the daemon on the rail when a parsed `pid=` is still alive, and Kill sends SIGTERM to that pid. A hard `timeout` abort still removes the row. `activeCommands` is posted into webview state so the heading is not missing after install. Force Continue stays on a live command wait only; leftover `proceedWhileRunning` text after the shell exits or the next API turn starts no longer keeps the button. Pause/cancel resume no longer resends the previous user prompt as a new turn; only an edited resend keeps that prefix. Falsification: the heading disappears when no background process is running; a blocking wait appears on the rail; a forked daemon vanishes from the rail after the parent exits; kill targets the current conversation; Force Continue remains after the command ends; Pause resume inserts the last user prompt again.
+>
 > **Deeptask 9.5.9** A live conversation after continuation or retry no longer stays idle on the left rail because a stale `completedAt` marker blocked the spinner. Completing a task stays on that chat instead of jumping to an empty New Chat snapshot. After a command finishes, the integrated terminal scrolls back to the bottom prompt and returns the captured `LOG=` / `EXIT=` tail so the model does not need the log file. The latest finished command keeps its green/red status dot instead of remaining on a spinner because it is last. Compacting a huge newest command dump still keeps the `LOG=` / `EXIT=` tail instead of only the webpack head. Falsification: a running chat still shows the idle rail icon; a completed subagent spins again from leftover occupancy; task completion jumps to the empty home; the terminal stays at the top after a command; the model cannot see `EXIT=`; the latest command has no color status dot after it finishes; a huge command dump still shows only the head.
 >
 > **Deeptask 9.5.8** Switching a provider during chat or API retry no longer writes the previous profile's credentials or model onto the newly selected named config. Two conversations on the same provider can keep different models. A second New Chat click re-posts the empty snapshot so the UI leaves the previous conversation. Pause/Cancel no longer treats leftover composer text as a new user turn. Falsification: switching to profile B copies A's keys into B; two chats on one profile share the last selected model; New Chat still shows the previous transcript; Pause inserts the last user prompt as a new bubble.
@@ -79,18 +81,18 @@
 
 ## What you can do with Deeptask
 
-| Scenario                                                 | Deeptask experience                                                                           |
-| -------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| Delegate a well-tested engineering task                  | Enable fully managed YOLO mode so the Agent can read, edit, execute, and verify continuously  |
-| Change unfamiliar or production code carefully           | Disable YOLO and approve or reject tools, commands, and final completion step by step         |
-| Run several servers, watchers, or training jobs          | Keep every long-running job visible in the integrated terminal list and stop any one manually |
-| Discover a new requirement while the Agent is working    | Send the correction immediately; the latest feedback becomes the active focus                 |
-| Switch mode, provider, or model mid-task                 | Let the Agent auto-switch agent mode, provider profiles, and models after connectivity checks |
-| Continue tomorrow or after the conversation becomes long | Condense context and restore real state from `EXTRA/task/`, scripts, logs, and Git            |
-| Resume unattended after close, crash, or any other event | Ask the Agent in chat to copy `deeptask-self-wake` into a skill, then start or stop the daemon |
+| Scenario                                                 | Deeptask experience                                                                                                                 |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Delegate a well-tested engineering task                  | Enable fully managed YOLO mode so the Agent can read, edit, execute, and verify continuously                                        |
+| Change unfamiliar or production code carefully           | Disable YOLO and approve or reject tools, commands, and final completion step by step                                               |
+| Run several servers, watchers, or training jobs          | Keep every long-running job visible in the integrated terminal list and stop any one manually                                       |
+| Discover a new requirement while the Agent is working    | Send the correction immediately; the latest feedback becomes the active focus                                                       |
+| Switch mode, provider, or model mid-task                 | Let the Agent auto-switch agent mode, provider profiles, and models after connectivity checks                                       |
+| Continue tomorrow or after the conversation becomes long | Condense context and restore real state from `EXTRA/task/`, scripts, logs, and Git                                                  |
+| Resume unattended after close, crash, or any other event | Ask the Agent in chat to copy `deeptask-self-wake` into a skill, then start or stop the daemon                                      |
 | A long chat must auto-open a sibling continuation        | The Agent uses bundled `deeptask-new-conversation` to click the left-rail folder and open a sibling; the current chat keeps running |
-| A new chat must inherit the previous task's real state   | The Agent uses bundled `deeptask-history-view` to download and read a bounded prior transcript, never the whole JSON |
-| Use a hosted proxy, gateway, or local model              | Configure an OpenAI-compatible endpoint and detect or override its context window             |
+| A new chat must inherit the previous task's real state   | The Agent uses bundled `deeptask-history-view` to download and read a bounded prior transcript, never the whole JSON                |
+| Use a hosted proxy, gateway, or local model              | Configure an OpenAI-compatible endpoint and detect or override its context window                                                   |
 
 ## Built for long-running work
 

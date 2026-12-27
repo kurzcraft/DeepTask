@@ -161,6 +161,7 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 					executionId,
 					status: "fallback",
 					taskId: task.taskId,
+					command: unescapedCommand,
 				})
 				await task.say("shell_integration_warning")
 
@@ -202,12 +203,32 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 // per-task registry so focusTask can restore Continue/Terminate controls after
 // the user switches conversations and back (transient events are otherwise lost
 // to the task-switch reset with no replay source).
+function parseDetachedPid(text: string | undefined): number | undefined {
+	if (!text) {
+		return undefined
+	}
+	const match = text.match(/(?:^|\n)\s*pid=(\d+)\s*$/m) ?? text.match(/\bpid[=: ](\d+)\b/i)
+	if (!match) {
+		return undefined
+	}
+	const pid = Number.parseInt(match[1], 10)
+	return Number.isInteger(pid) && pid > 1 ? pid : undefined
+}
+
 function postCommandStatusToWebview(
 	provider: (ClineProvider | undefined) | null,
 	status: CommandExecutionStatus,
+	detachedPid?: number,
 ): void {
 	provider?.postMessageToWebview({ type: "commandExecutionStatus", text: JSON.stringify(status) })
-	provider?.trackCommandExecutionStatus?.(status.taskId, status.executionId, status.status)
+	const statusPid = "pid" in status && typeof status.pid === "number" ? status.pid : undefined
+	provider?.trackCommandExecutionStatus?.(
+		status.taskId,
+		status.executionId,
+		status.status,
+		"command" in status ? status.command : undefined,
+		detachedPid ?? statusPid,
+	)
 }
 // kilocode_change end
 
@@ -338,6 +359,12 @@ export async function executeCommandInTerminal(
 				if (response === "messageResponse" || response === "noButtonClicked") {
 					runInBackground = true
 					message = { text, images }
+					postCommandStatusToWebview(provider, {
+						executionId,
+						status: "backgrounded",
+						taskId: task.taskId,
+						command,
+					})
 					process.continue()
 				}
 			} catch (_error) {
@@ -355,12 +382,16 @@ export async function executeCommandInTerminal(
 			// the webview clears its live command set and cannot leave stale Continue /
 			// Terminate controls after the tool has already returned.
 			if (!finalStatusPosted) {
-				postCommandStatusToWebview(provider, {
-					executionId,
-					status: "exited",
-					exitCode: exitDetails?.exitCode,
-					taskId: task.taskId,
-				})
+				postCommandStatusToWebview(
+					provider,
+					{
+						executionId,
+						status: "exited",
+						exitCode: exitDetails?.exitCode,
+						taskId: task.taskId,
+					},
+					parseDetachedPid(accumulatedOutput) ?? parseDetachedPid(output),
+				)
 				finalStatusPosted = true
 			}
 
@@ -414,12 +445,16 @@ export async function executeCommandInTerminal(
 		},
 		onShellExecutionComplete: (details: ExitCodeDetails) => {
 			if (!finalStatusPosted) {
-				postCommandStatusToWebview(provider, {
-					executionId,
-					status: "exited",
-					exitCode: details.exitCode,
-					taskId: task.taskId,
-				})
+				postCommandStatusToWebview(
+					provider,
+					{
+						executionId,
+						status: "exited",
+						exitCode: details.exitCode,
+						taskId: task.taskId,
+					},
+					parseDetachedPid(accumulatedOutput),
+				)
 				finalStatusPosted = true
 			}
 			exitDetails = details

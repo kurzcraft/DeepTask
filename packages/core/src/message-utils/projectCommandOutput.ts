@@ -50,10 +50,7 @@ function stripImagesForDisplay(message: ClineMessage): ClineMessage {
 	return clone as ClineMessage
 }
 
-function isUserPromptDisplayMessage(
-	message: Pick<ClineMessage, "type" | "say">,
-	isLeading = false,
-): boolean {
+function isUserPromptDisplayMessage(message: Pick<ClineMessage, "type" | "say">, isLeading = false): boolean {
 	if (message.type !== "say") {
 		return false
 	}
@@ -70,10 +67,7 @@ function isReasoningDisplayMessage(message: Pick<ClineMessage, "type" | "say">):
 	return message.type === "say" && message.say === "reasoning"
 }
 
-function isVerbatimDisplayMessage(
-	message: Pick<ClineMessage, "type" | "say">,
-	isLeading = false,
-): boolean {
+function isVerbatimDisplayMessage(message: Pick<ClineMessage, "type" | "say">, isLeading = false): boolean {
 	return isUserPromptDisplayMessage(message, isLeading) || isReasoningDisplayMessage(message)
 }
 
@@ -83,10 +77,35 @@ function cheapPreviewText(text: string, limit = WEBVIEW_TRANSCRIPT_HISTORICAL_CH
 	}
 	// Already compacted (content + ellipsis). Re-slicing would clone again and
 	// break fold-cache identity on every streaming tick.
-	if (text.length === limit + 1 && text.endsWith("…")) {
+	if (text.length === limit + 1 && (text.endsWith("…") || text.startsWith("…"))) {
 		return text
 	}
 	return `${text.slice(0, limit)}…`
+}
+
+function cheapPreviewCommandText(text: string, limit = WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT): string {
+	if (text.length <= limit) {
+		return text
+	}
+	if (text.length === limit + 1 && text.startsWith("…")) {
+		return text
+	}
+	const marker = `\n${COMMAND_OUTPUT_STRING}`
+	const idx = text.indexOf(marker)
+	if (idx === -1) {
+		return `…${text.slice(-limit)}`
+	}
+	const command = text.slice(0, idx)
+	const output = text.slice(idx + marker.length)
+	const commandBudget = Math.min(command.length, Math.max(8, Math.floor(limit / 4)))
+	const commandPart = command.length > commandBudget ? `${command.slice(0, commandBudget)}…` : command
+	const remaining = Math.max(0, limit - commandPart.length - marker.length)
+	const outputPart = output.length > remaining ? output.slice(-remaining) : output
+	const preview = `${commandPart}${marker}${outputPart}`
+	if (preview.length <= limit) {
+		return preview
+	}
+	return preview.slice(0, limit)
 }
 
 /**
@@ -121,7 +140,9 @@ function projectHistoricalRowForDisplay(message: ClineMessage, isLeading = false
 		}
 	}
 	if (next.text && next.text.length > WEBVIEW_TRANSCRIPT_HISTORICAL_CHAR_LIMIT) {
-		const projectedText = cheapPreviewText(next.text)
+		const isCommandRow =
+			(next.type === "ask" && next.ask === "command") || (next.type === "say" && next.say === "command_output")
+		const projectedText = isCommandRow ? cheapPreviewCommandText(next.text) : cheapPreviewText(next.text)
 		if (projectedText !== next.text) {
 			next = { ...next, text: projectedText }
 		}
@@ -281,9 +302,7 @@ function railPreviewFor(message: ClineMessage): string {
 	if (!text) {
 		return "(empty message)"
 	}
-	return text.length <= USER_MESSAGE_RAIL_PREVIEW_CHARS
-		? text
-		: `${text.slice(0, USER_MESSAGE_RAIL_PREVIEW_CHARS)}…`
+	return text.length <= USER_MESSAGE_RAIL_PREVIEW_CHARS ? text : `${text.slice(0, USER_MESSAGE_RAIL_PREVIEW_CHARS)}…`
 }
 
 /**
@@ -294,10 +313,7 @@ function railPreviewFor(message: ClineMessage): string {
  * and the newest user rows disappear).
  * Preview is capped; images/reasoning never ship. Storage stays full.
  */
-export function projectUserMessageRailIndex(
-	messages: readonly ClineMessage[],
-	startIndex = 0,
-): UserMessageRailTick[] {
+export function projectUserMessageRailIndex(messages: readonly ClineMessage[], startIndex = 0): UserMessageRailTick[] {
 	const ticks: UserMessageRailTick[] = []
 	for (let index = 0; index < messages.length; index++) {
 		const message = messages[index]!
@@ -563,17 +579,17 @@ export function projectCommandExecutionStatusTextForDisplay(text: string): strin
  * page passes focusTs.
  */
 export function projectClineMessagesForDisplay(
- messages: ClineMessage[],
- focusTs?: number,
- omitMiddle = false,
+	messages: ClineMessage[],
+	focusTs?: number,
+	omitMiddle = false,
 ): ClineMessage[] {
- return projectClineMessagesForDisplayWithMeta(messages, focusTs, omitMiddle).messages
+	return projectClineMessagesForDisplayWithMeta(messages, focusTs, omitMiddle).messages
 }
 
 export function projectClineMessagesForDisplayWithMeta(
- messages: ClineMessage[],
- focusTs?: number,
- omitMiddle = false,
+	messages: ClineMessage[],
+	focusTs?: number,
+	omitMiddle = false,
 ): {
 	messages: ClineMessage[]
 	tombstonedCount: number
@@ -613,15 +629,15 @@ export function projectClineMessagesForDisplayWithMeta(
 }
 
 /**
-	* Fold command/MCP sequences, then re-apply the display bound.
-	*
-	* ChatView used to cache the concatenated fold. Host/webview projectors
-	* already 8k-truncate each `command_output` chunk, but the fold joins those
-	* chunks with no cap, so a long wait-command session grew without bound
-	* after projection. Re-projecting here caps the joined command (tail 8k,
-	* historical 120) and keeps fold-cache identity on already-compacted rows.
-	* Storage and model I/O stay full.
-	*/
+ * Fold command/MCP sequences, then re-apply the display bound.
+ *
+ * ChatView used to cache the concatenated fold. Host/webview projectors
+ * already 8k-truncate each `command_output` chunk, but the fold joins those
+ * chunks with no cap, so a long wait-command session grew without bound
+ * after projection. Re-projecting here caps the joined command (tail 8k,
+ * historical 120) and keeps fold-cache identity on already-compacted rows.
+ * Storage and model I/O stay full.
+ */
 export function foldCommandsForDisplay(
 	messages: ClineMessage[],
 	previousInput?: readonly ClineMessage[],

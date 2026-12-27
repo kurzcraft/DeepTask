@@ -131,10 +131,7 @@ export const BOUND_TRANSCRIPT_FOCUS_RADIUS = 32
 export const BOUND_TRANSCRIPT_IMAGE_ROWS = 4
 // kilocode_change end
 
-function isUserPromptDisplayMessage(
-	message: Pick<ClineMessage, "type" | "say">,
-	isLeading = false,
-): boolean {
+function isUserPromptDisplayMessage(message: Pick<ClineMessage, "type" | "say">, isLeading = false): boolean {
 	if (message.type !== "say") {
 		return false
 	}
@@ -151,10 +148,7 @@ function isReasoningDisplayMessage(message: Pick<ClineMessage, "type" | "say">):
 	return message.type === "say" && message.say === "reasoning"
 }
 
-function isVerbatimDisplayMessage(
-	message: Pick<ClineMessage, "type" | "say">,
-	isLeading = false,
-): boolean {
+function isVerbatimDisplayMessage(message: Pick<ClineMessage, "type" | "say">, isLeading = false): boolean {
 	return isUserPromptDisplayMessage(message, isLeading) || isReasoningDisplayMessage(message)
 }
 
@@ -163,10 +157,35 @@ function cheapPreviewText(text: string, limit = BOUND_TRANSCRIPT_HISTORICAL_CHAR
 		return text
 	}
 	// Already compacted (content + ellipsis). Re-slicing would shrink again.
-	if (text.length === limit + 1 && text.endsWith("…")) {
+	if (text.length === limit + 1 && (text.endsWith("…") || text.startsWith("…"))) {
 		return text
 	}
 	return `${text.slice(0, limit)}…`
+}
+
+function cheapPreviewCommandText(text: string, limit = BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT): string {
+	if (text.length <= limit) {
+		return text
+	}
+	if (text.length === limit + 1 && text.startsWith("…")) {
+		return text
+	}
+	const marker = "\nOutput:"
+	const idx = text.indexOf(marker)
+	if (idx === -1) {
+		return `…${text.slice(-limit)}`
+	}
+	const command = text.slice(0, idx)
+	const output = text.slice(idx + marker.length)
+	const commandBudget = Math.min(command.length, Math.max(8, Math.floor(limit / 4)))
+	const commandPart = command.length > commandBudget ? `${command.slice(0, commandBudget)}…` : command
+	const remaining = Math.max(0, limit - commandPart.length - marker.length)
+	const outputPart = output.length > remaining ? output.slice(-remaining) : output
+	const preview = `${commandPart}${marker}${outputPart}`
+	if (preview.length <= limit) {
+		return preview
+	}
+	return preview.slice(0, limit)
 }
 
 function compactApiReqText(text: string): string {
@@ -190,12 +209,7 @@ function compactApiReqText(text: string): string {
  * so we never materialize an intermediate historical row that still holds
  * base64 blobs (the previous two-pass projector did exactly that).
  */
-function projectRow(
-	message: ClineMessage,
-	compact: boolean,
-	stripImages: boolean,
-	isLeading = false,
-): ClineMessage {
+function projectRow(message: ClineMessage, compact: boolean, stripImages: boolean, isLeading = false): ClineMessage {
 	if ((message as { webviewTombstone?: boolean }).webviewTombstone === true) {
 		return message
 	}
@@ -236,7 +250,10 @@ function projectRow(
 			mutated = true
 		}
 		if (text && text.length > BOUND_TRANSCRIPT_HISTORICAL_CHAR_LIMIT) {
-			const projectedText = cheapPreviewText(text)
+			const isCommandRow =
+				(message.type === "ask" && message.ask === "command") ||
+				(message.type === "say" && message.say === "command_output")
+			const projectedText = isCommandRow ? cheapPreviewCommandText(text) : cheapPreviewText(text)
 			if (projectedText !== text) {
 				text = projectedText
 				mutated = true
@@ -338,9 +355,7 @@ export function createBoundTranscriptProjector(
 				}
 			}
 		}
-		const clone = asStub
-			? metricStubForDisplay(message)
-			: projectRow(message, compact, stripImages, isLeading)
+		const clone = asStub ? metricStubForDisplay(message) : projectRow(message, compact, stripImages, isLeading)
 		rowCache.set(message.ts, { clone, compact })
 		return clone
 	}
@@ -459,16 +474,9 @@ export function createBoundTranscriptProjector(
 		let stubsNow = 0
 		const liveTs = new Set<number>()
 
-		const pushKept = (
-			message: ClineMessage,
-			compact: boolean,
-			isLeading: boolean,
-			asStub: boolean,
-		) => {
+		const pushKept = (message: ClineMessage, compact: boolean, isLeading: boolean, asStub: boolean) => {
 			const stripImages =
-				!asStub &&
-				(message as { images?: unknown }).images !== undefined &&
-				!keepImages.has(message.ts)
+				!asStub && (message as { images?: unknown }).images !== undefined && !keepImages.has(message.ts)
 			const clone = takeCached(message, compact, stripImages, isLeading, asStub)
 			out.push(clone)
 			liveTs.add(clone.ts)

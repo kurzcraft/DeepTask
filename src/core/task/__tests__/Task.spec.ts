@@ -3463,6 +3463,47 @@ describe("Queued message processing after condense", () => {
 		expect(JSON.stringify(firstRequestContent)).not.toContain("discarded branch")
 	})
 
+	it("does not resend the previous user prompt on pause resume", async () => {
+		const provider = createProvider()
+		const task = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "initial task",
+			startTask: false,
+			context: provider.context,
+		})
+		;(provider as any).clineStack = [task]
+		vi.spyOn(task as any, "getSavedClineMessages").mockResolvedValue([])
+		vi.spyOn(task as any, "getSavedApiConversationHistory").mockResolvedValue([
+			{
+				role: "assistant",
+				content: [{ type: "tool_use", id: "t1", name: "execute_command", input: {} }],
+				ts: 1,
+			},
+			{
+				role: "user",
+				content: [
+					{ type: "text", text: "previous user prompt that must not be resent" },
+					{ type: "tool_result", content: "tool output to keep", tool_use_id: "t1" },
+				],
+				ts: 2,
+			},
+		])
+		vi.spyOn(task as any, "overwriteClineMessages").mockResolvedValue(undefined)
+		const historySpy = vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
+		vi.spyOn(task as any, "say").mockResolvedValue(undefined)
+		const initiateSpy = vi.spyOn(task as any, "initiateTaskLoop").mockResolvedValue(undefined)
+
+		await task.resumeTaskFromHistory({ text: "continue after pause", images: [] })
+
+		const payload = JSON.stringify(initiateSpy.mock.calls[0]?.[0])
+		expect(payload).toContain("continue after pause")
+		expect(payload).toContain("tool output to keep")
+		expect(payload).not.toContain("previous user prompt that must not be resent")
+		const persisted = JSON.stringify(historySpy.mock.calls.at(-1)?.[0])
+		expect(persisted).not.toContain("previous user prompt that must not be resent")
+	})
+
 	it("keeps the latest in-memory history when injected resend storage is stale", async () => {
 		const provider = createProvider()
 		const task = new Task({
@@ -5077,9 +5118,9 @@ describe("Queued message processing after condense", () => {
 		// Transport AbortError / aborted signals without this.abort are retryable.
 		expect((task as any).isNonRetryableCancelledStream(new Error("Request cancelled by user"))).toBe(false)
 		expect((task as any).isNonRetryableCancelledStream(abortError)).toBe(false)
-		expect((task as any).isNonRetryableCancelledStream(new Error("500 Internal Server Error"), aborted.signal)).toBe(
-			false,
-		)
+		expect(
+			(task as any).isNonRetryableCancelledStream(new Error("500 Internal Server Error"), aborted.signal),
+		).toBe(false)
 		expect((task as any).isNonRetryableCancelledStream(new Error("500 Internal Server Error"))).toBe(false)
 
 		task.abort = true
@@ -6274,9 +6315,7 @@ describe("task progress completion barrier", () => {
 		const progressPath = path.resolve("/workspace/EXTRA/task/UNIRESEARCH_EMPTY_AND_TODO_SYNC.md")
 		const postStateToWebview = vi.fn().mockResolvedValue(undefined)
 		const previousDocuments = vscode.workspace.textDocuments
-		vi.mocked(fs.readFile).mockResolvedValue(
-			"<!-- deeptask-task-id:task-1 -->\n- [ ] stale disk item\n",
-		)
+		vi.mocked(fs.readFile).mockResolvedValue("<!-- deeptask-task-id:task-1 -->\n- [ ] stale disk item\n")
 		Object.defineProperty(vscode.workspace, "textDocuments", {
 			configurable: true,
 			value: [

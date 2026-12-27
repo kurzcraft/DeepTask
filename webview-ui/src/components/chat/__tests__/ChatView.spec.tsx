@@ -605,9 +605,7 @@ describe("ChatView - streaming output following", () => {
 		vi.mocked(vscode.postMessage).mockClear()
 		mockVirtuosoScrollToIndex.mockClear()
 		fireEvent.click(result.getAllByTestId("user-message-rail-tick")[0])
-		expect(vscode.postMessage).not.toHaveBeenCalledWith(
-			expect.objectContaining({ type: "requestTranscriptPage" }),
-		)
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "requestTranscriptPage" }))
 		expect(mockVirtuosoScrollToIndex).toHaveBeenCalledWith({
 			index: 0,
 			align: "center",
@@ -697,9 +695,7 @@ describe("ChatView - streaming output following", () => {
 			)
 		})
 
-		await waitFor(() =>
-			expect(latestVirtuosoProps.data?.map((message) => message.ts)).toEqual([10, 11]),
-		)
+		await waitFor(() => expect(latestVirtuosoProps.data?.map((message) => message.ts)).toEqual([10, 11]))
 		expect(mockVirtuosoScrollToIndex).toHaveBeenCalledWith({
 			index: 0,
 			align: "center",
@@ -752,9 +748,7 @@ describe("ChatView - streaming output following", () => {
 				"*",
 			)
 		})
-		await waitFor(() =>
-			expect(latestVirtuosoProps.data?.map((message) => message.ts)).toEqual([10, 11]),
-		)
+		await waitFor(() => expect(latestVirtuosoProps.data?.map((message) => message.ts)).toEqual([10, 11]))
 
 		vi.mocked(vscode.postMessage).mockClear()
 		mockVirtuosoScrollTo.mockClear()
@@ -791,9 +785,7 @@ describe("ChatView - streaming output following", () => {
 				"*",
 			)
 		})
-		await waitFor(() =>
-			expect(latestVirtuosoProps.data?.map((message) => message.ts)).toEqual([90]),
-		)
+		await waitFor(() => expect(latestVirtuosoProps.data?.map((message) => message.ts)).toEqual([90]))
 		expect(mockVirtuosoScrollTo).toHaveBeenCalledWith({
 			top: Number.MAX_SAFE_INTEGER,
 			behavior: "auto",
@@ -924,7 +916,9 @@ describe("ChatView - streaming output following", () => {
 		})
 		const firstRequest = vi
 			.mocked(vscode.postMessage)
-			.mock.calls.map(([payload]) => payload as { type?: string; pageRequestId?: string; pageStartIndex?: number })
+			.mock.calls.map(
+				([payload]) => payload as { type?: string; pageRequestId?: string; pageStartIndex?: number },
+			)
 			.find((payload) => payload.type === "requestTranscriptPage")
 		expect(firstRequest).toEqual(
 			expect.objectContaining({
@@ -1026,8 +1020,7 @@ describe("ChatView - leading task stays in header", () => {
 		const rows = getAllByTestId("chat-row")
 		expect(
 			rows.some(
-				(row) =>
-					row.textContent?.includes('"say":"task"') && row.textContent?.includes("Header-only task"),
+				(row) => row.textContent?.includes('"say":"task"') && row.textContent?.includes("Header-only task"),
 			),
 		).toBe(false)
 		expect(rows.some((row) => row.textContent?.includes("first user"))).toBe(true)
@@ -3919,6 +3912,88 @@ describe("ChatView - Command Execution Status", () => {
 		expect(queryByText("chat:cancel.title")).not.toBeInTheDocument()
 		expect(queryByText("chat:proceedWhileRunning.title")).not.toBeInTheDocument()
 	})
+
+	it("does not keep leftover force-continue text after the command wait ends", async () => {
+		const { getByText, queryByText } = renderChatView()
+		const now = Date.now()
+
+		mockPostMessage({
+			currentTaskItem: { id: "focused-task", number: 1, ts: now - 4000 },
+			clineMessages: [
+				{ type: "say", say: "task", ts: now - 4000, text: "Focused task" },
+				{
+					type: "ask",
+					ask: "command",
+					ts: now - 2000,
+					text: "sleep 30",
+					partial: false,
+					isAnswered: true,
+				},
+			],
+		})
+
+		act(() => {
+			window.postMessage(
+				{
+					type: "commandExecutionStatus",
+					text: JSON.stringify({
+						executionId: "fg-shell",
+						status: "started",
+						command: "sleep 30",
+						taskId: "focused-task",
+					}),
+				},
+				"*",
+			)
+		})
+
+		await waitFor(() => {
+			expect(getByText("chat:proceedWhileRunning.title")).toBeInTheDocument()
+		})
+
+		act(() => {
+			window.postMessage(
+				{
+					type: "commandExecutionStatus",
+					text: JSON.stringify({
+						executionId: "fg-shell",
+						status: "exited",
+						exitCode: 0,
+						taskId: "focused-task",
+					}),
+				},
+				"*",
+			)
+		})
+
+		mockPostMessage({
+			currentTaskItem: { id: "focused-task", number: 1, ts: now - 4000 },
+			isActivelyRunning: false,
+			clineMessages: [
+				{ type: "say", say: "task", ts: now - 4000, text: "Focused task" },
+				{
+					type: "ask",
+					ask: "command",
+					ts: now - 2000,
+					text: "sleep 30",
+					partial: false,
+					isAnswered: true,
+				},
+				{
+					type: "ask",
+					ask: "command_output",
+					ts: now - 500,
+					text: "done",
+					partial: false,
+					isAnswered: true,
+				},
+			],
+		})
+
+		await waitFor(() => {
+			expect(queryByText("chat:proceedWhileRunning.title")).not.toBeInTheDocument()
+		})
+	})
 })
 
 describe("ChatView - Context Condensing Indicator Tests", () => {
@@ -4115,9 +4190,7 @@ describe("ChatView - Context Condensing Indicator Tests", () => {
 				taskMessage: undefined,
 				clineMessages: [],
 			})
-			window.dispatchEvent(
-				new MessageEvent("message", { data: { type: "invoke", invoke: "newChat" } }),
-			)
+			window.dispatchEvent(new MessageEvent("message", { data: { type: "invoke", invoke: "newChat" } }))
 		})
 
 		await waitFor(() => {
@@ -4138,9 +4211,9 @@ describe("ChatView - Context Condensing Indicator Tests", () => {
 		const remounted = renderChatView()
 		mockPostMessage({ parallelActiveConversationId: "cv-live" })
 		await waitFor(() => {
-			expect(
-				(remounted.getByTestId("chat-textarea").querySelector("input") as HTMLInputElement).value,
-			).toBe("keep after recycle")
+			expect((remounted.getByTestId("chat-textarea").querySelector("input") as HTMLInputElement).value).toBe(
+				"keep after recycle",
+			)
 		})
 	})
 })

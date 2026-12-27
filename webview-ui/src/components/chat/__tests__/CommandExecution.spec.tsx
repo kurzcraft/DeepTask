@@ -5,10 +5,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react"
 import { useEvent } from "react-use"
 
 import { CommandExecution } from "../CommandExecution"
-import {
-	ExtensionStateContext,
-	ExtensionMessageSliceContext,
-} from "../../../context/ExtensionStateContext"
+import { ExtensionStateContext, ExtensionMessageSliceContext } from "../../../context/ExtensionStateContext"
 
 // Mock dependencies
 vi.mock("react-use", () => ({
@@ -754,9 +751,7 @@ Output:
 		)
 
 		expect(screen.getAllByTestId("code-block")).toHaveLength(1)
-		expect(vscode.postMessage).not.toHaveBeenCalledWith(
-			expect.objectContaining({ type: "requestCommandOutput" }),
-		)
+		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "requestCommandOutput" }))
 	})
 
 	it("fetches and mounts full truncated output only after expand", async () => {
@@ -776,7 +771,9 @@ Output:
 			</ExtensionStateWrapper>,
 		)
 
-		const expandButton = screen.getAllByRole("button").find((button) => !["Allow", "Deny"].includes(button.textContent || ""))
+		const expandButton = screen
+			.getAllByRole("button")
+			.find((button) => !["Allow", "Deny"].includes(button.textContent || ""))
 		expect(expandButton).toBeDefined()
 		fireEvent.click(expandButton!)
 
@@ -850,5 +847,37 @@ Output:
 
 		expect(screen.getAllByTestId("code-block")).toHaveLength(1)
 		expect(screen.queryByText("full restored output")).not.toBeInTheDocument()
+	})
+
+	it("keeps a green status dot after remount when EXIT= is in the output tail", async () => {
+		const { unmount } = render(
+			<ExtensionStateWrapper>
+				<CommandExecution
+					executionId="dot-latch"
+					text={"ls\nOutput:\n" + "x".repeat(200) + "\nEXIT=0"}
+					messageTs={77}
+				/>
+			</ExtensionStateWrapper>,
+		)
+
+		await waitFor(() => {
+			expect(document.querySelector(".bg-green-600")).toBeTruthy()
+		})
+
+		unmount()
+
+		render(
+			<ExtensionStateWrapper>
+				<CommandExecution
+					executionId="dot-latch"
+					text={"ls\nOutput:\n" + "x".repeat(200) + "\nEXIT=0"}
+					messageTs={77}
+				/>
+			</ExtensionStateWrapper>,
+		)
+
+		await waitFor(() => {
+			expect(document.querySelector(".bg-green-600")).toBeTruthy()
+		})
 	})
 })

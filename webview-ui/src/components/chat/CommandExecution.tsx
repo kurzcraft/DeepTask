@@ -18,6 +18,12 @@ import { Button, StandardTooltip } from "@src/components/ui"
 import CodeBlock from "../kilocode/common/CodeBlock" // kilocode_change
 import { CommandPatternSelector } from "./CommandPatternSelector"
 
+const latchedExitCodes = new Map<string, number>()
+
+function latchKey(executionId: string, messageTs?: number): string {
+	return messageTs !== undefined ? `${executionId}:${messageTs}` : executionId
+}
+
 interface CommandPattern {
 	pattern: string
 	description?: string
@@ -71,13 +77,19 @@ export const CommandExecution = ({
 	// streaming output (this is the case for running commands).
 	const output = streamingOutput || fullOutput || parsedOutput
 	const inferredExitCode = useMemo(() => parseExitCodeFromOutput(output), [output])
-	const liveExitCode = status?.status === "exited" && typeof status.exitCode === "number" ? status.exitCode : undefined
+	const liveExitCode =
+		status?.status === "exited" && typeof status.exitCode === "number" ? status.exitCode : undefined
 	const persistedExitCode = typeof exitCode === "number" ? exitCode : undefined
-	const resolvedExitCode = liveExitCode ?? persistedExitCode ?? inferredExitCode
+	const key = latchKey(executionId, messageTs)
+	const incomingExitCode = liveExitCode ?? persistedExitCode ?? inferredExitCode
+	useEffect(() => {
+		if (incomingExitCode !== undefined) {
+			latchedExitCodes.set(key, incomingExitCode)
+		}
+	}, [incomingExitCode, key])
+	const resolvedExitCode = incomingExitCode ?? latchedExitCodes.get(key)
 	const displayStatus =
-		resolvedExitCode !== undefined
-			? { status: "exited" as const, exitCode: resolvedExitCode, executionId }
-			: null
+		resolvedExitCode !== undefined ? { status: "exited" as const, exitCode: resolvedExitCode, executionId } : null
 
 	// Extract command patterns from the actual command that was executed
 	const commandPatterns = useMemo<CommandPattern[]>(() => {
@@ -153,7 +165,11 @@ export const CommandExecution = ({
 		(event: MessageEvent) => {
 			const message: ExtensionMessage = event.data
 
-			if (message.type === "commandOutputFull" && message.messageTs === messageTs && typeof message.text === "string") {
+			if (
+				message.type === "commandOutputFull" &&
+				message.messageTs === messageTs &&
+				typeof message.text === "string"
+			) {
 				const index = message.text.indexOf(COMMAND_OUTPUT_STRING)
 				setFullOutput(index === -1 ? message.text : message.text.slice(index + COMMAND_OUTPUT_STRING.length))
 				return
@@ -303,11 +319,12 @@ const parseExitCodeFromOutput = (output: string | undefined): number | undefined
 		return undefined
 	}
 
-	const match = output.match(/(?:^|\n)\s*(?:EXIT|Exit code)\s*[:=]\s*(-?\d+)\s*$/im)
-	if (!match) {
+	const matches = [...output.matchAll(/(?:^|\n)\s*(?:EXIT|Exit code)\s*[:=]\s*(-?\d+)\s*$/gim)]
+	const last = matches.at(-1)
+	if (!last) {
 		return undefined
 	}
 
-	const parsed = Number(match[1])
+	const parsed = Number(last[1])
 	return Number.isNaN(parsed) ? undefined : parsed
 }

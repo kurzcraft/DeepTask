@@ -102,7 +102,7 @@ All commands are script-first and durably logged:
 - Also treat a command as complex whenever you predict that shell parsing, VSCodium terminal integration, or another host layer may escape, rewrite, interpolate, or truncate quotes, backslashes, variables, redirects, pipes, or newlines. Do not wait for the mangled command to fail.
 - Create scripts with write_to_file or edit_file under \`EXTRA/bash/\`, then execute that script with a short command whose arguments do not require fragile inline escaping.
 - Do not use inline heredocs, nested shell programs, or very long command chains in execute_command; put that content in the script file.
-- For commands that intentionally remain running (servers, watchers, training), start them through a script with durable logging, state that they are long-running, and inspect the log file in later steps.
+- For commands that intentionally remain running (servers, watchers, training, self-wake daemons), the start script MUST fork/daemonize and exit 0 immediately so execute_command returns and the next model turn is not blocked. Pattern: \`self_wake.py start\` (parent prints pid/status and exits; child keeps running). Do not sleep, poll, or wait in the foreground and call that "background" — that wait still holds inference. Persist pid + EXTRA/output logs; inspect or stop later. The left-rail Background Commands list only shows still-attached \`backgrounded\` execute_command rows; a correctly daemonized start will not sit on that wait.
 - If terminal output is empty, truncated, delayed, or the completion status is uncertain, do not blindly rerun the operation. Read the durable log and any generated status file first.
 - Do not read an entire EXTRA/output log back into the main session. After the script prints the log path, inspect it with a bounded \`read_file\` line range (typically the last 80-200 lines) or a targeted grep; never dump the whole file.`
 }
@@ -127,7 +127,7 @@ Logs and other large text:
 }
 
 function getHistoryConversationLookupInstructions(): string {
-return `====
+	return `====
 
 HISTORY CONVERSATION LOOKUP
 

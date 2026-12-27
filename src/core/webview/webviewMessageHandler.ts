@@ -105,9 +105,7 @@ import { handleChatCompletionAccepted } from "../../services/ghost/chat-autocomp
 
 const ALLOWED_VSCODE_SETTINGS = new Set(["terminal.integrated.inheritEnv"])
 
-function isLiveTerminalSession(task: {
-	terminalProcess?: { hasCompleted?: boolean }
-}): boolean {
+function isLiveTerminalSession(task: { terminalProcess?: { hasCompleted?: boolean } }): boolean {
 	// ExecuteCommandTool keeps terminalProcess for a short persistence budget
 	// after the shell exits. isHot stays true for a few seconds of compile
 	// detection and must not keep intercepting chat sends as terminal stdin.
@@ -449,9 +447,14 @@ export const webviewMessageHandler = async (
 				const isPaused = currentCline.isPaused === true
 
 				if (isCancellingOrAbandoned || isPaused || currentCline.isActivelyRunningTaskLoop?.()) {
-					provider.setPendingCancelledTaskContinuation?.(editedContent, images, {
-						kind: continuationKind,
-					}, currentCline.taskId)
+					provider.setPendingCancelledTaskContinuation?.(
+						editedContent,
+						images,
+						{
+							kind: continuationKind,
+						},
+						currentCline.taskId,
+					)
 					await cancelTaskAndRestoreUi("stale inline edit resend")
 				} else {
 					await currentCline.continueTaskFromUserMessage(editedContent, images, {
@@ -568,9 +571,14 @@ export const webviewMessageHandler = async (
 				globalStoragePath: provider.contextProxy.globalStorageUri.fsPath,
 			})
 			await provider.postStateToWebview()
-			provider.setPendingCancelledTaskContinuation?.(editedContent, images, {
-				kind: continuationKind,
-			}, currentCline.taskId)
+			provider.setPendingCancelledTaskContinuation?.(
+				editedContent,
+				images,
+				{
+					kind: continuationKind,
+				},
+				currentCline.taskId,
+			)
 			await cancelTaskAndRestoreUi("edited user message resend")
 			return
 		} catch (error) {
@@ -1261,7 +1269,9 @@ export const webviewMessageHandler = async (
 			await provider.workspaceRegistry.load()
 			const targets = provider.workspaceRegistry
 				.list()
-				.filter((workspace) => workspace.name !== "main" && (!folderPath || workspace.folderPath === folderPath))
+				.filter(
+					(workspace) => workspace.name !== "main" && (!folderPath || workspace.folderPath === folderPath),
+				)
 			if (targets.length === 0) {
 				break
 			}
@@ -1393,8 +1403,7 @@ export const webviewMessageHandler = async (
 				!!focused && (focused.taskId === sessionId || focused.subagent?.sessionId === sessionId)
 			if (focusedMatchesSession && focused) {
 				const pendingAskTs = focused.getPendingWebviewAskTs()
-				const pendingAsk =
-					pendingAskTs === undefined ? undefined : focused.findMessageByTimestamp(pendingAskTs)
+				const pendingAsk = pendingAskTs === undefined ? undefined : focused.findMessageByTimestamp(pendingAskTs)
 				if (
 					pendingAsk?.type === "ask" &&
 					(pendingAsk.ask === "resume_task" || pendingAsk.ask === "resume_completed_task")
@@ -1499,7 +1508,7 @@ export const webviewMessageHandler = async (
 						? targetTaskMatches
 							? currentTask
 							: undefined
-						: focusedTask ?? currentTask
+						: (focusedTask ?? currentTask)
 				// kilocode_change end
 				// kilocode_change start
 				// A webview response is only safe to consume while a task is actively
@@ -1547,7 +1556,8 @@ export const webviewMessageHandler = async (
 				const isCancellingOrAbandoned = task?.abortReason === "user_cancelled" || task?.abandoned === true
 				const isPaused = task?.isPaused === true
 				const isPendingCommandAsk =
-					hasPendingAsk && (pendingAskMessage?.ask === "command" || pendingAskMessage?.ask === "command_output")
+					hasPendingAsk &&
+					(pendingAskMessage?.ask === "command" || pendingAskMessage?.ask === "command_output")
 				// Only model HTTP streaming is a hard interrupt. Tool/command execution keeps
 				// isTaskLoopActive true, but those waits must still answer pending asks /
 				// terminal feedback instead of cancelling the whole task into a parked queue.
@@ -1591,10 +1601,7 @@ export const webviewMessageHandler = async (
 					isCancellingOrAbandoned &&
 					!isPendingCommandAsk
 				const isPausedUserContinuation =
-					message.askResponse === "messageResponse" &&
-					hasMessagePayload &&
-					isPaused &&
-					!isPendingCommandAsk
+					message.askResponse === "messageResponse" && hasMessagePayload && isPaused && !isPendingCommandAsk
 
 				// Home / history list screen can still post askResponse if the webview had
 				// stale sendingDisabled state. Without a current task those messages were
@@ -1918,16 +1925,27 @@ export const webviewMessageHandler = async (
 				// - typed text becomes a real continuation
 				// - empty Continue must also resume the task loop (manual recovery button)
 				// Otherwise the UI shows Continue, the click clears buttons, and nothing runs.
-				// Route to the focused conversation's task first (same rule as askResponse):
-				// a history reopen can push a rebuilt task onto the stack top, and the
-				// watchdog continue must not be swallowed by that unrelated task.
-				const focusedTerminalTask = provider.getFocusedChatTask?.()
-				const task = focusedTerminalTask ?? provider.getCurrentTask()
+				// Route abort from the folder-rail process list by taskId.
+				// Missing live task is fail-closed: never kill the focused chat instead.
+				// Continue/watchdog still prefers the focused conversation so a
+				// history reopen cannot swallow the click into an unrelated stack top.
+				const focusedTerminalTask = message.taskId
+					? provider.getTaskFromStack(message.taskId)
+					: (provider.getFocusedChatTask?.() ?? provider.getCurrentTask())
+				const task = message.taskId ? focusedTerminalTask : (focusedTerminalTask ?? provider.getCurrentTask())
 				const text = message.terminalOperationText
 				const images = message.terminalOperationImages
 				const hasMessagePayload = !!(text?.trim() || images?.length)
 
-				if (task && isLiveTerminalSession(task)) {
+				if (
+					message.terminalOperation === "abort" &&
+					message.taskId &&
+					message.executionId &&
+					provider.killTrackedCommandPid?.(message.taskId, message.executionId)
+				) {
+					provider.trackCommandExecutionStatus?.(message.taskId, message.executionId, "timeout")
+					await provider.postStateToWebview()
+				} else if (task && isLiveTerminalSession(task)) {
 					await task.handleTerminalOperation(message.terminalOperation, text, images)
 				} else if (task && message.terminalOperation === "continue") {
 					task.clearStaleWebviewAskResponse()
@@ -2748,8 +2766,7 @@ export const webviewMessageHandler = async (
 						)
 					}
 				}
-				const focused =
-					provider.getFocusedChatTask?.() ?? provider.getCurrentTask?.()
+				const focused = provider.getFocusedChatTask?.() ?? provider.getCurrentTask?.()
 				provider.clearPendingCancelledTaskContinuation?.(focused?.taskId)
 				await cancelTaskAndRestoreUi("explicit cancel request")
 			}
@@ -3744,11 +3761,7 @@ export const webviewMessageHandler = async (
 							? message.values.modelId
 							: undefined
 					if (task) {
-						const result = await provider.switchProviderProfileWithPreflight(
-							message.text,
-							task,
-							modelId,
-						)
+						const result = await provider.switchProviderProfileWithPreflight(message.text, task, modelId)
 						if (!result.ok) {
 							vscode.window.showErrorMessage(result.reason)
 						}

@@ -78,6 +78,7 @@ export interface ExtensionStateContextType extends ExtensionState {
 	parallelActiveConversationId?: string
 	parallelActiveWorkspace?: string
 	htmlApps?: Array<{ path: string; name: string; folderPath: string }>
+	activeCommands?: Array<{ taskId: string; executionId: string; command: string }>
 	// kilocode_change end
 	historyPreviewCollapsed?: boolean
 	showTaskTimeline?: boolean // kilocode_change
@@ -286,6 +287,7 @@ export type WebviewState = Omit<ExtensionState, "clineMessages"> & {
 	parallelActiveConversationId?: string
 	parallelActiveWorkspace?: string
 	htmlApps?: Array<{ path: string; name: string; folderPath: string }>
+	activeCommands?: Array<{ taskId: string; executionId: string; command: string }>
 }
 // kilocode_change end
 
@@ -339,6 +341,7 @@ export const mergeExtensionState = (
 		experiments: prevExperiments,
 		clineMessages: _prevClineMessages,
 		htmlApps: prevHtmlApps,
+		activeCommands: prevActiveCommands,
 		...prevRest
 	} = prevState as ExtensionState
 
@@ -360,6 +363,9 @@ export const mergeExtensionState = (
 	const incomingHtmlApps = Array.isArray((newRest as WebviewState).htmlApps)
 		? ((newRest as WebviewState).htmlApps ?? [])
 		: []
+	const incomingActiveCommands = Array.isArray((newRest as WebviewState).activeCommands)
+		? ((newRest as WebviewState).activeCommands ?? [])
+		: undefined
 	const prevTaskItem = (prevRest as ExtensionState).currentTaskItem
 	const prevTaskId = prevTaskItem?.id
 	const boundPageTaskId = (newRest as { transcriptPageTaskId?: string }).transcriptPageTaskId
@@ -403,6 +409,8 @@ export const mergeExtensionState = (
 		customSupportPrompts,
 		experiments,
 		htmlApps: incomingHtmlApps.length > 0 ? incomingHtmlApps : (prevHtmlApps ?? []),
+		// Empty array is authoritative (command exited); omit keeps previous.
+		activeCommands: incomingActiveCommands ?? prevActiveCommands ?? [],
 	} as WebviewState
 }
 
@@ -463,6 +471,7 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 		parallelFolders: [],
 		parallelConversations: [],
 		htmlApps: [],
+		activeCommands: [],
 		parallelActiveConversationId: undefined,
 		parallelActiveWorkspace: undefined,
 		// kilocode_change end
@@ -628,10 +637,8 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 							instanceId: newState.transcriptPageInstanceId,
 						}
 						const previousTask = transcriptTaskInstanceRef.current
-						conversationChanged =
-							!!previousTask && previousTask.taskId !== taskInstance.taskId
-						const instanceChanged =
-							!!previousTask && previousTask.instanceId !== taskInstance.instanceId
+						conversationChanged = !!previousTask && previousTask.taskId !== taskInstance.taskId
+						const instanceChanged = !!previousTask && previousTask.instanceId !== taskInstance.instanceId
 						if (conversationChanged || instanceChanged) {
 							activeTranscriptRequestRef.current = undefined
 							skippedLiveTailTsRef.current = undefined
@@ -707,7 +714,10 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 								false,
 							)
 							transcriptWindowRef.current = {
-								startIndex: Math.max(0, (newState.transcriptLength ?? messages.length) - messages.length),
+								startIndex: Math.max(
+									0,
+									(newState.transcriptLength ?? messages.length) - messages.length,
+								),
 								messages,
 								hasPrevious: false,
 								hasNext: false,
@@ -948,10 +958,7 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 					// worth noting it will never be possible for a more up-to-date message to be sent here or in normal messages post since the presentAssistantContent function uses lock
 					const lastIndex = findLastIndex(prevMessages, (msg) => msg.ts === clineMessage.ts)
 					if (lastIndex !== -1) {
-						const updatedMessage = mergeIncrementalClineMessage(
-							clineMessage,
-							prevMessages[lastIndex],
-						)
+						const updatedMessage = mergeIncrementalClineMessage(clineMessage, prevMessages[lastIndex])
 						const newClineMessages = [...prevMessages]
 						newClineMessages[lastIndex] = updatedMessage
 						const window = transcriptWindowRef.current

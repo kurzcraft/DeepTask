@@ -283,9 +283,7 @@ export class ClineProvider
 		this.htmlApps = htmlApps
 	}
 
-	public setHtmlAppsRefresh(
-		refresh: () => Promise<Array<{ path: string; name: string; folderPath: string }>>,
-	): void {
+	public setHtmlAppsRefresh(refresh: () => Promise<Array<{ path: string; name: string; folderPath: string }>>): void {
 		this.htmlAppsRefresh = refresh
 	}
 
@@ -383,9 +381,7 @@ export class ClineProvider
 			this.pendingHiddenHeapRecycle = false
 			return true
 		} catch (error) {
-			this.log(
-				`[recycleWebviewDocument] failed: ${error instanceof Error ? error.message : String(error)}`,
-			)
+			this.log(`[recycleWebviewDocument] failed: ${error instanceof Error ? error.message : String(error)}`)
 			return false
 		} finally {
 			this.webviewRecycleInFlight = false
@@ -403,11 +399,11 @@ export class ClineProvider
 	}
 
 	/**
-		* Keep the live document. Re-project image/command tails without omitting
-		* the middle, so ChatView can still scroll older rows into a paged window.
-		* Do not force-post the host tail page: that would replace a scrolled-up
-		* historical window with the newest 256 rows.
-		*/
+	 * Keep the live document. Re-project image/command tails without omitting
+	 * the middle, so ChatView can still scroll older rows into a paged window.
+	 * Do not force-post the host tail page: that would replace a scrolled-up
+	 * historical window with the newest 256 rows.
+	 */
 	public async compactRendererInPlace(): Promise<boolean> {
 		const now = Date.now()
 		if (now - this.lastWebviewCompactAt < ClineProvider.WEBVIEW_COMPACT_COOLDOWN_MS) {
@@ -735,8 +731,7 @@ export class ClineProvider
 		options?: UserContinuationOptions,
 		taskId?: string,
 	): void {
-		const ownerTaskId =
-			taskId ?? this.getFocusedChatTask?.()?.taskId ?? this.getCurrentTask?.()?.taskId
+		const ownerTaskId = taskId ?? this.getFocusedChatTask?.()?.taskId ?? this.getCurrentTask?.()?.taskId
 		this.pendingCancelledTaskContinuation = {
 			text,
 			images,
@@ -800,12 +795,7 @@ export class ClineProvider
 				if (task.isActivelyRunningTaskLoop?.()) {
 					// A live loop already owns the conversation; re-park and let the
 					// normal interrupt flow handle it rather than racing two loops.
-					this.setPendingCancelledTaskContinuation(
-						parked.text,
-						parked.images,
-						parked.options,
-						parked.taskId,
-					)
+					this.setPendingCancelledTaskContinuation(parked.text, parked.images, parked.options, parked.taskId)
 					return true
 				}
 				await task.continueTaskFromUserMessage(parked.text, parked.images, parked.options)
@@ -866,9 +856,7 @@ export class ClineProvider
 		// kilocode_change end
 	}
 
-	private consumePendingCancelledTaskContinuation(
-		forTaskId?: string,
-	): PendingCancelledTaskContinuation | undefined {
+	private consumePendingCancelledTaskContinuation(forTaskId?: string): PendingCancelledTaskContinuation | undefined {
 		const continuation = this.pendingCancelledTaskContinuation
 		if (!continuation) {
 			return undefined
@@ -890,7 +878,9 @@ export class ClineProvider
 		return continuation
 	}
 
-	public consumePendingCancelledTaskContinuationForResume(taskId: string): PendingCancelledTaskContinuation | undefined {
+	public consumePendingCancelledTaskContinuationForResume(
+		taskId: string,
+	): PendingCancelledTaskContinuation | undefined {
 		return this.consumePendingCancelledTaskContinuation(taskId)
 	}
 
@@ -919,9 +909,7 @@ export class ClineProvider
 		if (!parked) {
 			return
 		}
-		this.log(
-			`[cancelTask] Delivering parked continuation after skipped rehydrate on ${task.taskId}`,
-		)
+		this.log(`[cancelTask] Delivering parked continuation after skipped rehydrate on ${task.taskId}`)
 		try {
 			// continueTaskFromUserMessage parks+cancels if a loop is still live.
 			// Re-parking here without cancelTask left the first post-pause
@@ -1501,10 +1489,7 @@ export class ClineProvider
 	}
 
 	/** Folder-rail occupancy follows the task loop, not leftover shell chrome. */
-	private isTaskLoopLiveForRail(task: {
-		isStreaming?: boolean
-		isActivelyRunningTaskLoop?: () => boolean
-	}): boolean {
+	private isTaskLoopLiveForRail(task: { isStreaming?: boolean; isActivelyRunningTaskLoop?: () => boolean }): boolean {
 		return typeof task.isActivelyRunningTaskLoop === "function"
 			? task.isActivelyRunningTaskLoop()
 			: task.isStreaming === true
@@ -2042,12 +2027,11 @@ export class ClineProvider
 	 * not the pollution source — the leftover globally-active provider from an
 	 * unrelated conversation is.
 	 */
-	private resolveParentStickyProfile(child: {
-		parentTaskId?: string
-		parentTask?: Task
-	}): { apiConfigName?: string; apiModelId?: string } {
-		const liveParent =
-			child.parentTask ?? this.clineStack.find((task) => task.taskId === child.parentTaskId)
+	private resolveParentStickyProfile(child: { parentTaskId?: string; parentTask?: Task }): {
+		apiConfigName?: string
+		apiModelId?: string
+	} {
+		const liveParent = child.parentTask ?? this.clineStack.find((task) => task.taskId === child.parentTaskId)
 		if (liveParent?.taskApiConfigName) {
 			return {
 				apiConfigName: liveParent.taskApiConfigName,
@@ -2066,11 +2050,11 @@ export class ClineProvider
 	}
 
 	/**
-		* kilocode_change: chrome/display name for the focused conversation.
-		* Own sticky or spawn-time name first; parent is only the spawn default
-		* for a nameless child. Callers must not treat a missing name as permission
-		* to show the leftover globally-active provider from an unrelated chat.
-		*/
+	 * kilocode_change: chrome/display name for the focused conversation.
+	 * Own sticky or spawn-time name first; parent is only the spawn default
+	 * for a nameless child. Callers must not treat a missing name as permission
+	 * to show the leftover globally-active provider from an unrelated chat.
+	 */
 	private resolveFocusedStickyProfileName(task: {
 		taskApiConfigName?: string
 		subagent?: { providerProfileName?: string }
@@ -2085,16 +2069,14 @@ export class ClineProvider
 	}
 
 	/**
-		* kilocode_change: a history child/subagent without its own sticky profile
+	 * kilocode_change: a history child/subagent without its own sticky profile
 	 * must inherit the PARENT's saved profile before mode-default activation.
 	 * Otherwise createTaskWithHistoryItem adopts the globally active provider
 	 * (whatever unrelated conversation the user just left) or the restored
 	 * mode's default profile. Capture the live parent first: removeClineFromStack
 	 * may evict it before Task construction.
 	 */
-	private inheritStickyProfileForHistoryChild(
-		historyItem: HistoryItem & { parentTask?: Task },
-	): void {
+	private inheritStickyProfileForHistoryChild(historyItem: HistoryItem & { parentTask?: Task }): void {
 		if (historyItem.apiConfigName || (!historyItem.parentTaskId && !historyItem.parentTask)) {
 			return
 		}
@@ -3946,10 +3928,7 @@ export class ClineProvider
 			if (!page.records.length) {
 				break
 			}
-			ticks = mergeUserMessageRailTicks(
-				ticks,
-				projectUserMessageRailIndex(page.records, page.startIndex),
-			)
+			ticks = mergeUserMessageRailTicks(ticks, projectUserMessageRailIndex(page.records, page.startIndex))
 			if (page.nextAnchorIndex === null || page.nextAnchorIndex <= anchor) {
 				break
 			}
@@ -3958,14 +3937,17 @@ export class ClineProvider
 		return ticks
 	}
 
-	private async loadPersistedTranscriptPage(sessionId: string): Promise<{
-		records: ClineMessage[]
-		startIndex: number
-		totalRecords: number
-		hasPrevious: boolean
-		taskMessage: ClineMessage | undefined
-		userMessageRail: ReturnType<typeof projectUserMessageRailIndex>
-	} | undefined> {
+	private async loadPersistedTranscriptPage(sessionId: string): Promise<
+		| {
+				records: ClineMessage[]
+				startIndex: number
+				totalRecords: number
+				hasPrevious: boolean
+				taskMessage: ClineMessage | undefined
+				userMessageRail: ReturnType<typeof projectUserMessageRailIndex>
+		  }
+		| undefined
+	> {
 		try {
 			const { getTaskDirectoryPath } = await import("../../utils/storage")
 			const taskDir = await getTaskDirectoryPath(this.contextProxy.globalStorageUri.fsPath, sessionId)
@@ -4812,6 +4794,7 @@ export class ClineProvider
 			})(),
 			appendSystemPrompt: stateValues.appendSystemPrompt, // kilocode_change: CLI append system prompt
 			htmlApps: this.htmlApps,
+			activeCommands: this.getActiveCommands(),
 		}
 	}
 
@@ -5069,6 +5052,14 @@ export class ClineProvider
 		return this.clineStack[this.clineStack.length - 1]
 	}
 
+	/** Live Task for a conversation id, including background stack entries. */
+	public getTaskFromStack(taskId: string): Task | undefined {
+		return (
+			this.clineStack.find((task) => task.taskId === taskId || task.subagent?.sessionId === taskId) ??
+			this.parallelManager?.getSession?.(taskId)?.task
+		)
+	}
+
 	/** Chat UI follows the focused/pending conversation, never the stack-top background task. */
 	public getFocusedChatTask(): Task | undefined {
 		if (this.pendingNewConversation) {
@@ -5101,14 +5092,40 @@ export class ClineProvider
 	// Run/Kill/Continue controls: commandExecutionStatus events are transient
 	// webview messages and the task-switch reset clears them (correctly), but
 	// nothing re-posts "this command is still live" when the user returns.
-	private activeCommandExecutionsByTask = new Map<string, { executionId: string; command?: string }[]>()
+	// The map keeps every still-alive execution (started + backgrounded) so
+	// focusTask can restore chat controls. The folder rail only lists rows
+	// whose status is backgrounded — waits that still block inference stay
+	// off the rail.
+	private activeCommandExecutionsByTask = new Map<
+		string,
+		{ executionId: string; command?: string; status: "started" | "backgrounded"; pid?: number }[]
+	>()
+
+	private static isPidAlive(pid: number | undefined): boolean {
+		if (!pid || pid <= 1 || !Number.isInteger(pid)) {
+			return false
+		}
+		try {
+			process.kill(pid, 0)
+			return true
+		} catch {
+			return false
+		}
+	}
 
 	/**
-	 * Records the live state of a command execution for the owning task.
-	 * Called from the webview message handler when commandExecutionStatus events
-	 * arrive. Terminal statuses (exited/fallback/timeout) remove the entry.
+	 * Records live execute_command executions. `started` / `backgrounded`
+	 * upsert a row; `timeout` always removes it. `exited` removes the row
+	 * unless a still-alive pid was recorded (detached daemon). The folder
+	 * rail reads only backgrounded rows via getActiveCommands().
 	 */
-	public trackCommandExecutionStatus(taskId: string | undefined, executionId: string, status: string): void {
+	public trackCommandExecutionStatus(
+		taskId: string | undefined,
+		executionId: string,
+		status: string,
+		command?: string,
+		pid?: number,
+	): void {
 		if (!taskId) {
 			return
 		}
@@ -5118,17 +5135,113 @@ export class ClineProvider
 			this.activeCommandExecutionsByTask = new Map()
 		}
 		const list = this.activeCommandExecutionsByTask.get(taskId) ?? []
-		if (status === "started" || status === "output") {
-			if (!list.some((entry) => entry.executionId === executionId)) {
-				list.push({ executionId })
-			}
-			this.activeCommandExecutionsByTask.set(taskId, list)
-		} else {
+		const existing = list.find((entry) => entry.executionId === executionId)
+		const livePid = pid && pid > 1 ? pid : existing?.pid
+		if (status === "timeout") {
 			const next = list.filter((entry) => entry.executionId !== executionId)
+			if (next.length === list.length) {
+				return
+			}
 			if (next.length > 0) {
 				this.activeCommandExecutionsByTask.set(taskId, next)
 			} else {
 				this.activeCommandExecutionsByTask.delete(taskId)
+			}
+			void this.postStateToWebview()
+			return
+		}
+		if (status === "exited") {
+			if (ClineProvider.isPidAlive(livePid)) {
+				if (existing) {
+					existing.status = "backgrounded"
+					existing.pid = livePid
+					if (command && !existing.command) {
+						existing.command = command
+					}
+				} else {
+					list.push({
+						executionId,
+						command,
+						status: "backgrounded",
+						pid: livePid,
+					})
+					this.activeCommandExecutionsByTask.set(taskId, list)
+				}
+				void this.postStateToWebview()
+				return
+			}
+			const next = list.filter((entry) => entry.executionId !== executionId)
+			if (next.length === list.length) {
+				return
+			}
+			if (next.length > 0) {
+				this.activeCommandExecutionsByTask.set(taskId, next)
+			} else {
+				this.activeCommandExecutionsByTask.delete(taskId)
+			}
+			void this.postStateToWebview()
+			return
+		}
+		if (status !== "started" && status !== "backgrounded") {
+			return
+		}
+		if (existing) {
+			if (command && !existing.command) {
+				existing.command = command
+			}
+			existing.status = status
+			if (livePid) {
+				existing.pid = livePid
+			}
+		} else {
+			list.push({ executionId, command, status, pid: livePid })
+		}
+		this.activeCommandExecutionsByTask.set(taskId, list)
+		void this.postStateToWebview()
+	}
+
+	/** Flatten backgrounded execute_command rows for the folder-rail list. */
+	public getActiveCommands(): { taskId: string; executionId: string; command: string; pid?: number }[] {
+		if (!this.activeCommandExecutionsByTask) {
+			return []
+		}
+		const out: { taskId: string; executionId: string; command: string; pid?: number }[] = []
+		for (const [taskId, list] of this.activeCommandExecutionsByTask) {
+			for (const entry of list) {
+				if (entry.status !== "backgrounded") {
+					continue
+				}
+				if (entry.pid && !ClineProvider.isPidAlive(entry.pid)) {
+					continue
+				}
+				out.push({
+					taskId,
+					executionId: entry.executionId,
+					command: entry.command ?? "",
+					...(entry.pid ? { pid: entry.pid } : {}),
+				})
+			}
+		}
+		return out
+	}
+
+	/** Kill a detached daemon pid recorded for a rail row. Returns true if signaled. */
+	public killTrackedCommandPid(taskId: string, executionId: string): boolean {
+		const list = this.activeCommandExecutionsByTask?.get(taskId)
+		const entry = list?.find((row) => row.executionId === executionId)
+		const tracked = entry?.pid
+		if (tracked === undefined || !ClineProvider.isPidAlive(tracked)) {
+			return false
+		}
+		try {
+			process.kill(tracked, "SIGTERM")
+			return true
+		} catch {
+			try {
+				process.kill(-tracked, "SIGTERM")
+				return true
+			} catch {
+				return false
 			}
 		}
 	}
@@ -5151,7 +5264,7 @@ export class ClineProvider
 		for (const entry of live) {
 			const status: CommandExecutionStatus = {
 				executionId: entry.executionId,
-				status: "started",
+				status: entry.status,
 				command: entry.command ?? "",
 				taskId: focused.taskId,
 			}

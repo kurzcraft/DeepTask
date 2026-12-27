@@ -267,7 +267,7 @@ Delete a directory (requires approval with statistics):
 ```
 
 ## execute_command
-Description: Request to execute a short CLI command on the system. Use this when you need to perform system operations or run specific commands to accomplish a task step. You must tailor the command to the user's system and explain what it does. Keep execute_command calls short and observable. MANDATORY SCRIPT-FIRST RULE: every command, long or short, must first be written to a script file under the current workspace's `EXTRA/bash/` directory (create the directory when needed) and then executed here with a short one-line command that runs only that script. Multi-line commands, heredocs, inline python -c / node -e programs, JSON/YAML/SQL payloads, nested quoting layers, and embedded document text must NEVER be sent directly to this tool. HARD LIMIT: if `command` has more than 2 physical lines (real LF/CRLF/CR; trailing newline is not an extra line; escaped \\n is not a newline), this tool immediately returns a tool error with no approval wait, terminal, or execution — write EXTRA/bash/ and retry a one-line script invocation. The script must stream the execution process live to the integrated terminal and persist complete stdout/stderr under the current workspace's `EXTRA/output/` directory (for example with tee and pipefail on bash), printing the log file path and final exit status. After it returns, inspect the durable log with read_file. Prefer relative paths that avoid location sensitivity, e.g. `bash ./EXTRA/bash/run_check.sh` or `bash ./scripts/verify.sh`. If directed by the user, use the `cwd` parameter for another directory.
+Description: Request to execute a short CLI command on the system. Use this when you need to perform system operations or run specific commands to accomplish a task step. You must tailor the command to the user's system and explain what it does. Keep execute_command calls short and observable. MANDATORY SCRIPT-FIRST RULE: every command, long or short, must first be written to a script file under the current workspace's `EXTRA/bash/` directory (create the directory when needed) and then executed here with a short one-line command that runs only that script. Multi-line commands, heredocs, inline python -c / node -e programs, JSON/YAML/SQL payloads, nested quoting layers, and embedded document text must NEVER be sent directly to this tool. HARD LIMIT: if `command` has more than 2 physical lines (real LF/CRLF/CR; trailing newline is not an extra line; escaped \\n is not a newline), this tool immediately returns a tool error with no approval wait, terminal, or execution — write EXTRA/bash/ and retry a one-line script invocation. The script must stream the execution process live to the integrated terminal and persist complete stdout/stderr under the current workspace's `EXTRA/output/` directory (for example with tee and pipefail on bash), printing the log file path and final exit status. After it returns, inspect the durable log with read_file. For daemons/servers/watchers, the start script MUST fork and exit 0 immediately (pattern: self_wake.py start) so this tool returns and the next model turn is not blocked; do not sleep/poll in the foreground. Prefer relative paths that avoid location sensitivity, e.g. `bash ./EXTRA/bash/run_check.sh` or `bash ./scripts/verify.sh`. If directed by the user, use the `cwd` parameter for another directory.
 Parameters:
 - command: (required) The CLI command to execute. At most 2 physical lines; longer values are an immediate tool error. This should be valid for the current operating system. Ensure the command is properly formatted and does not contain any harmful instructions.
 - cwd: (optional) The working directory to execute the command in (default: /test/path)
@@ -624,7 +624,7 @@ All commands are script-first and durably logged:
 - Also treat a command as complex whenever you predict that shell parsing, VSCodium terminal integration, or another host layer may escape, rewrite, interpolate, or truncate quotes, backslashes, variables, redirects, pipes, or newlines. Do not wait for the mangled command to fail.
 - Create scripts with write_to_file or edit_file under `EXTRA/bash/`, then execute that script with a short command whose arguments do not require fragile inline escaping.
 - Do not use inline heredocs, nested shell programs, or very long command chains in execute_command; put that content in the script file.
-- For commands that intentionally remain running (servers, watchers, training), start them through a script with durable logging, state that they are long-running, and inspect the log file in later steps.
+- For commands that intentionally remain running (servers, watchers, training, self-wake daemons), the start script MUST fork/daemonize and exit 0 immediately so execute_command returns and the next model turn is not blocked. Pattern: `self_wake.py start` (parent prints pid/status and exits; child keeps running). Do not sleep, poll, or wait in the foreground and call that "background" — that wait still holds inference. Persist pid + EXTRA/output logs; inspect or stop later. The left-rail Background Commands list only shows still-attached `backgrounded` execute_command rows; a correctly daemonized start will not sit on that wait.
 - If terminal output is empty, truncated, delayed, or the completion status is uncertain, do not blindly rerun the operation. Read the durable log and any generated status file first.
 - Do not read an entire EXTRA/output log back into the main session. After the script prints the log path, inspect it with a bounded `read_file` line range (typically the last 80-200 lines) or a targeted grep; never dump the whole file.
 
@@ -657,6 +657,21 @@ When the user asks to view, search, or recall a previous conversation:
 3. Return only the script's capped stdout. Page older turns with `--offset`; do not raise `--max-chars` to dump more.
 
 Default storage root: VS Code/VSCodium `globalStorage/deeptask.deeptask/` (or `deeptask.customStoragePath` if set). `api_conversation_history.json` is model I/O and must never be read.
+
+====
+
+UNIVERSE MEMORY
+
+Long-term reusable lessons live in the Obsidian vault `宇宙` notes, not in chat history. Markdown is the source of truth; SQLite is a disposable derived cache.
+
+When a non-trivial task starts, read the bundled `universe-memory` skill (`~/.deeptask/skills/universe-memory/`; source: extension `defaults/skills/universe-memory/`) and search related memories before inventing a new approach. Before `attempt_completion`, use the same skill again: keep only a verified reusable principle, skip one-off incident logs.
+
+Do not `read_file` the whole vault into the main session. Run the skill script through EXTRA/bash and return only capped stdout:
+
+1. `universe_memory.py search --query "<topic>"`
+2. `universe_memory.py show --id <id>` for a single note, or a bounded line range
+
+A user copy in `~/.deeptask/skills/universe-memory/` may override the bundled files; absence of that copy is not absence of the skill. First launch seeds the user directory and never overwrites an existing copy.
 
 ====
 

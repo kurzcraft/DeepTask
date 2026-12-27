@@ -75,10 +75,7 @@ describe("ParallelRail", () => {
 			<ParallelRail
 				sessions={[]}
 				workspaces={[makeWorkspace()]}
-				folders={[
-					makeFolder(),
-					makeFolder({ name: "other", path: "/home/user/other", createdAt: 2 }),
-				]}
+				folders={[makeFolder(), makeFolder({ name: "other", path: "/home/user/other", createdAt: 2 })]}
 				conversations={[]}
 				currentFolderPath="/home/user/my-project"
 				htmlApps={[
@@ -299,7 +296,7 @@ describe("ParallelRail", () => {
 			text: "dependency-session",
 		})
 	})
-test("does not render an unbound live session as a duplicate row", () => {
+	test("does not render an unbound live session as a duplicate row", () => {
 		render(
 			<ParallelRail
 				sessions={[
@@ -1130,5 +1127,43 @@ test("does not render an unbound live session as a duplicate row", () => {
 			text: "/home/user/my-project",
 			archived: false,
 		})
+	})
+
+	test("lists live background commands above folders and posts abort with taskId", () => {
+		render(
+			<ParallelRail
+				sessions={[]}
+				workspaces={[]}
+				folders={[makeFolder()]}
+				conversations={[]}
+				activeCommands={[{ taskId: "task-bg", executionId: "exec-1", command: "sleep 30" }]}
+				onSelect={onSelect}
+			/>,
+		)
+
+		expect(screen.getByTestId("parallel-active-command")).toHaveTextContent("sleep 30")
+		fireEvent.click(screen.getByTestId("parallel-kill-command"))
+		expect(vscode.postMessage).toHaveBeenCalledWith({
+			type: "terminalOperation",
+			terminalOperation: "abort",
+			taskId: "task-bg",
+			executionId: "exec-1",
+		})
+	})
+
+	test("keeps the background command heading visible when none are running", () => {
+		render(
+			<ParallelRail
+				sessions={[]}
+				workspaces={[]}
+				folders={[makeFolder()]}
+				conversations={[]}
+				onSelect={onSelect}
+			/>,
+		)
+		expect(screen.getByTestId("parallel-background-commands")).toBeInTheDocument()
+		expect(screen.getByTestId("parallel-no-active-commands")).toBeInTheDocument()
+		expect(screen.queryByTestId("parallel-active-command")).not.toBeInTheDocument()
+		expect(screen.queryByTestId("parallel-kill-command")).not.toBeInTheDocument()
 	})
 })
