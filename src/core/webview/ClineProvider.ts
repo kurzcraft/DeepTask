@@ -5151,10 +5151,16 @@ export class ClineProvider
 			return
 		}
 		if (status === "exited") {
-			if (ClineProvider.isPidAlive(livePid)) {
+			// Only a still-alive detached daemon pid keeps the rail row.
+			// Do not reuse a `started` shell pid: that process is the parent
+			// that just exited. Prefer an explicit pid on this event, else the
+			// pid already stored on a backgrounded row.
+			const daemonPid =
+				pid && pid > 1 ? pid : existing?.status === "backgrounded" ? existing.pid : undefined
+			if (ClineProvider.isPidAlive(daemonPid)) {
 				if (existing) {
 					existing.status = "backgrounded"
-					existing.pid = livePid
+					existing.pid = daemonPid
 					if (command && !existing.command) {
 						existing.command = command
 					}
@@ -5163,7 +5169,7 @@ export class ClineProvider
 						executionId,
 						command,
 						status: "backgrounded",
-						pid: livePid,
+						pid: daemonPid,
 					})
 					this.activeCommandExecutionsByTask.set(taskId, list)
 				}

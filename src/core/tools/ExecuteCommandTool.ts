@@ -323,6 +323,24 @@ export async function executeCommandInTerminal(
 			}
 			accumulatedOutput = appendBoundedBuffer(accumulatedOutput, lines)
 
+			// A fork-and-exit start (self_wake.py start) prints pid= then the
+			// parent exits. Register the daemon as backgrounded as soon as that
+			// pid is visible — do not wait for the 250ms output throttle or the
+			// later exited event, which often races the pid parse.
+			const detachedPid = parseDetachedPid(lines) ?? parseDetachedPid(accumulatedOutput)
+			if (detachedPid) {
+				postCommandStatusToWebview(
+					provider,
+					{
+						executionId,
+						status: "backgrounded",
+						taskId: task.taskId,
+						command,
+					},
+					detachedPid,
+				)
+			}
+
 			// Throttle live updates to the webview: the completion event is the
 			// authoritative payload, intermediate posts are display-only.
 			const now = Date.now()
