@@ -4776,6 +4776,35 @@ describe("Queued message processing after condense", () => {
 		expect(continuationContent).not.toContain("answer conversationally without creating")
 	})
 
+	it("empty host continuation does not impersonate a user continue message", async () => {
+		const provider = createProvider()
+		const task = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "initial task",
+			startTask: false,
+			context: provider.context, // kilocode_change
+		})
+		;(task as any).apiConversationHistory = [
+			{ role: "user", content: [{ type: "text", text: "original task" }], ts: 1 },
+		]
+		vi.spyOn(task as any, "getSavedApiConversationHistory").mockResolvedValue((task as any).apiConversationHistory)
+		const saySpy = vi.spyOn(task as any, "say").mockResolvedValue(undefined)
+		const establishSpy = vi.spyOn(task as any, "establishUserFeedbackWorkTurn")
+		const initiateSpy = vi.spyOn(task as any, "initiateTaskLoop").mockResolvedValue(undefined)
+
+		await task.continueTaskFromUserMessage("")
+
+		expect(saySpy).not.toHaveBeenCalledWith("user_feedback", expect.anything(), expect.anything())
+		expect(establishSpy).not.toHaveBeenCalled()
+		const continuationBlocks = initiateSpy.mock.calls[0][0] as Array<{ text?: string }>
+		const continuationContent = continuationBlocks[0]?.text ?? ""
+		expect(continuationContent).toContain("[TASK RESUMPTION] Resuming task...")
+		expect(continuationContent).toContain("not a user message")
+		expect(continuationContent).not.toContain("<latest_human_message>")
+		expect(continuationContent).not.toContain("Please continue the task from the current state.")
+	})
+
 	it("deduplicates identical continuation requests arriving in a short window", async () => {
 		const provider = createProvider()
 		const task = new Task({

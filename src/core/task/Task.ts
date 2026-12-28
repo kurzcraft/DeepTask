@@ -3349,7 +3349,12 @@ ${protocolHint}
 		}
 
 		const hasUserPayload = text.length > 0 || images.length > 0
-		const continuationText = hasUserPayload ? text : "Please continue the task from the current state."
+		// Empty host wake/resume must not impersonate a user utterance. Wrapping a
+		// canned "Please continue..." string in <latest_human_message> made the
+		// model treat a system continuation as the user's newest statement.
+		const systemContinuationText =
+			'[TASK RESUMPTION] Resuming task...\nThis is a host continuation, not a user message. Do not treat it as the user saying continue. Do not recap the original opening task, do not restate old status, and do not start with an "I understood" paraphrase. Continue the current work from the last incomplete step. If a tool was interrupted, resume that work.'
+		const continuationText = hasUserPayload ? text : systemContinuationText
 
 		// A soft completion becomes visible before initiateTaskLoop() reaches its
 		// finally block. Wait for that old loop to settle before starting the next
@@ -3408,8 +3413,8 @@ ${protocolHint}
 		// The previous soft completion has been consumed by this user turn.
 		this.softCompletionBoundaryPending = false
 		this.endCurrentLoopAfterActiveCompletion = false
-		if (!isEditedResend) {
-			this.establishUserFeedbackWorkTurn(continuationText)
+		if (!isEditedResend && hasUserPayload) {
+			this.establishUserFeedbackWorkTurn(text)
 		}
 		this.stripCompletedAttemptCompletionFromHistory()
 		await this.saveApiConversationHistory()
@@ -3426,7 +3431,9 @@ ${protocolHint}
 					type: "text",
 					text: isEditedResend
 						? this.buildEditedResendText(continuationText)
-						: this.buildUserContinuationText(continuationText),
+						: hasUserPayload
+							? this.buildUserContinuationText(continuationText)
+							: continuationText,
 				},
 			],
 		)
