@@ -619,7 +619,9 @@ export class TerminalProcess extends BaseTerminalProcess {
 			let recovered = this.removeEscapeSequences(this.fullOutput)
 			if (!pidRe.test(recovered)) {
 				try {
-					const screen = (await Terminal.getTerminalContents(1, this.terminal.terminal)).trim()
+					// Last-command-only (1) drops a late pid= that landed on
+					// a later line / leftover prompt. Poll several commands.
+					const screen = (await Terminal.getTerminalContents(8, this.terminal.terminal)).trim()
 					if (pidRe.test(screen)) {
 						this.fullOutput = this.fullOutput ? `${this.fullOutput}\n${screen}` : screen
 						recovered = this.removeEscapeSequences(this.fullOutput)

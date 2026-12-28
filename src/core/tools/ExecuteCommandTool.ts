@@ -427,8 +427,11 @@ export async function executeCommandInTerminal(
 			// parents often emit this before pid=, including after shell-end
 			// already set exitDetails. Completing here makes onLine ignore the
 			// later pid= and continue() drops that listener.
-			// Screen fallback can fill `output` with leftover terminal text even
-			// when the command stream was empty — treat that as empty too.
+			// Screen fallback / marker-less completion can fill `output` with
+			// leftover terminal text even when the command stream was empty —
+			// treat that as empty too. Fresh-prompt completion is the live
+			// miss: leftover + "fresh shell prompt" used to look like real
+			// output, post exited, and resolve the tool wait before pid=.
 			const screenFallbackOnly = Boolean(
 				output &&
 					(output.includes("terminal screen content used to recover") ||
@@ -436,7 +439,9 @@ export async function executeCommandInTerminal(
 						output.includes("raw terminal output preserved") ||
 						output.includes("stream produced no data") ||
 						output.includes("stream carried no data") ||
-						output.includes("stream carried only the command echo")),
+						output.includes("stream carried only the command echo") ||
+						output.includes("fresh shell prompt") ||
+						output.includes("start marker missing")),
 			)
 			const emptyCompletedOutput = !(output && output.trim().length > 0) || screenFallbackOnly
 			if (emptyCompletedOutput && !completedDetachedPid) {
