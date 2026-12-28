@@ -430,9 +430,13 @@ export async function executeCommandInTerminal(
 			// Screen fallback can fill `output` with leftover terminal text even
 			// when the command stream was empty — treat that as empty too.
 			const screenFallbackOnly = Boolean(
-				output?.includes(
-					"<VSCE command stream produced no data; terminal screen content used to recover the command output.>",
-				),
+				output &&
+					(output.includes("terminal screen content used to recover") ||
+						output.includes("terminal screen content used as fallback") ||
+						output.includes("raw terminal output preserved") ||
+						output.includes("stream produced no data") ||
+						output.includes("stream carried no data") ||
+						output.includes("stream carried only the command echo")),
 			)
 			const emptyCompletedOutput = !(output && output.trim().length > 0) || screenFallbackOnly
 			if (emptyCompletedOutput && !completedDetachedPid) {

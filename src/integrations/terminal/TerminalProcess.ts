@@ -522,7 +522,7 @@ export class TerminalProcess extends BaseTerminalProcess {
 					"completed",
 					`${recovered}\n<VSCE shell integration start marker missing; stream carried only the command echo or no data; terminal screen content used to recover the command output.>`,
 				)
-				this.continue()
+				this.continueAfterPidGrace(recovered)
 				return
 			}
 			// kilocode_change end
@@ -532,7 +532,7 @@ export class TerminalProcess extends BaseTerminalProcess {
 				"completed",
 				`${this.fullOutput}\n<VSCE shell integration start marker missing; raw terminal output preserved.>`,
 			)
-			this.continue()
+			this.continueAfterPidGrace(this.fullOutput)
 			return
 		}
 
@@ -550,12 +550,17 @@ export class TerminalProcess extends BaseTerminalProcess {
 		// so that api request stalls to let diagnostics catch up").
 		this.stopHotTimer()
 		let output = this.removeEscapeSequences(this.fullOutput)
+		// Capture emptiness *before* screen fallback. Fork-and-exit daemons
+		// close the parent shell with an empty stream, then print `pid=` a
+		// moment later. Fallback leftover text must not look like real output
+		// and immediately continue() — that tears down onLine too early.
+		const streamWasEmpty = output.trim().length === 0
 
 		// kilocode_change: a competing stream consumer (or a VS Code stream race)
 		// can leave fullOutput empty even though the C/D markers framed normally.
 		// An empty result would starve the model of the command output entirely,
 		// so recover from the visible terminal transcript as a last resort.
-		if (output.trim().length === 0) {
+		if (streamWasEmpty) {
 			let screenFallback = ""
 
 			try {
@@ -587,7 +592,56 @@ export class TerminalProcess extends BaseTerminalProcess {
 		}
 		this.hasCompleted = true
 		this.emit("completed", output)
-		this.emit("continue")
+		const combined = this.removeEscapeSequences(`${this.fullOutput}\n${output}`)
+		if (/(?:^|\n)pid=\d+/.test(combined)) {
+			this.emit("continue")
+		} else {
+			this.continueAfterPidGrace(combined)
+		}
+	}
+
+	/**
+		* Keep the line listener for 5s after a marker-less / empty complete so a
+		* delayed `pid=` (fork-and-exit daemons) can still promote onto the rail.
+		*/
+	private continueAfterPidGrace(seedOutput: string): void {
+		const pidRe = /(?:^|\n)pid=\d+/
+		if (pidRe.test(this.removeEscapeSequences(`${this.fullOutput}\n${seedOutput}`))) {
+			this.continue()
+			return
+		}
+		const graceMs = 5_000
+		const startedAt = Date.now()
+		const tryContinue = async () => {
+			if (this.isReleased) {
+				return
+			}
+			let recovered = this.removeEscapeSequences(this.fullOutput)
+			if (!pidRe.test(recovered)) {
+				try {
+					const screen = (await Terminal.getTerminalContents(1, this.terminal.terminal)).trim()
+					if (pidRe.test(screen)) {
+						this.fullOutput = this.fullOutput ? `${this.fullOutput}\n${screen}` : screen
+						recovered = this.removeEscapeSequences(this.fullOutput)
+						if (this.isListening) {
+							this.emit("line", screen)
+						}
+					}
+				} catch {
+					// Screen poll is best-effort during the pid= grace.
+				}
+			}
+			if (pidRe.test(recovered) || Date.now() - startedAt >= graceMs) {
+				this.continue()
+				return
+			}
+			setTimeout(() => {
+				void tryContinue()
+			}, 50)
+		}
+		setTimeout(() => {
+			void tryContinue()
+		}, 50)
 	}
 
 	private async waitForShellExecutionCompleteAfterStreamClose(
