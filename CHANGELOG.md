@@ -5,7 +5,7 @@
 ### Minor Changes
 
 - System RULES now require a git working tree at task start (`git init` if missing), Conventional Commits only after a strictly successful verified stage (tests/checks pass; no failing/partial/untested commits), and git restore/reset to last known-good when large hard-to-repair damage is done.
-- Self-wake never opens a second/small window when any VSCodium window already exists; an already-open workspace gets URI-only send with no activity-bar clicking. Cold start uses `codium <workspace>` without `--new-window` so the last session is restored.
+- Self-wake OCR writes a temp `.tsv` instead of `tesseract stdout tsv` (empty stdout was treated as sidebar closed). Cold start launches bare `codium` so `window.restoreWindows=all` restores the last session; `codium <workspace>` is forbidden because it covers that session with an empty 欢迎 window. Extra 欢迎 windows are closed once after launch, never in a background loop. Send waits until the sidebar is open and does not mark `ok` on unconfirmed URI.
 - Empty first `onCompleted` no longer posts a pid-less `exited` or drops `line` listeners before a later `pid=` can attach `backgrounded`.
 - The 5s shell-exit fallback no longer posts pid-less `exited` for every command that still lacks `pid=`. Only SI-disabled empty waits skip that post (fork-and-exit daemons); SI-enabled foreground commands still persist output and post `exited`. Already-backgrounded live pids are left on the rail.
 - The 2s empty-complete delay no longer untracks a process that already recovered a live `pid=`. `notifyTerminalProcessCompleted` / `completeTerminalProcess` keep that row on the left rail instead of clearing `terminal.process`.
@@ -17,7 +17,7 @@
 - A later `exited` event that carries a still-alive parent/shell pid also keeps the recorded daemon: `eventPid ?? recordedPid` would otherwise replace the child, then drop the rail row when that parent exits.
 - Immediate-exit daemons that print `pid=` stay on the rail even when `execute_command` tracked the row on a different ClineProvider instance than the folder rail: the live-command map is shared and every webview is posted `activeCommands`.
 - `parseDetachedPid` no longer takes a later dead heartbeat `pid=$$` over the live child. `getActiveCommands` now includes `status`/`pid` so the folder rail can keep that live row.
-- Hard `timeout` abort still removes the row. Status changes post `activeCommands` into webview state so the heading is not missing after install.
+- The folder rail lists only `backgrounded` daemons, not foreground `started` waits. Inference `timeout` with a still-alive pid promotes the row instead of dropping it. Rail close kills that pid and untracks the row without aborting the focused chat's foreground terminal.
 - Force Continue stays on a live command wait only. Leftover `proceedWhileRunning` text after the shell exits or the next API turn starts no longer keeps the button.
 - Pause/cancel resume no longer resends the previous user prompt as a new turn. Only an edited resend keeps that prefix.
 - Empty sibling chats already have an internal `cv-id`, but URI `newConversation` cannot return it. Creating a sibling now writes `~/.deeptask/last-new-conversation.json` (`id` / `folderPath` / `createdAt`) and `deeptask.newConversation` returns that id. CLI `--send --file` waits for a fresh record and then uses the same cold-start path as `deeptask-self-wake` (`codium --command` to open the sidebar, then paste into `#deeptask-chat-input`). Do not use `sendConversationMessage` URI.

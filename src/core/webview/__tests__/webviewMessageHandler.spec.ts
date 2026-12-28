@@ -776,6 +776,33 @@ describe("webviewMessageHandler - image mentions", () => {
 		expect(mockClineProvider.postStateToWebview).toHaveBeenCalled()
 	})
 
+	it("closes a rail background command without aborting the focused chat terminal", async () => {
+		const mockHandleTerminalOperation = vi.fn()
+		const mockKillTrackedCommandPid = vi.fn().mockReturnValue(false)
+		const mockUntrackCommandExecution = vi.fn()
+		vi.mocked(mockClineProvider.getCurrentTask).mockReturnValue({
+			cwd: "/mock/workspace",
+			rooIgnoreController: undefined,
+			terminalProcess: { abort: vi.fn() },
+			handleTerminalOperation: mockHandleTerminalOperation,
+		} as any)
+		;(mockClineProvider as any).getTaskFromStack = vi.fn().mockReturnValue(undefined)
+		;(mockClineProvider as any).killTrackedCommandPid = mockKillTrackedCommandPid
+		;(mockClineProvider as any).untrackCommandExecution = mockUntrackCommandExecution
+
+		await webviewMessageHandler(mockClineProvider, {
+			type: "terminalOperation",
+			terminalOperation: "abort",
+			taskId: "rail-task",
+			executionId: "exec-bg",
+		})
+
+		expect(mockKillTrackedCommandPid).toHaveBeenCalledWith("rail-task", "exec-bg")
+		expect(mockUntrackCommandExecution).toHaveBeenCalledWith("rail-task", "exec-bg")
+		expect(mockHandleTerminalOperation).not.toHaveBeenCalled()
+		expect(mockClineProvider.postStateToWebview).toHaveBeenCalled()
+	})
+
 	it("stores streaming cancellation continuations instead of dropping them", async () => {
 		const mockHandleWebviewAskResponse = vi.fn()
 		const mockClearStaleWebviewAskResponse = vi.fn()

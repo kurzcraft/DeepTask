@@ -464,6 +464,8 @@ export class ClineProvider
 
 		this._workspaceTracker = new WorkspaceTracker(this)
 
+		this.restoreBackgroundedCommands()
+
 		this.providerSettingsManager = new ProviderSettingsManager(this.context)
 
 		this.customModesManager = new CustomModesManager(this.context, async () => {
@@ -3075,7 +3077,7 @@ export class ClineProvider
 			// During a stream/retry the live handler is still the previous
 			// snapshot; persist the pending/effective overlay so the new
 			// profile name is not paired with the old model.
-			if (typeof task.setTaskApiModelId === "function") {
+			if (typeof task.setTaskApiModelId === "function" && !task.taskApiModelId) {
 				const effective =
 					typeof task.getEffectiveApiConfiguration === "function"
 						? task.getEffectiveApiConfiguration()
@@ -3162,17 +3164,22 @@ export class ClineProvider
 				return { ok: false, reason: `Model "${candidateModel.id}" did not return a valid response.` }
 			}
 			await iterator.return?.(undefined)
-			// Never persist a conversation-scoped model overlay onto the shared
-			// named profile. saveConfig(name, overlay) used to rewrite the target
-			// profile with this chat's model (and, on a mismatched object, the
-			// previous profile's credentials). Other conversations on the same
-			// profile then inherited that pollution.
-			await this.activateProviderProfile({ name })
-			if (modelId) {
-				this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
-				if (typeof task.setTaskApiModelId === "function") {
-					task.setTaskApiModelId(modelId)
-				}
+			if (modelId && typeof task.setTaskApiModelId === "function") {
+				task.setTaskApiModelId(modelId)
+			}
+			const currentName = this.getValue("currentApiConfigName")
+			const sameProfile = currentName === name
+			// Same-profile model changes must not activate the named profile:
+			// activateProviderProfile posts the profile default and snaps the
+			// footer picker back. Overlay stays conversation-scoped.
+			if (!sameProfile) {
+				await this.activateProviderProfile({ name })
+			}
+			// Rebuild from overlayed settings, not the stored profile default.
+			this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
+			if (sameProfile) {
+				await this.persistStickyProviderProfileToCurrentTask(name)
+				await this.postStateToWebview()
 			}
 			return { ok: true, modelId: candidateModel.id }
 		} catch (error) {
@@ -4288,7 +4295,7 @@ export class ClineProvider
 				await getKilocodeDefaultModel(apiConfiguration.kilocodeToken, apiConfiguration.kilocodeOrganizationId)
 			).defaultModel,
 			currentTaskItem: this.pendingNewConversation
-				? null
+				? undefined
 				: (taskHistory || []).find(
 						(item: HistoryItem) =>
 							item.id === (this.getFocusedChatTask()?.taskId ?? this.focusedSessionId()),
@@ -5092,11 +5099,14 @@ export class ClineProvider
 	// Run/Kill/Continue controls: commandExecutionStatus events are transient
 	// webview messages and the task-switch reset clears them (correctly), but
 	// nothing re-posts "this command is still live" when the user returns.
+	// Shared across sidebar/tab instances: execute_command may track on one
+	// ClineProvider while the folder rail reads getActiveCommands() on another.
 	// The map keeps every still-alive execution (started + backgrounded) so
 	// focusTask can restore chat controls. The folder rail only lists rows
 	// whose status is backgrounded — waits that still block inference stay
 	// off the rail.
-	private activeCommandExecutionsByTask = new Map<
+	private static readonly BACKGROUND_COMMANDS_STATE_KEY = "deeptask.backgroundedCommands"
+	private static activeCommandExecutionsByTask = new Map<
 		string,
 		{ executionId: string; command?: string; status: "started" | "backgrounded"; pid?: number }[]
 	>()
@@ -5114,10 +5124,37 @@ export class ClineProvider
 	}
 
 	/**
+	 * Drop a tracked execute_command row from the shared registry and persist
+	 * the remaining backgrounded daemons. Used by rail close and by timeout
+	 * for foreground waits.
+	 */
+	public untrackCommandExecution(taskId: string, executionId: string): void {
+		if (!ClineProvider.activeCommandExecutionsByTask) {
+			return
+		}
+		const list = ClineProvider.activeCommandExecutionsByTask.get(taskId)
+		if (!list) {
+			return
+		}
+		const next = list.filter((entry) => entry.executionId !== executionId)
+		if (next.length === list.length) {
+			return
+		}
+		if (next.length > 0) {
+			ClineProvider.activeCommandExecutionsByTask.set(taskId, next)
+		} else {
+			ClineProvider.activeCommandExecutionsByTask.delete(taskId)
+		}
+		this.persistBackgroundedCommands()
+		void this.postStateToWebview()
+	}
+
+	/**
 	 * Records live execute_command executions. `started` / `backgrounded`
-	 * upsert a row; `timeout` always removes it. `exited` removes the row
-	 * unless a still-alive pid was recorded (detached daemon). The folder
-	 * rail reads only backgrounded rows via getActiveCommands().
+	 * upsert a row. `timeout` drops a foreground wait, but never a still-alive
+	 * backgrounded daemon (inference timeout ≠ rail close). `exited` removes
+	 * the row unless a still-alive pid was recorded. The folder rail reads
+	 * only backgrounded rows via getActiveCommands().
 	 */
 	public trackCommandExecutionStatus(
 		taskId: string | undefined,
@@ -5131,37 +5168,20 @@ export class ClineProvider
 		}
 		// Defensive: prototype-borrowed mocks and older test harnesses may not
 		// have the class field initialized.
-		if (!this.activeCommandExecutionsByTask) {
-			this.activeCommandExecutionsByTask = new Map()
+		if (!ClineProvider.activeCommandExecutionsByTask) {
+			ClineProvider.activeCommandExecutionsByTask = new Map()
 		}
-		const list = this.activeCommandExecutionsByTask.get(taskId) ?? []
+		const list = ClineProvider.activeCommandExecutionsByTask.get(taskId) ?? []
 		const existing = list.find((entry) => entry.executionId === executionId)
 		const livePid = pid && pid > 1 ? pid : existing?.pid
 		if (status === "timeout") {
-			const next = list.filter((entry) => entry.executionId !== executionId)
-			if (next.length === list.length) {
-				return
-			}
-			if (next.length > 0) {
-				this.activeCommandExecutionsByTask.set(taskId, next)
-			} else {
-				this.activeCommandExecutionsByTask.delete(taskId)
-			}
-			void this.postStateToWebview()
-			return
-		}
-		if (status === "exited") {
-			// Only a still-alive detached daemon pid keeps the rail row.
-			// Do not reuse a `started` shell pid: that process is the parent
-			// that just exited. A dead pid on this event must not wipe a live
-			// backgrounded daemon already recorded from `pid=` output.
-			const eventPid = pid && pid > 1 ? pid : undefined
-			const storedDaemonPid = existing?.status === "backgrounded" ? existing.pid : undefined
-			const daemonPid = ClineProvider.isPidAlive(eventPid) ? eventPid : storedDaemonPid
-			if (ClineProvider.isPidAlive(daemonPid)) {
+			const keepPid =
+				(existing?.pid != null && ClineProvider.isPidAlive(existing.pid) ? existing.pid : undefined) ??
+				(ClineProvider.isPidAlive(livePid) ? livePid : undefined)
+			if (keepPid) {
 				if (existing) {
 					existing.status = "backgrounded"
-					existing.pid = daemonPid
+					existing.pid = keepPid
 					if (command && !existing.command) {
 						existing.command = command
 					}
@@ -5170,10 +5190,41 @@ export class ClineProvider
 						executionId,
 						command,
 						status: "backgrounded",
-						pid: daemonPid,
+						pid: keepPid,
 					})
-					this.activeCommandExecutionsByTask.set(taskId, list)
+					ClineProvider.activeCommandExecutionsByTask.set(taskId, list)
 				}
+				this.persistBackgroundedCommands()
+				void this.postStateToWebview()
+				return
+			}
+			this.untrackCommandExecution(taskId, executionId)
+			return
+		}
+		if (status === "exited") {
+			const eventPid = pid && pid > 1 ? pid : undefined
+			const keepPid =
+				(existing?.pid != null && ClineProvider.isPidAlive(existing.pid) ? existing.pid : undefined) ??
+				(ClineProvider.isPidAlive(eventPid) ? eventPid : undefined)
+			// A live daemon (from pid=) must survive the parent shell's exited,
+			// even if the row is still "started" (onLine attach before onCompleted).
+			if (keepPid) {
+				if (existing) {
+					existing.status = "backgrounded"
+					existing.pid = keepPid
+					if (command && !existing.command) {
+						existing.command = command
+					}
+				} else {
+					list.push({
+						executionId,
+						command,
+						status: "backgrounded",
+						pid: keepPid,
+					})
+					ClineProvider.activeCommandExecutionsByTask.set(taskId, list)
+				}
+				this.persistBackgroundedCommands()
 				void this.postStateToWebview()
 				return
 			}
@@ -5182,10 +5233,11 @@ export class ClineProvider
 				return
 			}
 			if (next.length > 0) {
-				this.activeCommandExecutionsByTask.set(taskId, next)
+				ClineProvider.activeCommandExecutionsByTask.set(taskId, next)
 			} else {
-				this.activeCommandExecutionsByTask.delete(taskId)
+				ClineProvider.activeCommandExecutionsByTask.delete(taskId)
 			}
+			this.persistBackgroundedCommands()
 			void this.postStateToWebview()
 			return
 		}
@@ -5203,28 +5255,48 @@ export class ClineProvider
 		} else {
 			list.push({ executionId, command, status, pid: livePid })
 		}
-		this.activeCommandExecutionsByTask.set(taskId, list)
+		ClineProvider.activeCommandExecutionsByTask.set(taskId, list)
+		this.persistBackgroundedCommands()
 		void this.postStateToWebview()
+		for (const instance of ClineProvider.activeInstances) {
+			if (instance !== this) {
+				void instance.postStateToWebview()
+			}
+		}
 	}
 
 	/** Flatten backgrounded execute_command rows for the folder-rail list. */
-	public getActiveCommands(): { taskId: string; executionId: string; command: string; pid?: number }[] {
-		if (!this.activeCommandExecutionsByTask) {
+	public getActiveCommands(): {
+		taskId: string
+		executionId: string
+		command: string
+		pid?: number
+		status?: "started" | "output" | "exited" | "fallback" | "timeout" | "backgrounded"
+	}[] {
+		if (!ClineProvider.activeCommandExecutionsByTask) {
 			return []
 		}
-		const out: { taskId: string; executionId: string; command: string; pid?: number }[] = []
-		for (const [taskId, list] of this.activeCommandExecutionsByTask) {
+		const out: {
+			taskId: string
+			executionId: string
+			command: string
+			pid?: number
+			status?: "started" | "output" | "exited" | "fallback" | "timeout" | "backgrounded"
+		}[] = []
+		for (const [taskId, list] of ClineProvider.activeCommandExecutionsByTask) {
 			for (const entry of list) {
-				if (entry.status !== "backgrounded") {
-					continue
-				}
-				if (entry.pid && !ClineProvider.isPidAlive(entry.pid)) {
+				// Foreground `started` rows stay in the registry for chat Continue/
+				// Terminate. The folder rail is only the background-command manager.
+				const liveBackgrounded =
+					entry.status === "backgrounded" && (!entry.pid || ClineProvider.isPidAlive(entry.pid))
+				if (!liveBackgrounded) {
 					continue
 				}
 				out.push({
 					taskId,
 					executionId: entry.executionId,
 					command: entry.command ?? "",
+					status: "backgrounded",
 					...(entry.pid ? { pid: entry.pid } : {}),
 				})
 			}
@@ -5232,9 +5304,56 @@ export class ClineProvider
 		return out
 	}
 
+	private persistBackgroundedCommands(): void {
+		if (!this.context?.globalState?.update) {
+			return
+		}
+		const rows = this.getActiveCommands()
+		void this.context.globalState.update(ClineProvider.BACKGROUND_COMMANDS_STATE_KEY, rows)
+	}
+
+	private restoreBackgroundedCommands(): void {
+		if (!this.context?.globalState?.get) {
+			return
+		}
+		const raw = this.context.globalState.get(ClineProvider.BACKGROUND_COMMANDS_STATE_KEY)
+		if (!Array.isArray(raw)) {
+			return
+		}
+		if (!ClineProvider.activeCommandExecutionsByTask) {
+			ClineProvider.activeCommandExecutionsByTask = new Map()
+		}
+		for (const row of raw as {
+			taskId?: string
+			executionId?: string
+			command?: string
+			pid?: number
+			status?: string
+		}[]) {
+			if (!row?.taskId || !row.executionId) {
+				continue
+			}
+			if (row.pid && !ClineProvider.isPidAlive(row.pid)) {
+				continue
+			}
+			const list = ClineProvider.activeCommandExecutionsByTask.get(row.taskId) ?? []
+			if (list.some((entry) => entry.executionId === row.executionId)) {
+				continue
+			}
+			list.push({
+				executionId: row.executionId,
+				command: row.command,
+				status: "backgrounded",
+				pid: row.pid,
+			})
+			ClineProvider.activeCommandExecutionsByTask.set(row.taskId, list)
+		}
+		this.persistBackgroundedCommands()
+	}
+
 	/** Kill a detached daemon pid recorded for a rail row. Returns true if signaled. */
 	public killTrackedCommandPid(taskId: string, executionId: string): boolean {
-		const list = this.activeCommandExecutionsByTask?.get(taskId)
+		const list = ClineProvider.activeCommandExecutionsByTask?.get(taskId)
 		const entry = list?.find((row) => row.executionId === executionId)
 		const tracked = entry?.pid
 		if (tracked === undefined || !ClineProvider.isPidAlive(tracked)) {
@@ -5264,7 +5383,7 @@ export class ClineProvider
 			return
 		}
 		// Defensive: prototype-borrowed mocks may not have the field (see above).
-		const live = this.activeCommandExecutionsByTask?.get(focused.taskId)
+		const live = ClineProvider.activeCommandExecutionsByTask?.get(focused.taskId)
 		if (!live || live.length === 0) {
 			return
 		}

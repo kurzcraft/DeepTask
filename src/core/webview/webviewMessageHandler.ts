@@ -2,6 +2,7 @@ import { safeWriteJson } from "../../utils/safeWriteJson"
 import * as path from "path"
 import * as os from "os"
 import * as fs from "fs/promises"
+import { writeLastNewConversation } from "../kilocode/parallel/lastNewConversation"
 import {
 	getRooDirectoriesForCwd,
 	getGlobalRooDirectory, // kilocode_change: unified config dir
@@ -1086,6 +1087,15 @@ export const webviewMessageHandler = async (
 				folderPath,
 				workspacePath,
 			}
+			try {
+				writeLastNewConversation({
+					id: conversation.id,
+					folderPath,
+					workspacePath,
+				})
+			} catch {
+				// URI callers cannot read the command return; disk is best-effort.
+			}
 			await provider.postStateToWebview()
 			await manager.broadcast()
 			await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })
@@ -1427,6 +1437,10 @@ export const webviewMessageHandler = async (
 							images: continuationImages,
 						})
 					}
+				} else if (continuationText.trim()) {
+					// Cold-start idle session: sendUserMessage returns false because status
+					// is not "running". Resume must still inject the URI payload.
+					await focused.continueTaskFromUserMessage(continuationText, continuationImages)
 				}
 			}
 			// Flip cancelled/paused sessions back to running only after the resumed Task
@@ -1937,13 +1951,9 @@ export const webviewMessageHandler = async (
 				const images = message.terminalOperationImages
 				const hasMessagePayload = !!(text?.trim() || images?.length)
 
-				if (
-					message.terminalOperation === "abort" &&
-					message.taskId &&
-					message.executionId &&
+				if (message.terminalOperation === "abort" && message.taskId && message.executionId) {
 					provider.killTrackedCommandPid?.(message.taskId, message.executionId)
-				) {
-					provider.trackCommandExecutionStatus?.(message.taskId, message.executionId, "timeout")
+					provider.untrackCommandExecution?.(message.taskId, message.executionId)
 					await provider.postStateToWebview()
 				} else if (task && isLiveTerminalSession(task)) {
 					await task.handleTerminalOperation(message.terminalOperation, text, images)

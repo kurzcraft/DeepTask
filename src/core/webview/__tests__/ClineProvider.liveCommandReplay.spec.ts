@@ -1,3 +1,4 @@
+import { spawn } from "child_process"
 import { describe, expect, it, vi, beforeEach } from "vitest"
 
 vi.mock("vscode", () => ({
@@ -49,7 +50,7 @@ Object.setPrototypeOf(provider, ClineProvider.prototype)
 
 describe("ClineProvider live-command registry (fix 6)", () => {
 	beforeEach(() => {
-		provider.activeCommandExecutionsByTask = new Map()
+		;(ClineProvider as any).activeCommandExecutionsByTask = new Map()
 		postMessageToWebview.mockClear()
 	})
 
@@ -57,33 +58,35 @@ describe("ClineProvider live-command registry (fix 6)", () => {
 		provider.trackCommandExecutionStatus("task-a", "e1", "started", "sleep 1")
 		provider.trackCommandExecutionStatus("task-a", "e1", "output")
 		provider.trackCommandExecutionStatus("task-a", "e2", "started", "sleep 2")
-		expect(provider.activeCommandExecutionsByTask.get("task-a")).toEqual([
+		expect((ClineProvider as any).activeCommandExecutionsByTask.get("task-a")).toEqual([
 			{ executionId: "e1", command: "sleep 1", status: "started" },
 			{ executionId: "e2", command: "sleep 2", status: "started" },
 		])
 		expect(provider.getActiveCommands()).toEqual([])
 
 		provider.trackCommandExecutionStatus("task-a", "e1", "exited")
-		expect(provider.activeCommandExecutionsByTask.get("task-a")).toHaveLength(1)
+		expect((ClineProvider as any).activeCommandExecutionsByTask.get("task-a")).toHaveLength(1)
 
 		provider.trackCommandExecutionStatus("task-a", "e2", "timeout")
-		expect(provider.activeCommandExecutionsByTask.has("task-a")).toBe(false)
+		expect((ClineProvider as any).activeCommandExecutionsByTask.has("task-a")).toBe(false)
 	})
 
 	it("lists only backgrounded commands on the folder rail", () => {
 		provider.trackCommandExecutionStatus("task-a", "e1", "started", "sleep 1")
 		provider.trackCommandExecutionStatus("task-a", "e2", "backgrounded", "sleep 999")
 		provider.trackCommandExecutionStatus("task-a", "e3", "fallback", "npm test")
-		expect(provider.activeCommandExecutionsByTask.get("task-a")).toEqual([
+		expect((ClineProvider as any).activeCommandExecutionsByTask.get("task-a")).toEqual([
 			{ executionId: "e1", command: "sleep 1", status: "started" },
 			{ executionId: "e2", command: "sleep 999", status: "backgrounded" },
 		])
-		expect(provider.getActiveCommands()).toEqual([{ taskId: "task-a", executionId: "e2", command: "sleep 999" }])
+		expect(provider.getActiveCommands()).toEqual([
+			{ taskId: "task-a", executionId: "e2", command: "sleep 999", status: "backgrounded" },
+		])
 
 		provider.trackCommandExecutionStatus("task-a", "e1", "backgrounded", "sleep 1")
 		expect(provider.getActiveCommands()).toEqual([
-			{ taskId: "task-a", executionId: "e1", command: "sleep 1" },
-			{ taskId: "task-a", executionId: "e2", command: "sleep 999" },
+			{ taskId: "task-a", executionId: "e1", command: "sleep 1", status: "backgrounded" },
+			{ taskId: "task-a", executionId: "e2", command: "sleep 999", status: "backgrounded" },
 		])
 	})
 
@@ -96,10 +99,59 @@ describe("ClineProvider live-command registry (fix 6)", () => {
 				taskId: "task-a",
 				executionId: "e1",
 				command: "self_wake.py start",
+				status: "backgrounded",
 				pid: child.pid,
 			},
 		])
 		expect(provider.killTrackedCommandPid("task-a", "missing")).toBe(false)
+	})
+
+	it("restores a daemon on the rail when pid arrives after exited", () => {
+		const child = { pid: process.pid }
+		provider.trackCommandExecutionStatus("task-a", "e1", "started", "self_wake.py start")
+		provider.trackCommandExecutionStatus("task-a", "e1", "exited")
+		expect(provider.getActiveCommands()).toEqual([])
+		provider.trackCommandExecutionStatus("task-a", "e1", "backgrounded", "self_wake.py start", child.pid)
+		expect(provider.getActiveCommands()).toEqual([
+			{
+				taskId: "task-a",
+				executionId: "e1",
+				command: "self_wake.py start",
+				status: "backgrounded",
+				pid: child.pid,
+			},
+		])
+	})
+
+	it("keeps a live backgrounded daemon when a later pid-less exited arrives", () => {
+		const child = { pid: process.pid }
+		provider.trackCommandExecutionStatus("task-a", "e1", "started", "self_wake.py start")
+		provider.trackCommandExecutionStatus("task-a", "e1", "backgrounded", "self_wake.py start", child.pid)
+		provider.trackCommandExecutionStatus("task-a", "e1", "exited")
+		expect(provider.getActiveCommands()).toEqual([
+			{
+				taskId: "task-a",
+				executionId: "e1",
+				command: "self_wake.py start",
+				status: "backgrounded",
+				pid: child.pid,
+			},
+		])
+	})
+
+	it("promotes a started row with a live pid when a pid-less exited arrives", () => {
+		const child = { pid: process.pid }
+		provider.trackCommandExecutionStatus("task-a", "e1", "started", "bg_rail_probe_start.sh", child.pid)
+		provider.trackCommandExecutionStatus("task-a", "e1", "exited")
+		expect(provider.getActiveCommands()).toEqual([
+			{
+				taskId: "task-a",
+				executionId: "e1",
+				command: "bg_rail_probe_start.sh",
+				status: "backgrounded",
+				pid: child.pid,
+			},
+		])
 	})
 
 	it("keeps a backgrounded daemon when a later exited event has no pid", () => {
@@ -112,6 +164,7 @@ describe("ClineProvider live-command registry (fix 6)", () => {
 				taskId: "task-a",
 				executionId: "e1",
 				command: "self_wake.py start",
+				status: "backgrounded",
 				pid: child.pid,
 			},
 		])
@@ -127,6 +180,43 @@ describe("ClineProvider live-command registry (fix 6)", () => {
 				taskId: "task-a",
 				executionId: "e1",
 				command: "self_wake.py start",
+				status: "backgrounded",
+				pid: child.pid,
+			},
+		])
+	})
+
+	it("does not overwrite a backgrounded daemon pid with a still-alive parent pid on exited", () => {
+		const daemon = { pid: process.pid }
+		const parentPid = process.ppid
+		expect(parentPid).toBeGreaterThan(1)
+		provider.trackCommandExecutionStatus("task-a", "e1", "started", "restart_rail_bg_daemon.sh")
+		provider.trackCommandExecutionStatus("task-a", "e1", "backgrounded", "restart_rail_bg_daemon.sh", daemon.pid)
+		provider.trackCommandExecutionStatus("task-a", "e1", "exited", "restart_rail_bg_daemon.sh", parentPid)
+		expect(provider.getActiveCommands()).toEqual([
+			{
+				taskId: "task-a",
+				executionId: "e1",
+				command: "restart_rail_bg_daemon.sh",
+				status: "backgrounded",
+				pid: daemon.pid,
+			},
+		])
+	})
+
+	it("lets another ClineProvider instance read a backgrounded daemon from the shared map", () => {
+		const child = { pid: process.pid }
+		provider.trackCommandExecutionStatus("task-a", "e1", "backgrounded", "self_wake.py start", child.pid)
+		const other: any = {
+			postStateToWebview: vi.fn().mockResolvedValue(undefined),
+		}
+		Object.setPrototypeOf(other, ClineProvider.prototype)
+		expect(other.getActiveCommands()).toEqual([
+			{
+				taskId: "task-a",
+				executionId: "e1",
+				command: "self_wake.py start",
+				status: "backgrounded",
 				pid: child.pid,
 			},
 		])
@@ -135,13 +225,68 @@ describe("ClineProvider live-command registry (fix 6)", () => {
 	it("drops the row on exit when no live pid remains", () => {
 		provider.trackCommandExecutionStatus("task-a", "e1", "started", "echo done")
 		provider.trackCommandExecutionStatus("task-a", "e1", "exited", "echo done", 1)
-		expect(provider.activeCommandExecutionsByTask.has("task-a")).toBe(false)
+		expect((ClineProvider as any).activeCommandExecutionsByTask.has("task-a")).toBe(false)
 		expect(provider.getActiveCommands()).toEqual([])
+	})
+
+	it("promotes a live-pid started command to the rail on inference timeout", () => {
+		const child = spawn("sleep", ["30"], { stdio: "ignore" })
+		provider.trackCommandExecutionStatus("task-a", "e1", "started", "sleep 30", child.pid)
+		expect(provider.getActiveCommands()).toEqual([])
+		provider.trackCommandExecutionStatus("task-a", "e1", "timeout", "sleep 30", child.pid)
+		expect(provider.getActiveCommands()).toEqual([
+			{
+				taskId: "task-a",
+				executionId: "e1",
+				command: "sleep 30",
+				status: "backgrounded",
+				pid: child.pid,
+			},
+		])
+		try {
+			process.kill(child.pid!, "SIGKILL")
+		} catch {
+			// already gone
+		}
+	})
+
+	it("does not drop a live backgrounded daemon on inference timeout", () => {
+		const child = spawn("sleep", ["30"], { stdio: "ignore" })
+		provider.trackCommandExecutionStatus("task-a", "e1", "started", "sleep 30", child.pid)
+		provider.trackCommandExecutionStatus("task-a", "e1", "backgrounded", "sleep 30", child.pid)
+		provider.trackCommandExecutionStatus("task-a", "e1", "timeout", "sleep 30", child.pid)
+		expect(provider.getActiveCommands()).toEqual([
+			{
+				taskId: "task-a",
+				executionId: "e1",
+				command: "sleep 30",
+				status: "backgrounded",
+				pid: child.pid,
+			},
+		])
+		try {
+			process.kill(child.pid!, "SIGKILL")
+		} catch {
+			// already gone
+		}
+	})
+
+	it("untrackCommandExecution removes a backgrounded rail row", () => {
+		const child = spawn("sleep", ["30"], { stdio: "ignore" })
+		provider.trackCommandExecutionStatus("task-a", "e1", "backgrounded", "sleep 30", child.pid)
+		expect(provider.getActiveCommands()).toHaveLength(1)
+		provider.untrackCommandExecution("task-a", "e1")
+		expect(provider.getActiveCommands()).toEqual([])
+		try {
+			process.kill(child.pid!, "SIGKILL")
+		} catch {
+			// already gone
+		}
 	})
 
 	it("ignores events without a taskId (legacy hosts)", () => {
 		provider.trackCommandExecutionStatus(undefined, "e1", "started")
-		expect(provider.activeCommandExecutionsByTask.size).toBe(0)
+		expect((ClineProvider as any).activeCommandExecutionsByTask.size).toBe(0)
 	})
 
 	it("replays live commands to the webview for the focused task only", () => {
