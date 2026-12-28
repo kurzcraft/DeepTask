@@ -4,7 +4,8 @@
 
 ### Minor Changes
 
-- System RULES now require a git working tree at task start (`git init` if missing), Conventional Commits after a verified working stage, and git restore/reset to last known-good when large hard-to-repair damage is done.
+- System RULES now require a git working tree at task start (`git init` if missing), Conventional Commits only after a strictly successful verified stage (tests/checks pass; no failing/partial/untested commits), and git restore/reset to last known-good when large hard-to-repair damage is done.
+- Self-wake never opens a second/small window when any VSCodium window already exists; an already-open workspace gets URI-only send with no activity-bar clicking.
 - Empty first `onCompleted` no longer posts a pid-less `exited` or drops `line` listeners before a later `pid=` can attach `backgrounded`.
 - The 5s shell-exit fallback no longer posts pid-less `exited` for every command that still lacks `pid=`. Only SI-disabled empty waits skip that post (fork-and-exit daemons); SI-enabled foreground commands still persist output and post `exited`. Already-backgrounded live pids are left on the rail.
 - The 2s empty-complete delay no longer untracks a process that already recovered a live `pid=`. `notifyTerminalProcessCompleted` / `completeTerminalProcess` keep that row on the left rail instead of clearing `terminal.process`.

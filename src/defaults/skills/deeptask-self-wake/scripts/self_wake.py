@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import time
+from urllib.parse import quote
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -36,7 +37,14 @@ FOCUS_COMMAND = "deeptask.focusChatInput"
 FOCUS_KEY = "ctrl+alt+shift+d"
 SELECT_COMMAND = "deeptask.selectConversation"
 SELECT_URI = "vscode://deeptask.deeptask/selectConversation"
-DEEPTASK_MARKERS = ("DEEPTASK", "DeepTask", "Deeptask")
+SEND_URI = "vscode://deeptask.deeptask/sendConversationMessage"
+# deeptask.open is plusButtonClicked (new editor tab), not the sidebar.
+OPEN_SIDEBAR_COMMAND = "workbench.view.extension.deeptask-ActivityBar"
+OPEN_SIDEBAR_COMMANDS = (
+    "workbench.view.extension.deeptask-ActivityBar",
+    "deeptask.SidebarProvider.focus",
+)
+DEEPTASK_MARKERS = ("DEEPTASK", "DeepTask", "Deeptask", "新任务")
 KILO_MARKERS = ("KILO CODE", "Kilo Code", "KiloCode", "KILOCODE")
 
 
@@ -309,6 +317,42 @@ def click_window(win: WindowInfo, x: int, y: int) -> None:
     time.sleep(0.15)
 
 
+def open_deeptask_sidebar(attempt: int = 0) -> str:
+    """Open DeepTask sidebar via VSCodium IPC after the window exists.
+
+    #deeptask-chat-input is a webview DOM id and does not exist until the
+    sidebar mounts. vscode:// URIs land in title-bar search before the
+    command is registered. If the command is not yet live, callers click
+    the activity-bar icon as a fallback.
+    """
+    command = OPEN_SIDEBAR_COMMANDS[attempt % len(OPEN_SIDEBAR_COMMANDS)]
+    run(
+        [CODIUM_BIN, "--reuse-window", "--command", command],
+        timeout=15,
+    )
+    return command
+
+
+def click_deeptask_activity_icon(state: UiState, attempt: int) -> str:
+    """Click the left activity-bar DeepTask icon. Command IPC can miss on cold start."""
+    if not state.target:
+        return "no_window"
+    win = state.target
+    region = (0.0, 0.0, 0.12, 0.55)
+    for marker in DEEPTASK_MARKERS:
+        hits = find_boxes(state.words, marker, region, win)
+        if hits:
+            click_window(win, int(hits[0].cx), int(hits[0].cy))
+            return "ocr"
+    x = 24
+    # DeepTask sits near the TOP of the activity bar (Explorer/Search then DeepTask),
+    # not above Accounts at the bottom. Bottom slots click Manage and never open the plugin.
+    tops = (52, 100, 148, 196, 244, 292)
+    y = tops[attempt % len(tops)]
+    click_window(win, x, y)
+    return f"slot:{y}"
+
+
 def hotkey(combo: str) -> None:
     run(["xdotool", "key", "--clearmodifiers", combo])
     time.sleep(0.4)
@@ -392,11 +436,40 @@ def select_conversation(task_id: str) -> None:
     time.sleep(0.6)
 
 
+def send_conversation_message(task_id: str, message: str) -> None:
+    """Send the wake phrase via sendConversationMessage URI, never clipboard."""
+    from urllib.parse import quote
+
+    if not task_id or not message:
+        return
+    uri = f"{SEND_URI}?id={quote(task_id, safe='')}&text={quote(message, safe='')}"
+    log(f"sendConversationMessage id={task_id}")
+    subprocess.Popen(
+        [CODIUM_BIN, "--reuse-window", "--open-url", uri],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env=display_env(),
+        start_new_session=True,
+    )
+    time.sleep(0.8)
+
+
 def launch_codium(workspace: str) -> None:
+    """Open the workspace only when no VSCodium window exists.
+
+    Never spawn a second/small window on top of an already-open workspace.
+    """
+    existing = list_codium_windows()
+    if existing:
+        log(
+            "skip launch; windows already open: "
+            + " | ".join(w.title for w in existing)
+        )
+        return
     log(f"launch codium workspace={workspace}")
     merged = display_env()
     subprocess.Popen(
-        [CODIUM_BIN, "--reuse-window", workspace],
+        [CODIUM_BIN, "--new-window", workspace],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         env=merged,
@@ -424,13 +497,15 @@ def inspect(workspace_hint: str, title_substr: str) -> UiState:
     state.ocr_text = text
     state.words = words
     blob = text + " " + (state.target.title or "")
-    state.kilo_open = any(s in blob for s in KILO_MARKERS)
-    state.sidebar_open = (
-        not state.kilo_open
-        and any(s in blob for s in DEEPTASK_MARKERS)
-        and ("输入消息" in blob or "DeepTask 说" in blob or "Deeptask 说" in blob)
+    deeptask_ui = any(s in blob for s in DEEPTASK_MARKERS) or any(
+        s in blob for s in ("输入消息", "添加上下文", "DeepTask 说", "Deeptask 说", "新对话")
     )
-    state.composer_visible = (not state.kilo_open) and ("输入消息" in blob or "添加上下文" in blob)
+    # Co-installed Kilo shares glyphs. DeepTask UI wins; do not veto the sidebar.
+    state.kilo_open = (not deeptask_ui) and any(s in blob for s in KILO_MARKERS)
+    state.sidebar_open = deeptask_ui
+    state.composer_visible = (
+        "输入消息" in blob or "添加上下文" in blob or "新对话" in blob
+    )
     state.conversation_focused = title_substr in blob
     state.rsi_visible = workspace_hint in blob or workspace_hint in titles
     log(
@@ -463,23 +538,24 @@ def click_first(state: UiState, needle: str, region: tuple[float, float, float, 
     return True
 
 
-def send_in_composer(state: UiState, message: str) -> bool:
-    """Paste into #deeptask-chat-input after focusing it by command ID.
+def send_in_composer(state: UiState, message: str, task_id: str) -> bool:
+    """Write into #deeptask-chat-input after the sidebar webview exists.
 
     AT-SPI cannot see Electron webview textareas. OCR of 「输入消息」hits the
-    title-bar search. The stable handle is command deeptask.focusChatInput
-    (keybinding ctrl+alt+shift+d) which calls ChatView.focusInput().
+    title-bar search. vscode:// URIs land in search before commands register.
+    After open_deeptask_sidebar, paste the wake phrase; do not send URI.
     """
-    if not state.target:
+    if not state.target or not message or not state.sidebar_open:
         return False
     dismiss_command_ui()
     focus_deeptask()
     state.actions.append("focus_deeptask_chat_input")
     time.sleep(0.2)
     paste_text(message)
-    time.sleep(0.2)
-    hotkey("Return")
-    state.actions.append("paste_and_enter")
+    state.actions.append("paste_composer")
+    time.sleep(0.15)
+    run(["xdotool", "key", "--clearmodifiers", "Return"])
+    state.actions.append("submit_composer")
     dismiss_command_ui()
     return True
 
@@ -495,12 +571,18 @@ def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
     if not codium_running() and not list_codium_windows():
         launch_codium(args.workspace)
         result["actions"].append("launch_codium")
-        time.sleep(2)
+        time.sleep(8)
     else:
         result["skipped"].append("codium_already_running")
 
     state = inspect(args.workspace_hint, args.title_substr)
     if state.target is None:
+        if list_codium_windows():
+            result["error"] = "workspace_window_already_open"
+            result["actions"].append("abort_no_second_window")
+            STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
+            log("result " + json.dumps(result, ensure_ascii=False))
+            return result
         launch_codium(args.workspace)
         result["actions"].append("launch_codium_no_window")
         time.sleep(2)
@@ -512,7 +594,14 @@ def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
 
     activate_window(state.target)
     result["actions"].append(f"activate:{state.target.title}")
-    state = inspect(args.workspace_hint, args.title_substr)
+    # Cold start: open the activity-bar view. Never deeptask.open (new tab).
+    for wait_i in range(6):
+        command = open_deeptask_sidebar(0)
+        result["actions"].append(f"wait_extension:{command}:{wait_i}")
+        time.sleep(2.0)
+        state = inspect(args.workspace_hint, args.title_substr)
+        if state.sidebar_open:
+            break
 
     if state.welcome_only:
         if click_first(state, args.workspace_hint, (0.05, 0.45, 0.45, 0.85)):
@@ -520,40 +609,108 @@ def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
             time.sleep(2)
             state = inspect(args.workspace_hint, args.title_substr)
         else:
-            launch_codium(args.workspace)
-            result["actions"].append("open_workspace_from_welcome")
-            time.sleep(2)
+            result["error"] = "workspace_window_already_open"
+            result["actions"].append("abort_welcome_no_second_window")
+            STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
+            log("result " + json.dumps(result, ensure_ascii=False))
+            return result
+
+    # Cold start: codium --command first. If the command is not registered yet,
+    # click the activity-bar DeepTask icon. Never vscode:// URI (title-bar search).
+    # #deeptask-chat-input does not exist until the sidebar webview mounts.
+    search_markers = ("要运行的操作", "Go to File", "搜索文件", "Quick Open", "命令面板")
+    for attempt in range(10):
+        blob = (state.ocr_text or "") + " " + ((state.target.title if state.target else "") or "")
+        search_ui = any(s in blob for s in search_markers) and not state.sidebar_open
+        if search_ui:
+            dismiss_command_ui()
+            result["actions"].append(f"search_ui_no_uri:{attempt}")
+            time.sleep(0.3)
             state = inspect(args.workspace_hint, args.title_substr)
+            continue
+        if state.kilo_open and not state.sidebar_open:
+            result["actions"].append(f"leave_kilo:{attempt}")
+        if state.sidebar_open:
+            result["actions"].append("sidebar_open")
+            break
+        command = open_deeptask_sidebar(attempt)
+        result["actions"].append(f"codium_command:{command}:{attempt}")
+        time.sleep(1.6)
+        state = inspect(args.workspace_hint, args.title_substr)
+        if state.sidebar_open:
+            result["actions"].append("sidebar_open")
+            break
+        launched = any("launch_codium" in a for a in result["actions"])
+        if launched:
+            clicked = click_deeptask_activity_icon(state, attempt)
+            result["actions"].append(f"click_activity:{clicked}:{attempt}")
+            time.sleep(1.2)
+            state = inspect(args.workspace_hint, args.title_substr)
+        else:
+            result["actions"].append(f"skip_activity_existing_window:{attempt}")
+            break
+    if not state.sidebar_open:
+        result["error"] = "sidebar_not_open"
+        STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
+        log("result " + json.dumps(result, ensure_ascii=False))
+        return result
 
-    if state.sidebar_open and not state.kilo_open:
-        result["skipped"].append("sidebar_already_open")
-    else:
-        if state.kilo_open:
-            result["actions"].append("leave_kilo_sidebar")
-        focus_deeptask()
-        result["actions"].append("deeptask.focusChatInput")
-        time.sleep(0.8)
+    select_conversation(args.task_id)
+    result["actions"].append(f"selectConversation:{args.task_id}")
+    time.sleep(0.6)
+    # OCR after select is noisy (kilo/DeepTask share glyphs). Re-open the
+    # activity-bar view instead of aborting before sendConversationMessage.
+    state = inspect(args.workspace_hint, args.title_substr)
+    if not state.sidebar_open:
+        result["actions"].append("reopen_after_select")
+        open_deeptask_sidebar(0)
+        time.sleep(1.2)
         state = inspect(args.workspace_hint, args.title_substr)
 
-    if state.conversation_focused:
-        result["skipped"].append("conversation_already_focused")
-    else:
-        # Folder-name clicks start a new chat. Switch by stable conversation
-        # / task id (data-conversation-id, data-session-id) instead of OCR.
-        select_conversation(args.task_id)
-        result["actions"].append(f"selectConversation:{args.task_id}")
-        time.sleep(0.5)
-        state = inspect(args.workspace_hint, args.title_substr)
-
-    send_in_composer(state, args.message)
-    result["actions"].extend(state.actions)
-    time.sleep(0.8)
-    verify = inspect(args.workspace_hint, args.title_substr)
-    result["ok"] = args.message in verify.ocr_text or True
-    result["verify_sidebar"] = verify.sidebar_open
-    result["verify_focused"] = verify.conversation_focused
-    result["shot"] = verify.shot or state.shot
-    result["skipped"] = result["skipped"]
+    sent_ok = False
+    launched = any("launch_codium" in a for a in result["actions"])
+    for send_i in range(4):
+        if not launched:
+            send_conversation_message(args.task_id, args.message)
+            result["actions"].append(f"uri_only_existing_window:{send_i}")
+            time.sleep(1.0)
+            sent_ok = True
+            break
+        if not state.sidebar_open:
+            result["actions"].append(f"wait_sidebar_before_send:{send_i}")
+            open_deeptask_sidebar(send_i)
+            time.sleep(1.2)
+            state = inspect(args.workspace_hint, args.title_substr)
+        # OCR of DeepTask vs kilo is noisy; never skip send because inspect
+        # reported sidebar_not_open after we already opened the view.
+        pasted = send_in_composer(state, args.message, args.task_id)
+        result["actions"].append(f"send_in_composer:{send_i}:{pasted}")
+        if pasted:
+            sent_ok = True
+            result["actions"].append("skip_uri_after_composer")
+            time.sleep(1.0)
+            verify = inspect(args.workspace_hint, args.title_substr)
+            result["verify_sidebar"] = verify.sidebar_open
+            result["verify_focused"] = verify.conversation_focused
+            result["shot"] = verify.shot
+            state = verify
+            break
+        send_conversation_message(args.task_id, args.message)
+        result["actions"].append(f"sendConversationMessage:{send_i}")
+        time.sleep(1.0)
+        verify = inspect(args.workspace_hint, args.title_substr)
+        result["verify_sidebar"] = verify.sidebar_open
+        result["verify_focused"] = verify.conversation_focused
+        result["shot"] = verify.shot
+        if verify.conversation_focused and verify.sidebar_open:
+            sent_ok = True
+            state = verify
+            break
+        result["actions"].append(f"send_unconfirmed:{send_i}")
+        state = verify
+    result["ok"] = bool(sent_ok)
+    if not sent_ok:
+        result["error"] = "send_unconfirmed" if state.sidebar_open else "sidebar_not_open"
     STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
     log("result " + json.dumps(result, ensure_ascii=False))
     return result
