@@ -448,6 +448,10 @@ export async function executeCommandInTerminal(
 				// Empty complete often races a delayed pid= line, including with
 				// shell integration on. Keep the line listener; do not post
 				// exited or mark completed until pid= lands or the 5s fallback.
+				// Must set skipPidlessExited: otherwise the SI 5s shell-exit
+				// fallback still posts pid-less exited, sets finalStatusPosted,
+				// and a later onLine pid= refuses to attach backgrounded.
+				skipPidlessExited = true
 				if (accumulatedOutput.trim() && !finalCommandOutputPersisted) {
 					result = Terminal.compressTerminalOutput(
 						accumulatedDroppedChars > 0
