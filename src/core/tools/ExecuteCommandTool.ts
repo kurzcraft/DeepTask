@@ -598,7 +598,9 @@ export async function executeCommandInTerminal(
 			return
 		}
 
-		const fallbackDetachedPid = parseDetachedPid(accumulatedOutput)
+		const fallbackDetachedPid =
+			parseDetachedPid(accumulatedOutput) ??
+			parseDetachedPid(typeof process.getFullOutput === "function" ? process.getFullOutput() : "")
 		if (fallbackDetachedPid) {
 			postCommandStatusToWebview(
 				provider,
@@ -614,10 +616,11 @@ export async function executeCommandInTerminal(
 			return
 		}
 
-		if (terminalShellIntegrationDisabled) {
-			// Fork-and-exit parents already closed the shell but pid= may still
-			// be in flight (with or without streamed logs). Do not persist, do
-			// not post exited, and keep onLine attached for the late pid=.
+		if (terminalShellIntegrationDisabled || skipPidlessExited) {
+			// Fork-and-exit / leftover-screen completes already asked us to
+			// wait for a late pid=. Do not persist, do not post exited, and
+			// keep onLine attached. Also scan fullOutput: pid= often lands
+			// on the terminal screen after the SI stream has already closed.
 			skipPidlessExited = true
 			return
 		}
@@ -727,7 +730,14 @@ export async function executeCommandInTerminal(
 	// After the parent has exited, re-register a still-alive pid= from the
 	// captured output. Live onLine / exited events often race that parse and
 	// drop the rail row; this post-return upsert is the durable path.
-	const detachedPidAfterReturn = parseDetachedPid(accumulatedOutput) ?? parseDetachedPid(result)
+	const detachedPidAfterReturn =
+		parseDetachedPid(accumulatedOutput) ??
+		parseDetachedPid(result) ??
+		parseDetachedPid(
+			"getFullOutput" in process && typeof process.getFullOutput === "function"
+				? process.getFullOutput()
+				: "",
+		)
 	if (detachedPidAfterReturn) {
 		postCommandStatusToWebview(
 			provider,
