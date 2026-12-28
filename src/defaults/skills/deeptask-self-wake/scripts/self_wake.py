@@ -40,10 +40,9 @@ SELECT_COMMAND = "deeptask.selectConversation"
 SELECT_URI = "vscode://deeptask.deeptask/selectConversation"
 SEND_URI = "vscode://deeptask.deeptask/sendConversationMessage"
 # deeptask.open is plusButtonClicked (new editor tab), not the sidebar.
-OPEN_SIDEBAR_COMMAND = "workbench.view.extension.deeptask-ActivityBar"
+OPEN_SIDEBAR_COMMAND = "deeptask.SidebarProvider.focus"
 OPEN_SIDEBAR_COMMANDS = (
     "deeptask.SidebarProvider.focus",
-    "workbench.view.extension.deeptask-ActivityBar",
 )
 DEEPTASK_MARKERS = ("DEEPTASK", "DeepTask", "Deeptask", "新任务")
 KILO_MARKERS = ("KILO CODE", "Kilo Code", "KiloCode", "KILOCODE")
@@ -417,9 +416,7 @@ def open_deeptask_sidebar(attempt: int = 0) -> str:
     socket land in the title-bar search and never stop typing. Skip the
     CLI when no socket exists.
     """
-    command = (
-        OPEN_SIDEBAR_COMMAND if attempt == 0 else "deeptask.SidebarProvider.focus"
-    )
+    command = OPEN_SIDEBAR_COMMAND
     if not cli_ready():
         log("skip_codium_command_no_ipc")
         return f"skip_no_ipc:{command}"
@@ -924,10 +921,7 @@ def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
             continue
         if not ipc_ok:
             break
-        if state.ocr_empty:
-            result["actions"].append(f"ocr_empty_no_toggle:{wait_i}")
-            break
-        command = open_deeptask_sidebar(wait_i + 1)
+        command = open_deeptask_sidebar(wait_i)
         result["actions"].append(f"wait_extension:{command}:{wait_i}")
         time.sleep(0.4)
     if not state.sidebar_open:
