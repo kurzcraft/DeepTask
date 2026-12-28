@@ -594,14 +594,16 @@ def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
 
     activate_window(state.target)
     result["actions"].append(f"activate:{state.target.title}")
-    # Cold start: open the activity-bar view. Never deeptask.open (new tab).
-    for wait_i in range(6):
-        command = open_deeptask_sidebar(0)
-        result["actions"].append(f"wait_extension:{command}:{wait_i}")
-        time.sleep(2.0)
+    # Cold start: open the activity-bar view immediately. Never deeptask.open.
+    command = open_deeptask_sidebar(0)
+    result["actions"].append(f"open_sidebar_immediate:{command}")
+    for wait_i in range(10):
         state = inspect(args.workspace_hint, args.title_substr)
         if state.sidebar_open:
             break
+        command = open_deeptask_sidebar(wait_i)
+        result["actions"].append(f"wait_extension:{command}:{wait_i}")
+        time.sleep(0.4)
 
     if state.welcome_only:
         if click_first(state, args.workspace_hint, (0.05, 0.45, 0.45, 0.85)):
