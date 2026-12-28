@@ -466,10 +466,10 @@ def launch_codium(workspace: str) -> None:
             + " | ".join(w.title for w in existing)
         )
         return
-    log(f"launch codium workspace={workspace}")
+    log(f"launch codium restore workspace={workspace}")
     merged = display_env()
     subprocess.Popen(
-        [CODIUM_BIN, "--new-window", workspace],
+        [CODIUM_BIN, workspace],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         env=merged,
