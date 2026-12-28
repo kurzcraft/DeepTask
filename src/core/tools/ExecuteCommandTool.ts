@@ -8,7 +8,7 @@ import { CommandExecutionStatus, DEFAULT_TERMINAL_OUTPUT_CHARACTER_LIMIT } from 
 import { TelemetryService } from "@roo-code/telemetry"
 
 import { Task } from "../task/Task"
-import type { ClineProvider } from "../webview/ClineProvider" // kilocode_change: command status registry
+import { ClineProvider } from "../webview/ClineProvider" // kilocode_change: command status registry
 
 import { ToolUse, ToolResponse } from "../../shared/tools"
 import { formatResponse } from "../prompts/responses"
@@ -28,6 +28,7 @@ import {
 // kilocode_change start: bounded input preflight, not a timeout for actual work.
 import { getCommandInputError, getCommandSyntaxError } from "./helpers/commandPreflight"
 import { getShell } from "../../utils/shell"
+import { parseDetachedPid } from "./parseDetachedPid"
 // kilocode_change end
 
 const COMMAND_OUTPUT_PERSISTENCE_TIMEOUT_MS = 2_000 // kilocode_change
@@ -203,16 +204,14 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 // per-task registry so focusTask can restore Continue/Terminate controls after
 // the user switches conversations and back (transient events are otherwise lost
 // to the task-switch reset with no replay source).
-function parseDetachedPid(text: string | undefined): number | undefined {
-	if (!text) {
-		return undefined
+
+function resolveCommandStatusProvider(
+	provider: (ClineProvider | undefined) | null,
+): ClineProvider | undefined {
+	if (provider) {
+		return provider
 	}
-	const match = text.match(/(?:^|\n)\s*pid=(\d+)\s*$/m) ?? text.match(/\bpid[=: ](\d+)\b/i)
-	if (!match) {
-		return undefined
-	}
-	const pid = Number.parseInt(match[1], 10)
-	return Number.isInteger(pid) && pid > 1 ? pid : undefined
+	return ClineProvider.getVisibleInstance()
 }
 
 function postCommandStatusToWebview(
@@ -220,14 +219,18 @@ function postCommandStatusToWebview(
 	status: CommandExecutionStatus,
 	detachedPid?: number,
 ): void {
-	provider?.postMessageToWebview({ type: "commandExecutionStatus", text: JSON.stringify(status) })
+	const target = resolveCommandStatusProvider(provider)
+	target?.postMessageToWebview({ type: "commandExecutionStatus", text: JSON.stringify(status) })
 	const statusPid = "pid" in status && typeof status.pid === "number" ? status.pid : undefined
-	provider?.trackCommandExecutionStatus?.(
+	// Never attach a pid to `exited`. That value is the parent/shell pid;
+	// filling it makes the rail delete a still-running daemon after 5s.
+	const trackPid = status.status === "exited" ? undefined : (detachedPid ?? statusPid)
+	target?.trackCommandExecutionStatus?.(
 		status.taskId,
 		status.executionId,
 		status.status,
 		"command" in status ? status.command : undefined,
-		detachedPid ?? statusPid,
+		trackPid,
 	)
 }
 // kilocode_change end
@@ -277,6 +280,7 @@ export async function executeCommandInTerminal(
 	let completed = false
 	let commandOutputAskSettled = false
 	let finalStatusPosted = false
+	let skipPidlessExited = false
 	let result: string = ""
 	let exitDetails: ExitCodeDetails | undefined
 	let shellIntegrationError: string | undefined
@@ -339,6 +343,11 @@ export async function executeCommandInTerminal(
 					},
 					detachedPid,
 				)
+				finalStatusPosted = true
+				// Release the tool wait once the daemon pid is on the rail.
+				// continue() drops the line listener; that is safe after pid=.
+				process.continue()
+				return
 			}
 
 			// Throttle live updates to the webview: the completion event is the
@@ -391,7 +400,65 @@ export async function executeCommandInTerminal(
 			}
 		},
 		onCompleted: (output: string | undefined) => {
+			// Fork-and-exit parents often fire an empty completion first (which
+			// sets completed=true) and only then deliver pid=. Always try to
+			// upgrade the rail, even on a late second completion.
+			const completedDetachedPid = parseDetachedPid(accumulatedOutput) ?? parseDetachedPid(output)
+			if (completedDetachedPid) {
+				postCommandStatusToWebview(
+					provider,
+					{
+						executionId,
+						status: "backgrounded",
+						taskId: task.taskId,
+						command,
+					},
+					completedDetachedPid,
+				)
+				finalStatusPosted = true
+			}
+
 			if (completed) {
+				return
+			}
+
+			// Empty first completion without a pid: keep the line listener and do
+			// not post pid-less exited or resolve the tool wait. Fork-and-exit
+			// parents often emit this before pid=, including after shell-end
+			// already set exitDetails. Completing here makes onLine ignore the
+			// later pid= and continue() drops that listener.
+			// Screen fallback can fill `output` with leftover terminal text even
+			// when the command stream was empty — treat that as empty too.
+			const screenFallbackOnly = Boolean(
+				output?.includes(
+					"<VSCE command stream produced no data; terminal screen content used to recover the command output.>",
+				),
+			)
+			const emptyCompletedOutput = !(output && output.trim().length > 0) || screenFallbackOnly
+			if (emptyCompletedOutput && !completedDetachedPid) {
+				// Empty complete often races a delayed pid= line, including with
+				// shell integration on. Keep the line listener; do not post
+				// exited or mark completed until pid= lands or the 5s fallback.
+				if (accumulatedOutput.trim() && !finalCommandOutputPersisted) {
+					result = Terminal.compressTerminalOutput(
+						accumulatedDroppedChars > 0
+							? liveOutputTombstone() + accumulatedOutput
+							: accumulatedOutput,
+						terminalOutputLineLimit,
+						terminalOutputCharacterLimit,
+					)
+					finalCommandOutputPersisted = task.say(
+						"command_output",
+						result,
+						undefined,
+						undefined,
+						undefined,
+						undefined,
+						{
+							isNonInteractive: true,
+						},
+					)
+				}
 				return
 			}
 
@@ -399,17 +466,20 @@ export async function executeCommandInTerminal(
 			// onDidEndTerminalShellExecution. Publish the terminal exit state here so
 			// the webview clears its live command set and cannot leave stale Continue /
 			// Terminate controls after the tool has already returned.
-			if (!finalStatusPosted) {
-				postCommandStatusToWebview(
-					provider,
-					{
-						executionId,
-						status: "exited",
-						exitCode: exitDetails?.exitCode,
-						taskId: task.taskId,
-					},
-					parseDetachedPid(accumulatedOutput) ?? parseDetachedPid(output),
-				)
+			// Still skip pid-less exited on empty output: shell-complete may have
+			// already set exitDetails before the delayed pid= line arrives.
+			if (
+				!completedDetachedPid &&
+				!finalStatusPosted &&
+				!skipPidlessExited &&
+				!terminalShellIntegrationDisabled
+			) {
+				postCommandStatusToWebview(provider, {
+					executionId,
+					status: "exited",
+					exitCode: exitDetails?.exitCode,
+					taskId: task.taskId,
+				})
 				finalStatusPosted = true
 			}
 
@@ -442,7 +512,6 @@ export async function executeCommandInTerminal(
 				undefined,
 				{
 					isNonInteractive: true,
-					metadata: { exitCode: exitDetails?.exitCode },
 				},
 			)
 			// kilocode_change end
@@ -462,18 +531,23 @@ export async function executeCommandInTerminal(
 			})
 		},
 		onShellExecutionComplete: (details: ExitCodeDetails) => {
-			if (!finalStatusPosted) {
+			const completeDetachedPid = parseDetachedPid(accumulatedOutput)
+			if (completeDetachedPid) {
 				postCommandStatusToWebview(
 					provider,
 					{
 						executionId,
-						status: "exited",
-						exitCode: details.exitCode,
+						status: "backgrounded",
 						taskId: task.taskId,
+						command,
 					},
-					parseDetachedPid(accumulatedOutput),
+					completeDetachedPid,
 				)
 				finalStatusPosted = true
+			} else if (!finalStatusPosted) {
+				// Do not post pid-less exited here. Fork-and-exit parents often
+				// close the shell before the delayed pid= line is parsed; an
+				// exited now deletes the live command so that attach never lands.
 			}
 			exitDetails = details
 			resolveShellExecutionSettled?.()
@@ -507,13 +581,39 @@ export async function executeCommandInTerminal(
 		// kilocode_change: shell exit can precede the final output callback while
 		// VS Code drains its stream. Release only as a last-resort fallback, and do
 		// not call continue(), which detaches the line listener and loses output.
-		// Prefer any live-streamed text already captured so force-continue / late
-		// tool results still include terminal-visible content.
 		await delay(5_000)
-		if (completed) {
+		if (completed || finalStatusPosted) {
+			// Already completed, or the rail is already backgrounded with a live
+			// pid. Persisting command_output / posting exited here would mark the
+			// daemon finished and drop it from the left rail.
 			return
 		}
 
+		const fallbackDetachedPid = parseDetachedPid(accumulatedOutput)
+		if (fallbackDetachedPid) {
+			postCommandStatusToWebview(
+				provider,
+				{
+					executionId,
+					status: "backgrounded",
+					taskId: task.taskId,
+					command,
+				},
+				fallbackDetachedPid,
+			)
+			finalStatusPosted = true
+			return
+		}
+
+		if (terminalShellIntegrationDisabled) {
+			// Fork-and-exit parents already closed the shell but pid= may still
+			// be in flight (with or without streamed logs). Do not persist, do
+			// not post exited, and keep onLine attached for the late pid=.
+			skipPidlessExited = true
+			return
+		}
+
+		// SI-enabled and still no pid after 5s: finished foreground command.
 		result = Terminal.compressTerminalOutput(
 			accumulatedDroppedChars > 0 ? liveOutputTombstone() + accumulatedOutput : accumulatedOutput,
 			terminalOutputLineLimit,
@@ -523,18 +623,15 @@ export async function executeCommandInTerminal(
 			finalCommandOutputPersisted ??
 			task.say("command_output", result, undefined, undefined, undefined, undefined, {
 				isNonInteractive: true,
-				metadata: { exitCode: exitDetails?.exitCode },
 			})
 		completed = true
-		if (!finalStatusPosted) {
-			postCommandStatusToWebview(provider, {
-				executionId,
-				status: "exited",
-				exitCode: exitDetails?.exitCode,
-				taskId: task.taskId,
-			})
-			finalStatusPosted = true
-		}
+		postCommandStatusToWebview(provider, {
+			executionId,
+			status: "exited",
+			exitCode: exitDetails?.exitCode,
+			taskId: task.taskId,
+		})
+		finalStatusPosted = true
 		resolveProcessCompleted?.()
 	})
 

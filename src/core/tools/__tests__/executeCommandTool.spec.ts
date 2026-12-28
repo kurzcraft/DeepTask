@@ -30,6 +30,13 @@ vitest.mock("vscode", () => ({
 	workspace: {
 		getConfiguration: vitest.fn(),
 	},
+	window: {
+		createTerminal: vitest.fn(),
+		createTextEditorDecorationType: vitest.fn(() => ({ dispose: vitest.fn() })),
+		onDidCloseTerminal: vitest.fn(() => ({ dispose: vitest.fn() })),
+		onDidStartTerminalShellExecution: vitest.fn(() => ({ dispose: vitest.fn() })),
+		onDidEndTerminalShellExecution: vitest.fn(() => ({ dispose: vitest.fn() })),
+	},
 }))
 
 let mockTerminal: any
@@ -1052,6 +1059,303 @@ describe("executeCommandTool", () => {
 			expect(String(toolResult)).toContain("streamed-only")
 			expect(String(toolResult)).toContain("Exit code: 0")
 		})
+		it("attaches pid= after an empty first onCompleted", async () => {
+			const say = vitest.fn().mockResolvedValue(undefined)
+			const postMessageToWebview = vitest.fn()
+			const trackCommandExecutionStatus = vitest.fn()
+			let capturedCallbacks: {
+				onLine: (lines: string, process: { continue: () => void }) => unknown
+				onCompleted: (output: string | undefined) => unknown
+				onShellExecutionComplete: (details: { exitCode?: number }) => void
+			} | undefined
+			const continueFn = vitest.fn()
+			let resolveProcess: () => void = () => {}
+			const processPromise = Object.assign(
+				new Promise<void>((resolve) => {
+					resolveProcess = resolve
+				}),
+				{ continue: continueFn },
+			)
+
+			mockTerminal.runCommand = vitest.fn((_command: string, callbacks: typeof capturedCallbacks) => {
+				capturedCallbacks = callbacks
+				return processPromise
+			})
+
+			const task = {
+				ask: vitest.fn().mockImplementation(() => new Promise(() => {})),
+				say,
+				handleWebviewAskResponse: vitest.fn(),
+				hasPendingWebviewAskResponse: vitest.fn().mockReturnValue(false),
+				processQueuedMessages: vitest.fn(),
+				consumePendingCommandOutputFeedback: vitest.fn().mockReturnValue(undefined),
+				consumeCommandOutputFeedbackAlreadyShown: vitest.fn().mockReturnValue(false),
+				providerRef: {
+					deref: () => ({ postMessageToWebview, trackCommandExecutionStatus }),
+				},
+				cwd: "/test/workspace",
+				taskId: "task-1",
+				terminalProcess: undefined,
+			} as unknown as Task
+
+			const resultPromise = executeCommandModule.executeCommandInTerminal(task, {
+				executionId: "exec-1",
+				command: "bash EXTRA/bash/run_attached_bg.sh",
+				terminalShellIntegrationDisabled: true,
+			})
+
+			await vi.waitFor(() => expect(capturedCallbacks).toBeDefined())
+			const livePid = process.pid
+			await capturedCallbacks!.onCompleted("")
+			capturedCallbacks!.onShellExecutionComplete({ exitCode: 0 })
+			void capturedCallbacks!.onLine(`pid=${livePid}\n`, { continue: continueFn })
+
+			await vi.waitFor(() => {
+				expect(trackCommandExecutionStatus).toHaveBeenCalledWith(
+					"task-1",
+					"exec-1",
+					"backgrounded",
+					expect.any(String),
+					livePid,
+				)
+			})
+
+			const statusPayloads = postMessageToWebview.mock.calls
+				.map((call: unknown[]) => call[0] as { type?: string; text?: string })
+				.filter((msg) => msg?.type === "commandExecutionStatus")
+				.map((msg) => JSON.parse(msg.text ?? "{}") as { status?: string; pid?: number })
+
+			expect(statusPayloads.some((s) => s.status === "backgrounded")).toBe(true)
+			expect(statusPayloads.filter((s) => s.status === "exited" && s.pid === undefined)).toHaveLength(0)
+
+			resolveProcess()
+			await resultPromise
+		})
+
+		it("attaches pid= after empty onCompleted even with shell integration on", async () => {
+			const say = vitest.fn().mockResolvedValue(undefined)
+			const postMessageToWebview = vitest.fn()
+			const trackCommandExecutionStatus = vitest.fn()
+			let capturedCallbacks: {
+				onLine: (lines: string, process: { continue: () => void }) => unknown
+				onCompleted: (output: string | undefined) => unknown
+				onShellExecutionComplete: (details: { exitCode?: number }) => void
+			} | undefined
+			const continueFn = vitest.fn()
+			let resolveProcess: () => void = () => {}
+			const processPromise = Object.assign(
+				new Promise<void>((resolve) => {
+					resolveProcess = resolve
+				}),
+				{ continue: continueFn },
+			)
+
+			mockTerminal.runCommand = vitest.fn((_command: string, callbacks: typeof capturedCallbacks) => {
+				capturedCallbacks = callbacks
+				return processPromise
+			})
+
+			const task = {
+				ask: vitest.fn().mockImplementation(() => new Promise(() => {})),
+				say,
+				handleWebviewAskResponse: vitest.fn(),
+				hasPendingWebviewAskResponse: vitest.fn().mockReturnValue(false),
+				processQueuedMessages: vitest.fn(),
+				consumePendingCommandOutputFeedback: vitest.fn().mockReturnValue(undefined),
+				consumeCommandOutputFeedbackAlreadyShown: vitest.fn().mockReturnValue(false),
+				providerRef: {
+					deref: () => ({ postMessageToWebview, trackCommandExecutionStatus }),
+				},
+				cwd: "/test/workspace",
+				taskId: "task-1",
+				terminalProcess: undefined,
+			} as unknown as Task
+
+			const resultPromise = executeCommandModule.executeCommandInTerminal(task, {
+				executionId: "exec-si",
+				command: "bash EXTRA/bash/bg_rail_probe.sh",
+				terminalShellIntegrationDisabled: false,
+			})
+
+			await vi.waitFor(() => expect(capturedCallbacks).toBeDefined())
+			const livePid = process.pid
+			await capturedCallbacks!.onCompleted("")
+			capturedCallbacks!.onShellExecutionComplete({ exitCode: 0 })
+			void capturedCallbacks!.onLine(`pid=${livePid}\n`, { continue: continueFn })
+
+			await vi.waitFor(() => {
+				expect(trackCommandExecutionStatus).toHaveBeenCalledWith(
+					"task-1",
+					"exec-si",
+					"backgrounded",
+					expect.any(String),
+					livePid,
+				)
+			})
+
+			const statusPayloads = postMessageToWebview.mock.calls
+				.map((call: unknown[]) => call[0] as { type?: string; text?: string })
+				.filter((msg) => msg?.type === "commandExecutionStatus")
+				.map((msg) => JSON.parse(msg.text ?? "{}") as { status?: string; pid?: number })
+
+			expect(statusPayloads.some((s) => s.status === "backgrounded")).toBe(true)
+			expect(statusPayloads.filter((s) => s.status === "exited" && s.pid === undefined)).toHaveLength(0)
+
+			resolveProcess()
+			await resultPromise
+		})
+
+		it("does not post pid-less exited after the 5s empty wait, and still attaches a late pid=", async () => {
+			const say = vitest.fn().mockResolvedValue(undefined)
+			const postMessageToWebview = vitest.fn()
+			const trackCommandExecutionStatus = vitest.fn()
+			let capturedCallbacks: {
+				onLine: (lines: string, process: { continue: () => void }) => unknown
+				onCompleted: (output: string | undefined) => unknown
+				onShellExecutionComplete: (details: { exitCode?: number }) => void
+			} | undefined
+			const continueFn = vitest.fn()
+			let resolveProcess: () => void = () => {}
+			const processPromise = Object.assign(
+				new Promise<void>((resolve) => {
+					resolveProcess = resolve
+				}),
+				{ continue: continueFn },
+			)
+
+			mockTerminal.runCommand = vitest.fn((_command: string, callbacks: typeof capturedCallbacks) => {
+				capturedCallbacks = callbacks
+				return processPromise
+			})
+
+			const task = {
+				ask: vitest.fn().mockImplementation(() => new Promise(() => {})),
+				say,
+				handleWebviewAskResponse: vitest.fn(),
+				hasPendingWebviewAskResponse: vitest.fn().mockReturnValue(false),
+				processQueuedMessages: vitest.fn(),
+				consumePendingCommandOutputFeedback: vitest.fn().mockReturnValue(undefined),
+				consumeCommandOutputFeedbackAlreadyShown: vitest.fn().mockReturnValue(false),
+				providerRef: {
+					deref: () => ({ postMessageToWebview, trackCommandExecutionStatus }),
+				},
+				cwd: "/test/workspace",
+				taskId: "task-1",
+				terminalProcess: undefined,
+			} as unknown as Task
+
+			const resultPromise = executeCommandModule.executeCommandInTerminal(task, {
+				executionId: "exec-5s",
+				command: "python3 self_wake.py start",
+				terminalShellIntegrationDisabled: true,
+			})
+
+			await vi.waitFor(() => expect(capturedCallbacks).toBeDefined())
+			vi.useFakeTimers()
+			capturedCallbacks!.onShellExecutionComplete({ exitCode: 0 })
+			await vi.advanceTimersByTimeAsync(5_000)
+			await vi.advanceTimersByTimeAsync(50)
+
+			const livePid = process.pid
+			void capturedCallbacks!.onLine(`pid=${livePid}\n`, { continue: continueFn })
+			capturedCallbacks!.onCompleted(`pid=${livePid}\n`)
+
+			await vi.waitFor(() => {
+				expect(trackCommandExecutionStatus).toHaveBeenCalledWith(
+					"task-1",
+					"exec-5s",
+					"backgrounded",
+					expect.any(String),
+					livePid,
+				)
+			})
+
+			const statusPayloads = postMessageToWebview.mock.calls
+				.map((call: unknown[]) => call[0] as { type?: string; text?: string })
+				.filter((msg) => msg?.type === "commandExecutionStatus")
+				.map((msg) => JSON.parse(msg.text ?? "{}") as { status?: string; pid?: number })
+
+			expect(statusPayloads.filter((s) => s.status === "exited")).toHaveLength(0)
+			expect(statusPayloads.some((s) => s.status === "backgrounded")).toBe(true)
+			expect(continueFn).toHaveBeenCalled()
+
+			resolveProcess()
+			await resultPromise
+			vi.useRealTimers()
+		})
+
+		it("posts exited after the 5s wait when output already streamed and there is no detached pid", async () => {
+			const say = vitest.fn().mockResolvedValue(undefined)
+			const postMessageToWebview = vitest.fn()
+			const trackCommandExecutionStatus = vitest.fn()
+			let capturedCallbacks: {
+				onLine: (lines: string, process: { continue: () => void }) => unknown
+				onCompleted: (output: string | undefined) => unknown
+				onShellExecutionComplete: (details: { exitCode?: number }) => void
+			} | undefined
+			const continueFn = vitest.fn()
+			let resolveProcess: () => void = () => {}
+			const processPromise = Object.assign(
+				new Promise<void>((resolve) => {
+					resolveProcess = resolve
+				}),
+				{ continue: continueFn },
+			)
+
+			mockTerminal.runCommand = vitest.fn((_command: string, callbacks: typeof capturedCallbacks) => {
+				capturedCallbacks = callbacks
+				return processPromise
+			})
+
+			const task = {
+				ask: vitest.fn().mockImplementation(() => new Promise(() => {})),
+				say,
+				handleWebviewAskResponse: vitest.fn(),
+				hasPendingWebviewAskResponse: vitest.fn().mockReturnValue(false),
+				processQueuedMessages: vitest.fn(),
+				consumePendingCommandOutputFeedback: vitest.fn().mockReturnValue(undefined),
+				consumeCommandOutputFeedbackAlreadyShown: vitest.fn().mockReturnValue(false),
+				providerRef: {
+					deref: () => ({ postMessageToWebview, trackCommandExecutionStatus }),
+				},
+				cwd: "/test/workspace",
+				taskId: "task-1",
+				terminalProcess: undefined,
+			} as unknown as Task
+
+			const resultPromise = executeCommandModule.executeCommandInTerminal(task, {
+				executionId: "exec-5s-output",
+				command: "echo hello",
+				terminalShellIntegrationDisabled: false,
+			})
+
+			await vi.waitFor(() => expect(capturedCallbacks).toBeDefined())
+			vi.useFakeTimers()
+			void capturedCallbacks!.onLine("hello\n", { continue: continueFn })
+			await vi.advanceTimersByTimeAsync(250)
+			capturedCallbacks!.onShellExecutionComplete({ exitCode: 0 })
+			await vi.advanceTimersByTimeAsync(5_000)
+			await vi.advanceTimersByTimeAsync(550)
+
+			const statusPayloads = postMessageToWebview.mock.calls
+				.map((call: unknown[]) => call[0] as { type?: string; text?: string })
+				.filter((msg) => msg?.type === "commandExecutionStatus")
+				.map((msg) => JSON.parse(msg.text ?? "{}") as { status?: string })
+
+			expect(statusPayloads.filter((s) => s.status === "exited")).toHaveLength(1)
+			expect(trackCommandExecutionStatus).toHaveBeenCalledWith(
+				"task-1",
+				"exec-5s-output",
+				"exited",
+				undefined,
+				undefined,
+			)
+
+			resolveProcess()
+			await resultPromise
+			vi.useRealTimers()
+		})
+
 	})
 
 	describe("Command execution timeout configuration", () => {
