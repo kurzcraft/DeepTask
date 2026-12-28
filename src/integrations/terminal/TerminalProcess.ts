@@ -447,7 +447,7 @@ export class TerminalProcess extends BaseTerminalProcess {
 				"completed",
 				`${freshOutput}\n<VSCE shell integration start marker missing (${freshPromptDetected}); command completion detected via fresh shell prompt / end marker in raw terminal output.>`,
 			)
-			this.continue()
+			this.continueAfterPidGrace(freshOutput)
 			return
 		}
 		// kilocode_change end
@@ -489,7 +489,7 @@ export class TerminalProcess extends BaseTerminalProcess {
 					"completed",
 					`${screenFallback}\n<VSCE shell integration start marker missing and stream data was empty; terminal screen content used as fallback output.>`,
 				)
-				this.continue()
+				this.continueAfterPidGrace(screenFallback)
 				return
 			}
 
