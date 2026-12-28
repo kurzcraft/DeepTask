@@ -42,8 +42,8 @@ SEND_URI = "vscode://deeptask.deeptask/sendConversationMessage"
 # deeptask.open is plusButtonClicked (new editor tab), not the sidebar.
 OPEN_SIDEBAR_COMMAND = "workbench.view.extension.deeptask-ActivityBar"
 OPEN_SIDEBAR_COMMANDS = (
-    "workbench.view.extension.deeptask-ActivityBar",
     "deeptask.SidebarProvider.focus",
+    "workbench.view.extension.deeptask-ActivityBar",
 )
 DEEPTASK_MARKERS = ("DEEPTASK", "DeepTask", "Deeptask", "新任务")
 KILO_MARKERS = ("KILO CODE", "Kilo Code", "KiloCode", "KILOCODE")
@@ -167,6 +167,7 @@ class UiState:
     windows: list[WindowInfo] = field(default_factory=list)
     target: WindowInfo | None = None
     sidebar_open: bool = False
+    ocr_empty: bool = False
     composer_visible: bool = False
     conversation_focused: bool = False
     rsi_visible: bool = False
@@ -416,7 +417,9 @@ def open_deeptask_sidebar(attempt: int = 0) -> str:
     socket land in the title-bar search and never stop typing. Skip the
     CLI when no socket exists.
     """
-    command = OPEN_SIDEBAR_COMMANDS[attempt % len(OPEN_SIDEBAR_COMMANDS)]
+    command = (
+        OPEN_SIDEBAR_COMMAND if attempt == 0 else "deeptask.SidebarProvider.focus"
+    )
     if not cli_ready():
         log("skip_codium_command_no_ipc")
         return f"skip_no_ipc:{command}"
@@ -645,9 +648,19 @@ def inspect(workspace_hint: str, title_substr: str) -> UiState:
     text, words = ocr_words(shot)
     state.ocr_text = text
     state.words = words
+    state.ocr_empty = len(text.strip()) == 0
     blob = text + " " + (state.target.title or "")
     deeptask_ui = any(s in blob for s in DEEPTASK_MARKERS) or any(
-        s in blob for s in ("输入消息", "添加上下文", "DeepTask 说", "Deeptask 说", "新对话")
+        s in blob
+        for s in (
+            "输入消息",
+            "添加上下文",
+            "DeepTask 说",
+            "Deeptask 说",
+            "新对话",
+            "后台命令",
+            "自动批准",
+        )
     )
     # Co-installed Kilo shares glyphs. DeepTask UI wins; do not veto the sidebar.
     state.kilo_open = (not deeptask_ui) and any(s in blob for s in KILO_MARKERS)
@@ -663,6 +676,7 @@ def inspect(workspace_hint: str, title_substr: str) -> UiState:
             {
                 "title": state.target.title,
                 "sidebar": state.sidebar_open,
+                "ocr_empty": state.ocr_empty,
                 "kilo": state.kilo_open,
                 "composer": state.composer_visible,
                 "focused": state.conversation_focused,
@@ -910,7 +924,10 @@ def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
             continue
         if not ipc_ok:
             break
-        command = open_deeptask_sidebar(wait_i)
+        if state.ocr_empty:
+            result["actions"].append(f"ocr_empty_no_toggle:{wait_i}")
+            break
+        command = open_deeptask_sidebar(wait_i + 1)
         result["actions"].append(f"wait_extension:{command}:{wait_i}")
         time.sleep(0.4)
     if not state.sidebar_open:
