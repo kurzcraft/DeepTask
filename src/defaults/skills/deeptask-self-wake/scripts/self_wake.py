@@ -10,6 +10,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from urllib.parse import quote
 from dataclasses import dataclass, field
@@ -46,6 +47,8 @@ OPEN_SIDEBAR_COMMANDS = (
 )
 DEEPTASK_MARKERS = ("DEEPTASK", "DeepTask", "Deeptask", "新任务")
 KILO_MARKERS = ("KILO CODE", "Kilo Code", "KiloCode", "KILOCODE")
+SEARCH_UI_MARKERS = ("要运行的操作", "Go to File", "搜索文件", "Quick Open", "命令面板")
+PALETTE_MARKERS = ("要运行的操作", "命令面板")
 
 
 def utc_now() -> str:
@@ -81,12 +84,48 @@ def run(cmd: list[str], timeout: int = 20, check: bool = False, env: dict | None
     )
 
 
+def tessdata_prefix() -> str | None:
+    """Return a tessdata dir that actually has traineddata, else None.
+
+    A stale TESSDATA_PREFIX (missing/empty dir) makes tesseract print
+    nothing. inspect() then reports ocr_len=0 and treats the sidebar as closed.
+    """
+    candidates: list[Path] = []
+    env_val = os.environ.get("TESSDATA_PREFIX")
+    if env_val:
+        candidates.append(Path(env_val))
+        candidates.append(Path(env_val) / "tessdata")
+    candidates.extend(
+        [
+            Path.home() / ".local/share/tessdata",
+            Path.home() / ".local/share/tessdata/tessdata",
+            Path("/usr/share/tesseract-ocr/5/tessdata"),
+            Path("/usr/share/tesseract-ocr/4.00/tessdata"),
+            Path("/usr/share/tessdata"),
+        ]
+    )
+    seen: set[str] = set()
+    for path in candidates:
+        key = str(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        if path.is_dir() and any(path.glob("*.traineddata")):
+            return str(path)
+    return None
+
+
 def display_env() -> dict[str, str]:
     env = os.environ.copy()
     env.setdefault("DISPLAY", DISPLAY_DEFAULT)
     xauth = Path.home() / ".Xauthority"
     if xauth.exists():
         env.setdefault("XAUTHORITY", str(xauth))
+    prefix = tessdata_prefix()
+    if prefix:
+        env["TESSDATA_PREFIX"] = prefix
+    else:
+        env.pop("TESSDATA_PREFIX", None)
     return env
 
 
@@ -140,6 +179,35 @@ class UiState:
     actions: list[str] = field(default_factory=list)
 
 
+def read_cmdline(pid: int) -> str:
+    cmdline = Path(f"/proc/{pid}/cmdline")
+    if not cmdline.exists():
+        return ""
+    return cmdline.read_bytes().replace(b"\x00", b" ").decode("utf-8", "replace")
+
+
+def cmdline_task_id(raw: str) -> str:
+    parts = raw.split()
+    for i, part in enumerate(parts):
+        if part == "--task-id" and i + 1 < len(parts):
+            return parts[i + 1]
+        if part.startswith("--task-id="):
+            return part.split("=", 1)[1]
+    return ""
+
+
+def require_task_id(args: argparse.Namespace) -> str:
+    """Current conversation id only. Never a hardcoded sibling id."""
+    tid = (getattr(args, "task_id", None) or "").strip()
+    if not tid:
+        print(
+            "error: --task-id required (this conversation id; never hardcode)",
+            file=sys.stderr,
+        )
+        return ""
+    return tid
+
+
 def read_pid() -> int | None:
     if not PID_FILE.exists():
         return None
@@ -153,11 +221,9 @@ def read_pid() -> int | None:
         os.kill(pid, 0)
     except OSError:
         return None
-    cmdline = Path(f"/proc/{pid}/cmdline")
-    if cmdline.exists():
-        raw = cmdline.read_bytes().replace(b"\x00", b" ").decode("utf-8", "replace")
-        if "self_wake.py" not in raw:
-            return None
+    raw = read_cmdline(pid)
+    if raw and "self_wake.py" not in raw:
+        return None
     return pid
 
 
@@ -259,10 +325,20 @@ def ocr_words(image: Path) -> tuple[str, list[WordBox]]:
     words: list[WordBox] = []
     text_parts: list[str] = []
     for lang in TESSDATA_HINTS:
-        proc = run(["tesseract", str(image), "stdout", "-l", lang, "--psm", "6", "tsv"], timeout=60)
-        if proc.returncode != 0 or not proc.stdout.strip():
+        # tesseract "stdout tsv" often writes nothing to stdout; use a file.
+        with tempfile.TemporaryDirectory(prefix="wake-ocr-") as tmp:
+            prefix = str(Path(tmp) / "ocr")
+            proc = run(
+                ["tesseract", str(image), prefix, "-l", lang, "--psm", "6", "tsv"],
+                timeout=60,
+            )
+            tsv_path = Path(prefix + ".tsv")
+            if proc.returncode != 0 or not tsv_path.exists():
+                continue
+            raw_tsv = tsv_path.read_text(encoding="utf-8", errors="replace")
+        if not raw_tsv.strip():
             continue
-        lines = proc.stdout.splitlines()
+        lines = raw_tsv.splitlines()
         if len(lines) < 2:
             continue
         for line in lines[1:]:
@@ -317,15 +393,33 @@ def click_window(win: WindowInfo, x: int, y: int) -> None:
     time.sleep(0.15)
 
 
+def ocr_blob(state: UiState) -> str:
+    title = (state.target.title if state.target else "") or ""
+    return (state.ocr_text or "") + " " + title
+
+
+def search_ui_open(state: UiState) -> bool:
+    blob = ocr_blob(state)
+    return any(s in blob for s in SEARCH_UI_MARKERS)
+
+
+def command_palette_open(state: UiState) -> bool:
+    blob = state.ocr_text or ""
+    return any(s in blob for s in PALETTE_MARKERS)
+
+
 def open_deeptask_sidebar(attempt: int = 0) -> str:
     """Open DeepTask sidebar via VSCodium IPC after the window exists.
 
     #deeptask-chat-input is a webview DOM id and does not exist until the
-    sidebar mounts. vscode:// URIs land in title-bar search before the
-    command is registered. If the command is not yet live, callers click
-    the activity-bar icon as a fallback.
+    sidebar mounts. vscode:// URIs and `codium --command` without a CLI
+    socket land in the title-bar search and never stop typing. Skip the
+    CLI when no socket exists.
     """
     command = OPEN_SIDEBAR_COMMANDS[attempt % len(OPEN_SIDEBAR_COMMANDS)]
+    if not cli_ready():
+        log("skip_codium_command_no_ipc")
+        return f"skip_no_ipc:{command}"
     run(
         [CODIUM_BIN, "--reuse-window", "--command", command],
         timeout=15,
@@ -333,8 +427,37 @@ def open_deeptask_sidebar(attempt: int = 0) -> str:
     return command
 
 
+def open_deeptask_via_palette(workspace_hint: str = "", title_substr: str = "") -> str:
+    """Open DeepTask from the command palette by exact command id.
+
+    Paste only after OCR shows the command palette. Title-bar Quick Open
+    looks similar; pasting there floods the top bar and never opens the
+    sidebar. Never scan activity-bar Y slots.
+    """
+    command = OPEN_SIDEBAR_COMMANDS[0]
+    dismiss_command_ui()
+    hotkey("ctrl+shift+p")
+    time.sleep(0.5)
+    state = inspect(workspace_hint, title_substr)
+    if not command_palette_open(state):
+        dismiss_command_ui()
+        log("skip_palette_not_open")
+        return "skip_titlebar"
+    paste_text(command)
+    time.sleep(0.3)
+    run(["xdotool", "key", "--clearmodifiers", "Return"])
+    time.sleep(0.45)
+    dismiss_command_ui()
+    return command
+
+
 def click_deeptask_activity_icon(state: UiState, attempt: int) -> str:
-    """Click the left activity-bar DeepTask icon. Command IPC can miss on cold start."""
+    """Click only an OCR-hit DeepTask activity-bar label.
+
+    Never click guessed Y slots. Explorer/Search sit in the first slots, so
+    slot scanning opens the wrong view and looks like a slow icon-by-icon tour.
+    """
+    del attempt
     if not state.target:
         return "no_window"
     win = state.target
@@ -344,13 +467,7 @@ def click_deeptask_activity_icon(state: UiState, attempt: int) -> str:
         if hits:
             click_window(win, int(hits[0].cx), int(hits[0].cy))
             return "ocr"
-    x = 24
-    # DeepTask sits near the TOP of the activity bar (Explorer/Search then DeepTask),
-    # not above Accounts at the bottom. Bottom slots click Manage and never open the plugin.
-    tops = (52, 100, 148, 196, 244, 292)
-    y = tops[attempt % len(tops)]
-    click_window(win, x, y)
-    return f"slot:{y}"
+    return "no_ocr"
 
 
 def hotkey(combo: str) -> None:
@@ -415,69 +532,101 @@ def focus_deeptask() -> None:
     time.sleep(0.45)
 
 
-def select_conversation(task_id: str) -> None:
-    """Switch the left-rail chat by stable id. Never OCR-click the folder.
+def select_conversation(task_id: str) -> str:
+    """Switch the left-rail chat by the daemon-bound id. Never OCR-click.
 
-    Folder-name clicks start a new conversation. The handle is
-    deeptask.selectConversation plus data-conversation-id / data-session-id
-    on parallel-rail-conversation.
+    Folder-name clicks start a new conversation. Cold-start --open-url
+    without CLI IPC lands in the title-bar search. Wait for the socket,
+    then open the URI once. Never steal another conversation's bind.
     """
     if not task_id:
-        return
+        return "skip_empty"
+    if not wait_cli_ipc(8.0):
+        log("skip_select_no_ipc")
+        return "skip_no_ipc"
     uri = f"{SELECT_URI}?id={task_id}"
     log(f"select conversation id={task_id}")
-    subprocess.Popen(
+    run(
         [CODIUM_BIN, "--reuse-window", "--open-url", uri],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        env=display_env(),
-        start_new_session=True,
+        timeout=15,
     )
-    time.sleep(0.6)
+    time.sleep(0.8)
+    return "uri"
 
 
-def send_conversation_message(task_id: str, message: str) -> None:
+def send_conversation_message(task_id: str, message: str) -> str:
     """Send the wake phrase via sendConversationMessage URI, never clipboard."""
     from urllib.parse import quote
 
     if not task_id or not message:
-        return
+        return "skip_empty"
+    if not cli_ready():
+        log("skip_send_no_ipc")
+        return "skip_no_ipc"
     uri = f"{SEND_URI}?id={quote(task_id, safe='')}&text={quote(message, safe='')}"
     log(f"sendConversationMessage id={task_id}")
-    subprocess.Popen(
+    run(
         [CODIUM_BIN, "--reuse-window", "--open-url", uri],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        env=display_env(),
-        start_new_session=True,
+        timeout=15,
     )
     time.sleep(0.8)
+    return "uri"
+
+
+def close_extra_welcome_windows() -> list[str]:
+    """One-shot: if a restored workspace window exists, close leftover 欢迎 windows.
+
+    Never loop in the background. Manual VSCodium open must keep restored windows.
+    """
+    windows = list_codium_windows()
+    restored = [w for w in windows if "欢迎" not in (w.title or "")]
+    welcomes = [w for w in windows if "欢迎" in (w.title or "")]
+    if not restored or not welcomes:
+        return []
+    closed: list[str] = []
+    env = display_env()
+    for win in welcomes:
+        log(f"close extra welcome window {win.wid} {win.title}")
+        subprocess.run(
+            ["xdotool", "windowclose", str(win.wid)],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=5,
+        )
+        closed.append(win.title)
+    return closed
 
 
 def launch_codium(workspace: str) -> None:
-    """Open the workspace only when no VSCodium window exists.
+    """Restore the last VSCodium session. Do not pass a folder path.
 
-    Never spawn a second/small window on top of an already-open workspace.
+    `codium <workspace>` opens that folder as an extra window and can cover
+    the restored session with an empty 欢迎 window. Bare `codium` uses
+    window.restoreWindows=all, which is also what a manual icon click does.
     """
+    del workspace  # restore last session; folder path would spawn 欢迎
     existing = list_codium_windows()
     if existing:
         log(
             "skip launch; windows already open: "
             + " | ".join(w.title for w in existing)
         )
+        close_extra_welcome_windows()
         return
-    log(f"launch codium restore workspace={workspace}")
+    log("launch codium restore last session (no folder arg)")
     merged = display_env()
     subprocess.Popen(
-        [CODIUM_BIN, workspace],
+        [CODIUM_BIN],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         env=merged,
         start_new_session=True,
     )
-    for _ in range(20):
-        time.sleep(0.5)
+    for _ in range(40):
+        time.sleep(0.25)
         if list_codium_windows():
+            close_extra_welcome_windows()
             return
     log("WARN codium window not seen after launch")
 
@@ -538,26 +687,167 @@ def click_first(state: UiState, needle: str, region: tuple[float, float, float, 
     return True
 
 
-def send_in_composer(state: UiState, message: str, task_id: str) -> bool:
-    """Write into #deeptask-chat-input after the sidebar webview exists.
+def ocr_contains_message(text: str, message: str) -> bool:
+    blob = (text or "").replace(" ", "")
+    needle = (message or "").replace(" ", "")
+    if not needle:
+        return False
+    if needle in blob:
+        return True
+    return len(needle) >= 6 and needle[:6] in blob
 
-    AT-SPI cannot see Electron webview textareas. OCR of 「输入消息」hits the
-    title-bar search. vscode:// URIs land in search before commands register.
-    After open_deeptask_sidebar, paste the wake phrase; do not send URI.
+
+def click_composer(state: UiState) -> str:
+    """Click the DeepTask sidebar input, not the title-bar search.
+
+    OCR of 「输入消息」hits the window search box. Use the lower-right
+    webview instead of activity-bar slots.
     """
-    if not state.target or not message or not state.sidebar_open:
+    if not state.target:
+        return "no_window"
+    win = state.target
+    x = max(48, int(win.w * 0.78))
+    y = max(48, int(win.h * 0.90))
+    click_window(win, x, y)
+    return f"sidebar_input:{x},{y}"
+
+
+def clear_composer() -> None:
+    """Drop leftover wake-phrase paste so the input box is empty after send."""
+    run(["xdotool", "key", "--clearmodifiers", "Escape"])
+    time.sleep(0.05)
+    run(["xdotool", "key", "--clearmodifiers", "ctrl+a"])
+    time.sleep(0.05)
+    run(["xdotool", "key", "--clearmodifiers", "BackSpace"])
+
+
+def send_in_composer(state: UiState, message: str, task_id: str) -> bool:
+    """Focus #deeptask-chat-input, paste, submit only if OCR shows the phrase.
+
+    Clicking 「输入消息」hits the title-bar search. Use deeptask.focusChatInput
+    then, on miss, click the lower-right sidebar input. Never URI.
+    Failed paste must be cleared so URI send does not leave text in the box.
+    """
+    del task_id
+    if not state.target or not message:
         return False
     dismiss_command_ui()
-    focus_deeptask()
-    state.actions.append("focus_deeptask_chat_input")
-    time.sleep(0.2)
-    paste_text(message)
-    state.actions.append("paste_composer")
-    time.sleep(0.15)
-    run(["xdotool", "key", "--clearmodifiers", "Return"])
-    state.actions.append("submit_composer")
-    dismiss_command_ui()
-    return True
+    activate_window(state.target)
+    attempts = ["focus", "sidebar_click"]
+    for kind in attempts:
+        if kind == "focus":
+            focus_deeptask()
+            state.actions.append("focus_deeptask_chat_input")
+        else:
+            clicked = click_composer(state)
+            state.actions.append(f"click_composer:{clicked}")
+        time.sleep(0.15)
+        paste_text(message)
+        state.actions.append(f"paste_composer:{kind}")
+        time.sleep(0.45)
+        check = inspect("", "")
+        if ocr_contains_message(check.ocr_text, message):
+            run(["xdotool", "key", "--clearmodifiers", "Return"])
+            state.actions.append("submit_composer")
+            dismiss_command_ui()
+            return True
+        state.actions.append(f"paste_not_in_ocr:{kind}")
+        clear_composer()
+        state.actions.append(f"clear_composer:{kind}")
+    return False
+
+
+def is_cli_ipc_sock(path: Path) -> bool:
+    """CLI pipe only. vscode-*-main.sock is Electron mainIPCHandle."""
+    name = path.name
+    if name.endswith("-main.sock"):
+        return False
+    return name.startswith("vscode-ipc-") or name.startswith("vscodium-ipc-")
+
+
+def cli_ipc_sockets() -> list[Path]:
+    """CLI hook is vscode-ipc-*.sock or VSCODE_IPC_HOOK_CLI.
+
+    VSCODE_IPC_HOOK / vscode-*-main.sock is the main process handle.
+    Treating it as CLI makes `codium --command` dump into the title bar.
+    Never rglob /run/user: that hangs. One directory level only.
+    """
+    roots: list[Path] = []
+    xdg = os.environ.get("XDG_RUNTIME_DIR")
+    if xdg:
+        roots.append(Path(xdg))
+    roots.append(Path(f"/run/user/{os.getuid()}"))
+    roots.append(Path("/tmp"))
+    seen: set[Path] = set()
+    found: list[Path] = []
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for pat in ("vscode-ipc-*.sock", "vscodium-ipc-*.sock"):
+            for sock in root.glob(pat):
+                if sock in seen or not is_cli_ipc_sock(sock):
+                    continue
+                seen.add(sock)
+                found.append(sock)
+    proc = Path("/proc")
+    for pid in proc.iterdir():
+        if not pid.name.isdigit():
+            continue
+        try:
+            cmd = (pid / "cmdline").read_bytes()
+        except OSError:
+            continue
+        if b"codium" not in cmd or b"self_wake" in cmd:
+            continue
+        try:
+            env = (pid / "environ").read_bytes().split(b"\x00")
+        except OSError:
+            continue
+        for item in env:
+            if not item.startswith(b"VSCODE_IPC_HOOK_CLI="):
+                continue
+            sock = Path(item.split(b"=", 1)[1].decode("utf-8", "replace"))
+            if sock in seen or not is_cli_ipc_sock(sock):
+                continue
+            seen.add(sock)
+            found.append(sock)
+    return found
+
+
+def codium_cli_status_ok() -> bool:
+    """True when `codium --status` can talk to the running instance.
+
+    This machine has no vscode-ipc-*.sock. VSCODE_IPC_HOOK is mainIPCHandle
+    (`*-main.sock`) and must not be treated as CLI. --status is the probe.
+    """
+    proc = run([CODIUM_BIN, "--status"], timeout=8)
+    if proc.returncode != 0:
+        return False
+    out = (proc.stdout or "") + (proc.stderr or "")
+    if "Version:" in out or "codium" in out.lower() or "vscode" in out.lower():
+        return True
+    return bool(out.strip())
+
+
+def cli_ready() -> bool:
+    socks = cli_ipc_sockets()
+    if socks:
+        log("cli_ipc " + " ".join(str(s) for s in socks))
+        return True
+    if codium_cli_status_ok():
+        log("cli_ready_status")
+        return True
+    return False
+
+
+def wait_cli_ipc(timeout_s: float = 25.0) -> bool:
+    """Cold start: wait until CLI can reach the instance. Never use main.sock."""
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        if cli_ready():
+            return True
+        time.sleep(0.5)
+    return False
 
 
 def ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
@@ -571,22 +861,29 @@ def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
     if not codium_running() and not list_codium_windows():
         launch_codium(args.workspace)
         result["actions"].append("launch_codium")
-        time.sleep(8)
+        for _ in range(16):
+            if list_codium_windows():
+                break
+            time.sleep(0.25)
+        close_extra_welcome_windows()
     else:
         result["skipped"].append("codium_already_running")
 
     state = inspect(args.workspace_hint, args.title_substr)
     if state.target is None:
-        if list_codium_windows():
-            result["error"] = "workspace_window_already_open"
-            result["actions"].append("abort_no_second_window")
-            STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
-            log("result " + json.dumps(result, ensure_ascii=False))
-            return result
-        launch_codium(args.workspace)
-        result["actions"].append("launch_codium_no_window")
-        time.sleep(2)
-        state = inspect(args.workspace_hint, args.title_substr)
+        wins = list_codium_windows()
+        if wins:
+            state.target = pick_target(wins, args.workspace_hint)
+            result["actions"].append("reuse_existing_window")
+        else:
+            launch_codium(args.workspace)
+            result["actions"].append("launch_codium_no_window")
+            for _ in range(16):
+                if list_codium_windows():
+                    break
+                time.sleep(0.25)
+            close_extra_welcome_windows()
+            state = inspect(args.workspace_hint, args.title_substr)
     if state.target is None:
         result["error"] = "no_vscodium_window"
         STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
@@ -594,21 +891,39 @@ def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
 
     activate_window(state.target)
     result["actions"].append(f"activate:{state.target.title}")
-    # Cold start: open the activity-bar view immediately. Never deeptask.open.
-    command = open_deeptask_sidebar(0)
-    result["actions"].append(f"open_sidebar_immediate:{command}")
+    # Socket != command registered. --command before that dumps into the
+    # title-bar search. Do not sleep a fixed 3s after IPC: fire view as
+    # soon as the CLI socket exists, ESC if search UI appears, retry.
+    ipc_ok = wait_cli_ipc(25.0)
+    result["actions"].append(f"wait_cli_ipc:{ipc_ok}")
+    if ipc_ok:
+        command = open_deeptask_sidebar(0)
+        result["actions"].append(f"open_sidebar_immediate:{command}")
     for wait_i in range(10):
         state = inspect(args.workspace_hint, args.title_substr)
         if state.sidebar_open:
             break
+        if search_ui_open(state):
+            dismiss_command_ui()
+            result["actions"].append(f"search_ui_esc:{wait_i}")
+            time.sleep(0.4)
+            continue
+        if not ipc_ok:
+            break
         command = open_deeptask_sidebar(wait_i)
         result["actions"].append(f"wait_extension:{command}:{wait_i}")
         time.sleep(0.4)
+    if not state.sidebar_open:
+        pal = open_deeptask_via_palette(args.workspace_hint, args.title_substr)
+        result["actions"].append(f"palette_open_once:{pal}")
+        time.sleep(0.8)
+        state = inspect(args.workspace_hint, args.title_substr)
+        dismiss_command_ui()
 
     if state.welcome_only:
         if click_first(state, args.workspace_hint, (0.05, 0.45, 0.45, 0.85)):
             result["actions"].append("click_welcome_recent_workspace")
-            time.sleep(2)
+            time.sleep(0.5)
             state = inspect(args.workspace_hint, args.title_substr)
         else:
             result["error"] = "workspace_window_already_open"
@@ -617,48 +932,20 @@ def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
             log("result " + json.dumps(result, ensure_ascii=False))
             return result
 
-    # Cold start: codium --command first. If the command is not registered yet,
-    # click the activity-bar DeepTask icon. Never vscode:// URI (title-bar search).
-    # #deeptask-chat-input does not exist until the sidebar webview mounts.
-    search_markers = ("要运行的操作", "Go to File", "搜索文件", "Quick Open", "命令面板")
-    for attempt in range(10):
-        blob = (state.ocr_text or "") + " " + ((state.target.title if state.target else "") or "")
-        search_ui = any(s in blob for s in search_markers) and not state.sidebar_open
-        if search_ui:
-            dismiss_command_ui()
-            result["actions"].append(f"search_ui_no_uri:{attempt}")
-            time.sleep(0.3)
-            state = inspect(args.workspace_hint, args.title_substr)
-            continue
-        if state.kilo_open and not state.sidebar_open:
-            result["actions"].append(f"leave_kilo:{attempt}")
-        if state.sidebar_open:
-            result["actions"].append("sidebar_open")
-            break
-        command = open_deeptask_sidebar(attempt)
-        result["actions"].append(f"codium_command:{command}:{attempt}")
-        time.sleep(1.6)
+    if search_ui_open(state) and not state.sidebar_open:
+        dismiss_command_ui()
+        result["actions"].append("search_ui_stop")
         state = inspect(args.workspace_hint, args.title_substr)
-        if state.sidebar_open:
-            result["actions"].append("sidebar_open")
-            break
-        launched = any("launch_codium" in a for a in result["actions"])
-        if launched:
-            clicked = click_deeptask_activity_icon(state, attempt)
-            result["actions"].append(f"click_activity:{clicked}:{attempt}")
-            time.sleep(1.2)
-            state = inspect(args.workspace_hint, args.title_substr)
-        else:
-            result["actions"].append(f"skip_activity_existing_window:{attempt}")
-            break
+    if state.sidebar_open:
+        result["actions"].append("sidebar_open")
     if not state.sidebar_open:
         result["error"] = "sidebar_not_open"
         STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
         log("result " + json.dumps(result, ensure_ascii=False))
         return result
 
-    select_conversation(args.task_id)
-    result["actions"].append(f"selectConversation:{args.task_id}")
+    selected = select_conversation(args.task_id)
+    result["actions"].append(f"selectConversation:{args.task_id}:{selected}")
     time.sleep(0.6)
     # OCR after select is noisy (kilo/DeepTask share glyphs). Re-open the
     # activity-bar view instead of aborting before sendConversationMessage.
@@ -670,35 +957,34 @@ def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
         state = inspect(args.workspace_hint, args.title_substr)
 
     sent_ok = False
-    launched = any("launch_codium" in a for a in result["actions"])
     for send_i in range(4):
-        if not launched:
-            send_conversation_message(args.task_id, args.message)
-            result["actions"].append(f"uri_only_existing_window:{send_i}")
-            time.sleep(1.0)
-            sent_ok = True
-            break
         if not state.sidebar_open:
             result["actions"].append(f"wait_sidebar_before_send:{send_i}")
             open_deeptask_sidebar(send_i)
             time.sleep(1.2)
             state = inspect(args.workspace_hint, args.title_substr)
-        # OCR of DeepTask vs kilo is noisy; never skip send because inspect
-        # reported sidebar_not_open after we already opened the view.
+            if not state.sidebar_open:
+                result["actions"].append(f"sidebar_still_closed:{send_i}")
+                continue
         pasted = send_in_composer(state, args.message, args.task_id)
         result["actions"].append(f"send_in_composer:{send_i}:{pasted}")
         if pasted:
-            sent_ok = True
-            result["actions"].append("skip_uri_after_composer")
             time.sleep(1.0)
             verify = inspect(args.workspace_hint, args.title_substr)
             result["verify_sidebar"] = verify.sidebar_open
             result["verify_focused"] = verify.conversation_focused
             result["shot"] = verify.shot
             state = verify
-            break
-        send_conversation_message(args.task_id, args.message)
-        result["actions"].append(f"sendConversationMessage:{send_i}")
+            if verify.sidebar_open:
+                sent_ok = True
+                result["actions"].append("composer_confirmed")
+                break
+            result["actions"].append(f"composer_unconfirmed:{send_i}")
+            continue
+        sent_uri = send_conversation_message(args.task_id, args.message)
+        result["actions"].append(f"sendConversationMessage:{send_i}:{sent_uri}")
+        clear_composer()
+        result["actions"].append(f"clear_composer_after_uri:{send_i}")
         time.sleep(1.0)
         verify = inspect(args.workspace_hint, args.title_substr)
         result["verify_sidebar"] = verify.sidebar_open
@@ -752,10 +1038,21 @@ def cmd_stop() -> int:
 
 
 def cmd_start(args: argparse.Namespace) -> int:
+    tid = require_task_id(args)
+    if not tid:
+        return 2
+    args.task_id = tid
     existing = read_pid()
     if existing:
-        print(f"already running pid={existing}")
-        return 0
+        bound = cmdline_task_id(read_cmdline(existing))
+        if bound == tid:
+            print(f"already running pid={existing} task-id={bound}")
+            return 0
+        print(
+            f"refuse_steal_bind pid={existing} bound={bound or 'unknown'} requested={tid}",
+            file=sys.stderr,
+        )
+        return 2
     ensure_dirs()
     cmd = [
         sys.executable,
@@ -840,7 +1137,11 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--in", dest="delay", type=int, default=2)
     common.add_argument("--every", type=int, default=0)
     common.add_argument("--message", default=DEFAULT_MESSAGE)
-    common.add_argument("--task-id", default=DEFAULT_TASK_ID)
+    common.add_argument(
+        "--task-id",
+        default=DEFAULT_TASK_ID,
+        help="Current conversation id. Required. Never hardcode a sibling id.",
+    )
     common.add_argument("--title-substr", default=DEFAULT_TITLE)
     common.add_argument("--workspace", default=DEFAULT_WORKSPACE)
     common.add_argument("--workspace-hint", default=DEFAULT_WORKSPACE_HINT)
@@ -861,11 +1162,15 @@ def main() -> int:
     if args.cmd == "status":
         return cmd_status()
     if args.cmd == "once":
+        if not require_task_id(args):
+            return 2
         args.delay = 0
         args.every = 0
         ensure_and_send(args)
         return 0
     if args.cmd == "daemon":
+        if not require_task_id(args):
+            return 2
         return cmd_daemon(args)
     return 2
 
