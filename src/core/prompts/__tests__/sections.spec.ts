@@ -75,6 +75,7 @@ describe("getRulesSection", () => {
 
 		expect(result).toContain("RULES")
 		expect(result).toContain("project base directory")
+		expect(result).toContain("GIT WORKSPACE SAFETY")
 		expect(result).toContain(cwd)
 	})
 

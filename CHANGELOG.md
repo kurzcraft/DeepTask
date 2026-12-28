@@ -4,13 +4,25 @@
 
 ### Minor Changes
 
+- System RULES now require a git working tree at task start (`git init` if missing), Conventional Commits after a verified working stage, and git restore/reset to last known-good when large hard-to-repair damage is done.
+- Empty first `onCompleted` no longer posts a pid-less `exited` or drops `line` listeners before a later `pid=` can attach `backgrounded`.
+- The 5s shell-exit fallback no longer posts pid-less `exited` for every command that still lacks `pid=`. Only SI-disabled empty waits skip that post (fork-and-exit daemons); SI-enabled foreground commands still persist output and post `exited`. Already-backgrounded live pids are left on the rail.
+- The 2s empty-complete delay no longer untracks a process that already recovered a live `pid=`. `notifyTerminalProcessCompleted` / `completeTerminalProcess` keep that row on the left rail instead of clearing `terminal.process`.
+- An empty command stream no longer `continue()`s after 100ms (or treats leftover screen fallback as real output). Fork-and-exit daemons that print `pid=` after the parent shell closes keep `onLine` for up to 2s so the left rail can attach `backgrounded`.
 - The left folder rail keeps a persistent Background Commands heading above the folder list, even when no rows are running.
 - That list shows only `execute_command` processes that no longer block inference (`backgrounded`). A wait that still holds the model (`started` / fallback) stays off the rail; switching back to that chat still restores Run/Kill/Continue. Each listed row has a kill button that aborts that task's shell instead of the focused chat.
 - A start script that forks and exits immediately (`self_wake.py start`) no longer drops the daemon from the rail: the parent `exited` event keeps the row when a parsed `pid=` is still alive, and Kill sends SIGTERM to that pid.
 - A later `exited` event that carries a dead pid (the parent shell, or pid `1`) no longer overwrites a live `backgrounded` daemon already recorded from `pid=` output.
+- A later `exited` event that carries a still-alive parent/shell pid also keeps the recorded daemon: `eventPid ?? recordedPid` would otherwise replace the child, then drop the rail row when that parent exits.
+- Immediate-exit daemons that print `pid=` stay on the rail even when `execute_command` tracked the row on a different ClineProvider instance than the folder rail: the live-command map is shared and every webview is posted `activeCommands`.
+- `parseDetachedPid` no longer takes a later dead heartbeat `pid=$$` over the live child. `getActiveCommands` now includes `status`/`pid` so the folder rail can keep that live row.
 - Hard `timeout` abort still removes the row. Status changes post `activeCommands` into webview state so the heading is not missing after install.
 - Force Continue stays on a live command wait only. Leftover `proceedWhileRunning` text after the shell exits or the next API turn starts no longer keeps the button.
 - Pause/cancel resume no longer resends the previous user prompt as a new turn. Only an edited resend keeps that prefix.
+- Empty sibling chats already have an internal `cv-id`, but URI `newConversation` cannot return it. Creating a sibling now writes `~/.deeptask/last-new-conversation.json` (`id` / `folderPath` / `createdAt`) and `deeptask.newConversation` returns that id. CLI `--send --file` waits for a fresh record and then uses the same cold-start path as `deeptask-self-wake` (`codium --command` to open the sidebar, then paste into `#deeptask-chat-input`). Do not use `sendConversationMessage` URI.
+- Cold-start self-wake is `codium --command workbench.view.extension.deeptask-ActivityBar`, activity-bar click fallback, then paste. `vscode://` URIs for opening the sidebar or sending the wake phrase are forbidden. Non-builtin copies live only in `~/.deeptask/skills/`.
+- After a successful sibling `--send`, the old chat must stop immediately: `ask_followup_question` only, no more screenshots, daemons, code, tests, or a second sibling. Remaining work belongs to the sibling.
+- The chat footer model picker now keeps a same-profile model change. Overlay is bound before `activateProviderProfile`, same-profile switches skip that activate (it posted the profile default and snapped the picker back), `persistSticky` no longer overwrites an existing conversation model, and `getEffectiveApiConfiguration()` projects the overlay onto the provider's real model-id field so the UI does not snap back.
 
 ## 9.5.9
 
