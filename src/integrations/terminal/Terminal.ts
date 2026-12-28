@@ -5,6 +5,7 @@ import type { RooTerminalCallbacks, RooTerminalProcessResultPromise } from "./ty
 import { BaseTerminal } from "./BaseTerminal"
 import { TerminalProcess } from "./TerminalProcess"
 import { TerminalRegistry } from "./TerminalRegistry"
+import { isDetachedPidAlive } from "../../core/tools/parseDetachedPid"
 import { ShellIntegrationManager } from "./ShellIntegrationManager"
 import { ExecaTerminalProcess } from "./ExecaTerminalProcess"
 import { appendBoundedBuffer } from "./BaseTerminalProcess"
@@ -165,11 +166,37 @@ export class Terminal extends BaseTerminal {
 		process.once("completed", (output) => {
 			callbacks.onCompleted(output, process)
 			// kilocode_change start
-			// Completion is independent from `continue`: a background command can
-			// detach first and finish much later, including when VS Code omits the
-			// shell-end event. Register retention only on this real output/stream
-			// completion boundary, never when the foreground tool wait is released.
-			TerminalRegistry.notifyTerminalProcessCompleted(this, process)
+			// Fork-and-exit parents often fire an empty completed (or a leftover
+			// screen fallback) before they print pid=. Pruning here drops the
+			// process from getActiveCommands, so the rail never sees the daemon.
+			// Keep this in lockstep with ExecuteCommandTool.screenFallbackOnly:
+			// leftover / fresh-prompt / start-marker-missing text is not real
+			// command output and must not prune before the 5s pid= grace.
+			const emptyCompleted =
+				!(typeof output === "string" && output.trim().length > 0) ||
+				output.includes("terminal screen content used to recover") ||
+				output.includes("terminal screen content used as fallback") ||
+				output.includes("raw terminal output preserved") ||
+				output.includes("stream produced no data") ||
+				output.includes("stream carried no data") ||
+				output.includes("stream carried only the command echo") ||
+				output.includes("fresh shell prompt") ||
+				output.includes("start marker missing")
+			if (emptyCompleted) {
+				setTimeout(() => {
+					if (this.process !== process) {
+						return
+					}
+					if (isDetachedPidAlive(process.getFullOutput())) {
+						return
+					}
+					TerminalRegistry.notifyTerminalProcessCompleted(this, process)
+				}, 5000)
+				return
+			}
+			if (!isDetachedPidAlive(process.getFullOutput())) {
+				TerminalRegistry.notifyTerminalProcessCompleted(this, process)
+			}
 			// kilocode_change end
 		})
 		process.once("shell_execution_started", (pid) => callbacks.onShellExecutionStarted(pid, process))
