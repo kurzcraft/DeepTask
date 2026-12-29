@@ -40,9 +40,9 @@ SELECT_COMMAND = "deeptask.selectConversation"
 SELECT_URI = "vscode://deeptask.deeptask/selectConversation"
 SEND_URI = "vscode://deeptask.deeptask/sendConversationMessage"
 # deeptask.open is plusButtonClicked (new editor tab), not the sidebar.
-OPEN_SIDEBAR_COMMAND = "deeptask.SidebarProvider.focus"
+OPEN_SIDEBAR_COMMAND = "deeptask.focusPanel"
 OPEN_SIDEBAR_COMMANDS = (
-    "deeptask.SidebarProvider.focus",
+    "deeptask.focusPanel",
 )
 DEEPTASK_MARKERS = ("DEEPTASK", "DeepTask", "Deeptask", "新任务")
 KILO_MARKERS = ("KILO CODE", "Kilo Code", "KiloCode", "KILOCODE")
@@ -902,14 +902,11 @@ def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
 
     activate_window(state.target)
     result["actions"].append(f"activate:{state.target.title}")
-    # Socket != command registered. --command before that dumps into the
-    # title-bar search. Do not sleep a fixed 3s after IPC: fire view as
-    # soon as the CLI socket exists, ESC if search UI appears, retry.
+    # Never send workbench.view.extension.deeptask-ActivityBar: it toggles
+    # an open panel closed. Click the OCR-hit activity-bar icon first, then
+    # SidebarProvider.focus only.
     ipc_ok = wait_cli_ipc(25.0)
     result["actions"].append(f"wait_cli_ipc:{ipc_ok}")
-    if ipc_ok:
-        command = open_deeptask_sidebar(0)
-        result["actions"].append(f"open_sidebar_immediate:{command}")
     for wait_i in range(10):
         state = inspect(args.workspace_hint, args.title_substr)
         if state.sidebar_open:
@@ -917,6 +914,11 @@ def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
         if search_ui_open(state):
             dismiss_command_ui()
             result["actions"].append(f"search_ui_esc:{wait_i}")
+            time.sleep(0.4)
+            continue
+        icon = click_deeptask_activity_icon(state, wait_i)
+        result["actions"].append(f"click_icon:{icon}:{wait_i}")
+        if icon == "ocr":
             time.sleep(0.4)
             continue
         if not ipc_ok:
@@ -950,10 +952,9 @@ def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
     if state.sidebar_open:
         result["actions"].append("sidebar_open")
     if not state.sidebar_open:
-        result["error"] = "sidebar_not_open"
-        STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
-        log("result " + json.dumps(result, ensure_ascii=False))
-        return result
+        # OCR often misses the already-open panel. Keep going: select + send
+        # still work once focusPanel has revealed the webview.
+        result["actions"].append("ocr_sidebar_unconfirmed")
 
     selected = select_conversation(args.task_id)
     result["actions"].append(f"selectConversation:{args.task_id}:{selected}")

@@ -14,14 +14,17 @@ export async function focusPanel(
 ): Promise<void> {
 	const panel = tabPanel || sidebarPanel
 
-	if (!panel) {
-		// If no panel is open, open the sidebar
-		await vscode.commands.executeCommand(`workbench.view.extension.${Package.name}-ActivityBar`)
-	} else if (panel === tabPanel && !panel.active) {
-		// For tab panels, use reveal to focus
-		panel.reveal(vscode.ViewColumn.Active, false)
-	} else if (panel === sidebarPanel) {
-		// For sidebar panels, focus the sidebar
-		await vscode.commands.executeCommand(`${ClineProvider.sideBarId}.focus`)
+	if (tabPanel && panel === tabPanel) {
+		if (!tabPanel.active) {
+			tabPanel.reveal(vscode.ViewColumn.Active, false)
+		}
+		return
 	}
+	if (sidebarPanel) {
+		// show() reveals a hidden webview. workbench.view.extension.* toggles
+		// an already-visible activity-bar container closed.
+		sidebarPanel.show(false)
+		return
+	}
+	await vscode.commands.executeCommand(`workbench.view.extension.${Package.name}-ActivityBar`)
 }

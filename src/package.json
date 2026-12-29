@@ -272,6 +272,11 @@
 				"category": "%configuration.title%"
 			},
 			{
+				"command": "deeptask.focusPanel",
+				"title": "Focus DeepTask Panel",
+				"category": "%configuration.title%"
+			},
+			{
 				"command": "deeptask.focusChatInput",
 				"title": "%command.focusInput.title%",
 				"category": "%configuration.title%"
