@@ -22,6 +22,13 @@ CACHE = Path.home() / ".cache" / "deeptask-self-wake"
 PID_FILE = CACHE / "daemon.pid"
 LOG_FILE = CACHE / "daemon.log"
 STATE_FILE = CACHE / "last_state.json"
+
+
+def pid_path(task_id: str = "") -> Path:
+    tid = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in (task_id or "").strip())
+    if tid:
+        return CACHE / f"daemon-{tid}.pid"
+    return PID_FILE
 SHOT_DIR = CACHE / "shots"
 DEFAULT_MESSAGE = "你已被自动程序激活"
 DEFAULT_TASK_ID = os.environ.get("DEEPTASK_WAKE_TASK_ID", "")
@@ -208,11 +215,12 @@ def require_task_id(args: argparse.Namespace) -> str:
     return tid
 
 
-def read_pid() -> int | None:
-    if not PID_FILE.exists():
+def read_pid(task_id: str = "") -> int | None:
+    path = pid_path(task_id)
+    if not path.exists():
         return None
     try:
-        pid = int(PID_FILE.read_text().strip())
+        pid = int(path.read_text().strip())
     except ValueError:
         return None
     if pid <= 1:
@@ -224,12 +232,15 @@ def read_pid() -> int | None:
     raw = read_cmdline(pid)
     if raw and "self_wake.py" not in raw:
         return None
+    bound = cmdline_task_id(raw)
+    if task_id and bound and bound != task_id:
+        return None
     return pid
 
 
-def write_pid(pid: int) -> None:
+def write_pid(pid: int, task_id: str = "") -> None:
     ensure_dirs()
-    PID_FILE.write_text(str(pid) + "\n")
+    pid_path(task_id).write_text(str(pid) + "\n")
 
 
 def list_codium_windows() -> list[WindowInfo]:
@@ -1016,9 +1027,13 @@ def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
     return result
 
 
-def cmd_status() -> int:
-    pid = read_pid()
+def cmd_status(args: argparse.Namespace | None = None) -> int:
+    tid = ""
+    if args is not None:
+        tid = (getattr(args, "task_id", None) or "").strip()
+    pid = read_pid(tid)
     print(f"pid={pid or 'none'}")
+    print(f"pid_file={pid_path(tid)}")
     print(f"log={LOG_FILE}")
     print(f"state={STATE_FILE}")
     if STATE_FILE.exists():
@@ -1026,12 +1041,16 @@ def cmd_status() -> int:
     return 0 if pid else 1
 
 
-def cmd_stop() -> int:
-    pid = read_pid()
+def cmd_stop(args: argparse.Namespace | None = None) -> int:
+    tid = ""
+    if args is not None:
+        tid = (getattr(args, "task_id", None) or "").strip()
+    path = pid_path(tid)
+    pid = read_pid(tid)
     if not pid:
         print("not running")
-        if PID_FILE.exists():
-            PID_FILE.unlink()
+        if path.exists():
+            path.unlink()
         return 0
     os.kill(pid, signal.SIGTERM)
     for _ in range(20):
@@ -1042,9 +1061,9 @@ def cmd_stop() -> int:
             break
     else:
         os.kill(pid, signal.SIGKILL)
-    if PID_FILE.exists():
-        PID_FILE.unlink()
-    log(f"stopped pid={pid}")
+    if path.exists():
+        path.unlink()
+    log(f"stopped pid={pid} task-id={tid or '-'}")
     print(f"stopped {pid}")
     return 0
 
@@ -1054,17 +1073,17 @@ def cmd_start(args: argparse.Namespace) -> int:
     if not tid:
         return 2
     args.task_id = tid
-    existing = read_pid()
+    existing = read_pid(tid)
     if existing:
         bound = cmdline_task_id(read_cmdline(existing))
         if bound == tid:
             print(f"already running pid={existing} task-id={bound}")
             return 0
         print(
-            f"refuse_steal_bind pid={existing} bound={bound or 'unknown'} requested={tid}",
+            f"stale_pid_file pid={existing} bound={bound or 'unknown'} requested={tid}",
             file=sys.stderr,
         )
-        return 2
+        pid_path(tid).unlink(missing_ok=True)
     ensure_dirs()
     cmd = [
         sys.executable,
@@ -1096,14 +1115,14 @@ def cmd_start(args: argparse.Namespace) -> int:
         env=display_env(),
         cwd=str(Path(__file__).resolve().parent),
     )
-    write_pid(proc.pid)
-    log(f"started pid={proc.pid} in={args.delay}s every={args.every or 0}")
+    write_pid(proc.pid, tid)
+    log(f"started pid={proc.pid} task-id={tid} in={args.delay}s every={args.every or 0}")
     print(f"started pid={proc.pid} delay={args.delay}s log={LOG_FILE}")
     return 0
 
 
 def cmd_daemon(args: argparse.Namespace) -> int:
-    write_pid(os.getpid())
+    write_pid(os.getpid(), getattr(args, "task_id", "") or "")
     trigger = getattr(args, "on", TRIGGER_ALL_CLOSED) or TRIGGER_ALL_CLOSED
     log(
         f"daemon begin trigger={trigger} delay={args.delay} every={args.every or 0} "
@@ -1130,8 +1149,9 @@ def cmd_daemon(args: argparse.Namespace) -> int:
             log(f"sleep every {args.every}")
             time.sleep(args.every)
     finally:
-        if read_pid() == os.getpid() and PID_FILE.exists():
-            PID_FILE.unlink()
+        tid = getattr(args, "task_id", "") or ""
+        if read_pid(tid) == os.getpid() and pid_path(tid).exists():
+            pid_path(tid).unlink()
         log("daemon exit")
     return 0
 
@@ -1170,9 +1190,9 @@ def main() -> int:
     if args.cmd == "start":
         return cmd_start(args)
     if args.cmd == "stop":
-        return cmd_stop()
+        return cmd_stop(args)
     if args.cmd == "status":
-        return cmd_status()
+        return cmd_status(args)
     if args.cmd == "once":
         if not require_task_id(args):
             return 2
