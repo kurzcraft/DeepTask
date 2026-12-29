@@ -87,11 +87,11 @@ AT-SPI 只能看到 VSCodium 外框，进不了 Electron webview。OCR「输入�
 |------|--------|--------|
 | VSCodium 进程/窗口 | 跳过启动 | `codium --reuse-window <workspace>` |
 | 欢迎页 | 否 | 点「最近」里的工作区，或 reuse-window 打开 |
-| DeepTask 侧栏 | 跳过；Kilo 侧栏不算 | `codium --command workbench.view.extension.deeptask-ActivityBar`；失败再点活动栏图标 |
+| DeepTask 侧栏 | 跳过；Kilo 侧栏不算 | `codium --command deeptask.focusPanel`（`WebviewView.show`，不 toggle）；失败再点活动栏图标 |
 | 目标对话已聚焦 | 跳过点轨 | 侧栏开后再 `deeptask.selectConversation` |
 | 发送 | 侧栏 webview 已挂 | 聚焦 `#deeptask-chat-input` 后粘贴 + Return |
 
-禁止：侧栏已开再点 Activity Bar（会关掉侧栏）；已在本对话再点另一条；欢迎页当主窗。
+禁止：`workbench.view.extension.deeptask-ActivityBar`（已开则关掉侧栏）；侧栏已开再点 Activity Bar；已在本对话再点另一条；欢迎页当主窗。
 
 窗口选择：标题含工作区提示（`--workspace-hint`），排除「欢迎」。
 
@@ -113,7 +113,7 @@ OCR 判定侧栏：DeepTask 标记，或「输入消息 / 添加上下文 / Deep
 
 ## 启停
 
-- `start --on all-windows-closed --task-id <id>`：关窗触发，写 pid
+- `start --on all-windows-closed --task-id <id>`：关窗触发，写 `daemon-<task-id>.pid`（不抢 sibling 的全局 pid）
 - `start --on timer --in 60`：后台 sleep 60s 后发一次
 - `stop`：SIGTERM pid，清 pid 文件
 - `once`：立即跑一轮，不挂后台（不关窗也发，仅调试）
