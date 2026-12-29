@@ -24,9 +24,9 @@ python3 ~/.deeptask/skills/deeptask-self-wake/scripts/self_wake.py start \
 ```
 
 pid 是 `~/.cache/deeptask-self-wake/daemon-<task-id>.pid`。
-`all-windows-closed` **全机只能有一个所有者**：已有 sibling 关窗守护时，
-`start --on all-windows-closed` 必须 `refuse_steal_close_owner`，禁止再挂
-第二个关窗守护把别人的对话切过来。`once` / `timer` 不受此限。
+关窗的就是**当前这条对话自己**：每个对话挂自己的 `all-windows-closed`，
+只 `selectConversation` 自己的 `--task-id` 再发激活词。禁止把发送让给
+sibling，也禁止用「全机一个所有者」挡住本对话挂守护。
 `status` / `stop` 也要带同一个 `--task-id`。
 
 ## 唯一开栏路径（已实测）
@@ -55,7 +55,7 @@ pid 是 `~/.cache/deeptask-self-wake/daemon-<task-id>.pid`。
 - 改输入法引擎（`fcitx-remote -s` / `ibus engine`）
 - CDP / Playwright 操作 webview
 - OCR 空结果就判定失败并 abort（OCR 经常漏检已开侧栏；继续 select + send）
-- 第二个 `all-windows-closed` 守护（关窗后会把别人的对话切到自己的 `--task-id`）
+- 把关窗发送让给 sibling / `refuse_steal_close_owner`（本对话关窗就收不到激活词）
 
 ## 关窗冷启动硬门
 

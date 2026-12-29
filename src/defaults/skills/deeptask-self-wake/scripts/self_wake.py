@@ -276,40 +276,6 @@ def vscodium_is_open() -> bool:
     return codium_running() or bool(list_codium_windows())
 
 
-def iter_self_wake_pids() -> list[int]:
-    proc = run(["pgrep", "-u", str(os.getuid()), "-f", "self_wake.py"])
-    out: list[int] = []
-    for line in proc.stdout.splitlines():
-        line = line.strip()
-        if not line.isdigit():
-            continue
-        pid = int(line)
-        if pid <= 1 or pid == os.getpid():
-            continue
-        raw = read_cmdline(pid)
-        if "self_wake.py" not in raw:
-            continue
-        out.append(pid)
-    return out
-
-
-def other_close_owner(my_tid: str, my_pid: int | None = None) -> tuple[int, str] | None:
-    """Another all-windows-closed daemon bound to a different conversation."""
-    for pid in iter_self_wake_pids():
-        if my_pid and pid == my_pid:
-            continue
-        raw = read_cmdline(pid)
-        if "all-windows-closed" not in raw:
-            continue
-        if " daemon " not in f" {raw} " and not raw.endswith(" daemon") and " daemon --" not in raw:
-            if "self_wake.py daemon" not in raw:
-                continue
-        bound = cmdline_task_id(raw)
-        if bound and bound != my_tid:
-            return pid, bound
-    return None
-
-
 def wait_until_all_vscodium_closed(poll_s: float = 1.0, stable_s: float = 2.0) -> None:
     """Block until every VSCodium window/process is gone, then debounce."""
     last_log = 0.0
@@ -1107,14 +1073,6 @@ def cmd_start(args: argparse.Namespace) -> int:
     if not tid:
         return 2
     args.task_id = tid
-    if getattr(args, "on", "") == TRIGGER_ALL_CLOSED:
-        other = other_close_owner(tid)
-        if other:
-            print(
-                f"refuse_steal_close_owner pid={other[0]} bound={other[1]} requested={tid}",
-                file=sys.stderr,
-            )
-            return 2
     existing = read_pid(tid)
     if existing:
         bound = cmdline_task_id(read_cmdline(existing))
@@ -1174,14 +1132,6 @@ def cmd_daemon(args: argparse.Namespace) -> int:
         while True:
             if trigger == TRIGGER_ALL_CLOSED:
                 wait_until_all_vscodium_closed(stable_s=float(args.delay or 2))
-                other = other_close_owner(str(args.task_id or ""), os.getpid())
-                if other:
-                    log(
-                        f"skip_close_owned_by pid={other[0]} task-id={other[1]}"
-                    )
-                    cooldown = args.every or 5
-                    time.sleep(cooldown)
-                    continue
             elif args.delay > 0:
                 log(f"sleep {args.delay}")
                 time.sleep(args.delay)
