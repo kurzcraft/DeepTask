@@ -63,37 +63,6 @@ function hasLiveWebviewAsk(task: { getPendingWebviewAskTs?: () => number | undef
 	return typeof task?.getPendingWebviewAskTs === "function" && task.getPendingWebviewAskTs() !== undefined
 }
 
-type WakeTask = {
-	isActivelyRunningTaskLoop?: () => boolean
-	getPendingWebviewAskTs?: () => number | undefined
-	continueTaskFromUserMessage?: (text: string) => Promise<void>
-	handleWebviewAskResponse?: (response: string, text: string) => Promise<void>
-}
-
-function isBusyWakeTask(task: WakeTask | undefined): boolean {
-	if (hasLiveWebviewAsk(task)) {
-		return false
-	}
-	return typeof task?.isActivelyRunningTaskLoop === "function" && task.isActivelyRunningTaskLoop()
-}
-
-async function waitForIdleWakeTask(
-	getTask: () => WakeTask | undefined,
-	timeoutMs: number,
-	outputChannel?: { appendLine: (value: string) => void },
-): Promise<boolean> {
-	const deadline = Date.now() + timeoutMs
-	const pollMs = Math.min(Math.max(timeoutMs, 1), 50)
-	while (Date.now() <= deadline) {
-		if (!isBusyWakeTask(getTask())) {
-			return true
-		}
-		await new Promise((resolve) => setTimeout(resolve, pollMs))
-	}
-	outputChannel?.appendLine("send payload: task still busy, skip inject")
-	return false
-}
-
 export function isEmptySiblingConversation(target: { sessionId?: string; title?: string } | undefined): boolean {
 	if (!target) {
 		return false
@@ -108,7 +77,6 @@ export async function sendParallelConversationMessage(
 	provider: ClineProvider,
 	conversationId: string,
 	text: string,
-	options?: { requireIdle?: boolean },
 ): Promise<void> {
 	const trimmed = text.trim()
 	if (!trimmed) {
@@ -123,9 +91,6 @@ export async function sendParallelConversationMessage(
 	}
 	const sessionId = target?.sessionId || conversationId
 	const stacked = typeof provider.getTaskFromStack === "function" ? provider.getTaskFromStack(sessionId) : undefined
-	if (options?.requireIdle && isBusyWakeTask(stacked as WakeTask | undefined)) {
-		throw new Error("Refusing to inject into an in-progress request")
-	}
 	if (hasLiveWebviewAsk(stacked) && typeof stacked?.handleWebviewAskResponse === "function") {
 		// Only a live waiter (getPendingWebviewAskTs) can consume this. A leftover
 		// unanswered row in clineMessages is history, not a waiter.
@@ -144,9 +109,6 @@ export async function sendParallelConversationMessage(
 		: undefined
 	const restoredId = selected?.sessionId || sessionId
 	const restored = typeof provider.getTaskFromStack === "function" ? provider.getTaskFromStack(restoredId) : undefined
-	if (options?.requireIdle && isBusyWakeTask(restored as WakeTask | undefined)) {
-		throw new Error("Refusing to inject into an in-progress request")
-	}
 	if (hasLiveWebviewAsk(restored) && typeof restored?.handleWebviewAskResponse === "function") {
 		restored.handleWebviewAskResponse("messageResponse", trimmed)
 		return
@@ -278,7 +240,7 @@ export async function sendPayloadAndAck(
 	payload: SendPayload,
 	outputChannel?: { appendLine: (value: string) => void },
 ): Promise<void> {
-	await sendParallelConversationMessage(provider, id, text, { requireIdle: true })
+	await sendParallelConversationMessage(provider, id, text)
 	await writeSendPayloadAck({ ...payload, id: payload.id || id }, outputChannel)
 }
 
@@ -329,22 +291,8 @@ export async function consumeWakePayloadAfterSidebarReady(
 	const target =
 		(await provider.parallelManager?.getConversation(stripCvPrefix(peekId))) ??
 		provider.parallelManager?.conversationForSession(stripCvPrefix(peekId))
-	if (!isEmptySiblingConversation(target)) {
-		const sessionId = target?.sessionId || stripCvPrefix(peekId)
-		if (target?.sessionId && typeof provider.showTaskWithId === "function") {
-			await provider.showTaskWithId(target.sessionId)
-		}
-		const idle = await waitForIdleWakeTask(
-			() =>
-				(typeof provider.getTaskFromStack === "function"
-					? (provider.getTaskFromStack(sessionId) as WakeTask | undefined)
-					: undefined) ?? (provider.getCurrentTask?.() as WakeTask | undefined),
-			timeoutMs,
-			outputChannel,
-		)
-		if (!idle) {
-			return false
-		}
+	if (!isEmptySiblingConversation(target) && target?.sessionId && typeof provider.showTaskWithId === "function") {
+		await provider.showTaskWithId(target.sessionId)
 	}
 	const payload = peeked
 	const id = payload.id?.trim() ?? ""

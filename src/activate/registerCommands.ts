@@ -22,15 +22,53 @@ import { generateTerminalCommand } from "../utils/terminalCommandGenerator" // k
 import { AgentManagerProvider } from "../core/kilocode/agent-manager/AgentManagerProvider" // kilocode_change
 import { resolveRailFolderPath } from "./resolveRailFolder" // kilocode_change: live left-rail folder click
 import {
+	consumeDefaultSendPayload,
 	readSendPayload,
 	resolveProviderForConversation,
 	selectParallelConversation,
+	selectSendPayloadForAck,
 	sendParallelConversationMessage,
+	sendPayloadAndAck,
 } from "./selectParallelConversation" // kilocode_change: empty sibling start page
+
+function looksLikeConversationId(value: string): boolean {
+	const raw = value.trim()
+	if (!raw || raw.includes("\n") || raw.length > 80) {
+		return false
+	}
+	if (raw.startsWith("cv:")) {
+		return true
+	}
+	return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw)
+}
+
+async function conversationIdFromArgOrClipboard(conversationId?: string): Promise<string> {
+	const fromArg = typeof conversationId === "string" ? conversationId.trim() : ""
+	if (looksLikeConversationId(fromArg)) {
+		return fromArg
+	}
+	const fromClipboard = (await vscode.env.clipboard.readText()).trim()
+	return looksLikeConversationId(fromClipboard) ? fromClipboard : ""
+}
 
 /**
  * Helper to get the visible ClineProvider instance or log if not found.
  */
+async function waitForVisibleSidebarProvider(
+	outputChannel: vscode.OutputChannel,
+	timeoutMs = 8000,
+): Promise<ClineProvider | undefined> {
+	const started = Date.now()
+	while (Date.now() - started < timeoutMs) {
+		const visibleProvider = ClineProvider.getVisibleInstance()
+		if (visibleProvider) {
+			return visibleProvider
+		}
+		await delay(50)
+	}
+	return getVisibleProviderOrLog(outputChannel)
+}
+
 export function getVisibleProviderOrLog(outputChannel: vscode.OutputChannel): ClineProvider | undefined {
 	const visibleProvider = ClineProvider.getVisibleInstance()
 	if (!visibleProvider) {
@@ -280,18 +318,16 @@ const getCommandsMap = ({ context, outputChannel }: RegisterCommandOptions): Rec
 	},
 	selectConversation: async (conversationId?: string) => {
 		try {
-			const raw = typeof conversationId === "string" ? conversationId.trim() : ""
+			const raw = await conversationIdFromArgOrClipboard(conversationId)
 			if (!raw) {
 				outputChannel.appendLine("selectConversation requires a conversation or task id")
 				return
 			}
 			await vscode.commands.executeCommand(`${ClineProvider.sideBarId}.focus`)
-			await delay(100)
-			let visibleProvider = getVisibleProviderOrLog(outputChannel)
+			const visibleProvider = await waitForVisibleSidebarProvider(outputChannel)
 			if (!visibleProvider) {
-				const tabProvider = await openClineInNewTab({ context, outputChannel })
-				await delay(100)
-				visibleProvider = tabProvider
+				outputChannel.appendLine("selectConversation: sidebar webview not visible")
+				return
 			}
 			const provider = (await resolveProviderForConversation(raw, visibleProvider)) ?? visibleProvider
 			if (!provider) {
@@ -308,32 +344,50 @@ const getCommandsMap = ({ context, outputChannel }: RegisterCommandOptions): Rec
 		}
 	},
 	sendConversationMessage: async (conversationId?: string, textOrPath?: string) => {
+		let ackPayload: Awaited<ReturnType<typeof readSendPayload>> | undefined
 		try {
-			const raw = typeof conversationId === "string" ? conversationId.trim() : ""
+			const argId = typeof conversationId === "string" ? conversationId.trim() : ""
+			const argPayload = await readSendPayload(typeof textOrPath === "string" ? textOrPath : "")
+			const firstAsPayload = looksLikeConversationId(argId) ? { text: "" } : await readSendPayload(argId)
+			await vscode.commands.executeCommand(`${ClineProvider.sideBarId}.focus`)
+			const visibleProvider = await waitForVisibleSidebarProvider(outputChannel, 8000)
+			if (!visibleProvider) {
+				outputChannel.appendLine("sendConversationMessage: sidebar webview not visible; leave payload file")
+				return
+			}
+			const filePayload = await consumeDefaultSendPayload()
+			const raw =
+				argPayload.id ||
+				firstAsPayload.id ||
+				(looksLikeConversationId(argId) ? argId : "") ||
+				filePayload.id ||
+				""
+			const text = argPayload.text || firstAsPayload.text || filePayload.text || ""
+			ackPayload = selectSendPayloadForAck(argPayload, firstAsPayload, filePayload)
 			if (!raw) {
 				outputChannel.appendLine("sendConversationMessage requires a conversation or task id")
 				return
 			}
-			const payload = await readSendPayload(typeof textOrPath === "string" ? textOrPath : "")
-			if (!payload) {
+			if (!text.trim()) {
 				outputChannel.appendLine("sendConversationMessage requires a message or file path")
 				return
-			}
-			await vscode.commands.executeCommand(`${ClineProvider.sideBarId}.focus`)
-			await delay(100)
-			let visibleProvider = getVisibleProviderOrLog(outputChannel)
-			if (!visibleProvider) {
-				const tabProvider = await openClineInNewTab({ context, outputChannel })
-				await delay(100)
-				visibleProvider = tabProvider
 			}
 			const provider = (await resolveProviderForConversation(raw, visibleProvider)) ?? visibleProvider
 			if (!provider) {
 				return
 			}
-			await sendParallelConversationMessage(provider, raw, payload)
+			if (ackPayload?.token) {
+				await sendPayloadAndAck(provider, raw, text, ackPayload, outputChannel)
+			} else {
+				await sendParallelConversationMessage(provider, raw, text)
+			}
 		} catch (error) {
 			outputChannel.appendLine(`Error in sendConversationMessage: ${error}`)
+			if (ackPayload?.token) {
+				outputChannel.appendLine(
+					`sendConversationMessage: payload token=${ackPayload.token} not acked after failure`,
+				)
+			}
 		}
 	},
 	newConversation: async (folderHint?: string) => {
@@ -376,8 +430,15 @@ const getCommandsMap = ({ context, outputChannel }: RegisterCommandOptions): Rec
 				type: "action",
 				action: "focusChatInput",
 			})
+			const created = visibleProvider.pendingNewConversation
+			if (!created?.id) {
+				outputChannel.appendLine("newConversation: created sibling but pending id is missing")
+				return
+			}
+			return { id: created.id, folderPath: created.folderPath, workspacePath: created.workspacePath }
 		} catch (error) {
 			outputChannel.appendLine(`Error in newConversation: ${error}`)
+			return
 		}
 	},
 	generateTerminalCommand: async () => await generateTerminalCommand({ outputChannel, context }), // kilocode_change
@@ -465,8 +526,8 @@ export const openClineInNewTab = async ({ context, outputChannel }: Omit<Registe
 	setPanel(newPanel, "tab")
 
 	newPanel.iconPath = {
-		light: vscode.Uri.joinPath(context.extensionUri, "assets", "icons", "kilo.png"),
-		dark: vscode.Uri.joinPath(context.extensionUri, "assets", "icons", "kilo-dark.png"),
+		light: vscode.Uri.joinPath(context.extensionUri, "assets", "icons", "deeptask.png"),
+		dark: vscode.Uri.joinPath(context.extensionUri, "assets", "icons", "deeptask-dark.png"),
 	}
 
 	await tabProvider.resolveWebviewView(newPanel)

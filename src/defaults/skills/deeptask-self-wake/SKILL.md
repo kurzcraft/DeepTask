@@ -46,7 +46,7 @@ python3 /path/to/deeptask-self-wake/scripts/self_wake.py start \
 冷启动（无工作区窗）只写 `send-payload.json`，一次无路径 `--reuse-window`，然后等扩展
 `activate` 消费 payload 并写 token ack（上限 8s）。禁止 OCR `inspect()` 等侧栏，也禁止 URI
 抢发——热窗 URI 会把激活打进仍开着的对话，daemon 记成功后退出，关窗就不会再自动开窗。
-已有工作区窗时直接 `skip_warm_no_uri`，不写 payload、不发 URI。扩展成功完成目标对话发送后写入同 token ack。
+已有工作区窗时先等到关完，再写 payload 并冷启动；等待期间不写 payload、不发 URI。扩展成功完成目标对话发送后写入同 token ack。
 若日志或状态为 `send_unconfirmed`、`payload_unconfirmed`、无 ack、目标 ID 不匹配，结果就是失败；
 不得报告成功，也不得无条件重复发送。先检查日志、状态和目标对话，再决定是否重试。
 

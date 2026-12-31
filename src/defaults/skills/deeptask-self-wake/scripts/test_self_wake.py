@@ -60,7 +60,23 @@ class WindowTriggerTests(unittest.TestCase):
         self.assertIn("launch_codium", result["actions"])
         self.assertTrue(result["ok"])
 
-    def test_warm_window_skips_uri_and_does_not_send(self):
+    def test_wait_until_workspace_windows_closed_blocks_until_empty(self):
+        remaining = {"n": 2}
+
+        def fake_windows():
+            if remaining["n"] > 0:
+                remaining["n"] -= 1
+                return [object()]
+            return []
+
+        with patch.object(
+            self_wake, "list_workspace_windows", side_effect=fake_windows
+        ), patch.object(self_wake.time, "sleep") as sleep:
+            self_wake.wait_until_workspace_windows_closed()
+        self.assertEqual(remaining["n"], 0)
+        self.assertGreaterEqual(sleep.call_count, 2)
+
+    def test_warm_window_waits_for_close_then_cold_starts(self):
         args = Namespace(
             task_id="test-task",
             message="wake",
@@ -69,26 +85,37 @@ class WindowTriggerTests(unittest.TestCase):
             title_substr="",
             on=self_wake.TRIGGER_TIMER,
         )
-        payload = MagicMock()
-        payload.exists.return_value = True
+        wrote_during_wait = []
+
+        def fake_wait():
+            wrote_during_wait.append(write_payload.called)
+
         with patch.object(
-            self_wake, "write_send_payload", return_value=(payload, "tok")
+            self_wake, "write_send_payload", return_value=(Path("/tmp/payload"), "tok")
         ) as write_payload, patch.object(
             self_wake, "list_workspace_windows", return_value=[object()]
-        ), patch.object(self_wake, "launch_codium") as launch, patch.object(
+        ), patch.object(
+            self_wake, "wait_until_workspace_windows_closed", side_effect=fake_wait
+        ) as wait_close, patch.object(self_wake, "launch_codium") as launch, patch.object(
             self_wake, "inspect"
         ) as inspect, patch.object(self_wake, "nudge_send_command") as nudge, patch.object(
-            self_wake, "wait_payload_ack"
+            self_wake, "wait_payload_ack", return_value=True
         ) as ack:
             result = self_wake._ensure_and_send(args)
-        write_payload.assert_not_called()
-        launch.assert_not_called()
+        wait_close.assert_called_once()
+        self.assertEqual(wrote_during_wait, [False])
+        write_payload.assert_called_once()
+        launch.assert_called_once_with("/tmp/workspace")
         inspect.assert_not_called()
         nudge.assert_not_called()
-        ack.assert_not_called()
-        self.assertIn("codium_already_running", result["skipped"])
-        self.assertEqual(result["error"], "skip_warm_no_uri")
-        self.assertFalse(result["ok"])
+        ack.assert_called_once()
+        self.assertEqual(ack.call_args.args[1], 8.0)
+        self.assertIn("wait_until_workspace_windows_closed", result["actions"])
+        self.assertIn("write_send_payload", result["actions"])
+        self.assertIn("launch_codium", result["actions"])
+        self.assertNotIn("codium_already_running", result["skipped"])
+        self.assertNotEqual(result.get("error"), "skip_warm_no_uri")
+        self.assertTrue(result["ok"])
 
 
 class OpenWindowServiceTests(unittest.TestCase):

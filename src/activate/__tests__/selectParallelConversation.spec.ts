@@ -200,7 +200,7 @@ describe("selectParallelConversation", () => {
 		expect(webviewMessageHandler).not.toHaveBeenCalled()
 		expect(provider.postMessageToWebview).not.toHaveBeenCalled()
 	})
-	it("refuses to inject a wake payload into an in-progress request", async () => {
+	it("host-sends a running task without waiting for pause", async () => {
 		const continueTaskFromUserMessage = vi.fn().mockResolvedValue(undefined)
 		const provider = {
 			parallelManager: {
@@ -220,12 +220,10 @@ describe("selectParallelConversation", () => {
 			postMessageToWebview: vi.fn(),
 		} as unknown as ClineProvider
 
-		await expect(
-			sendParallelConversationMessage(provider, "cv-live", "wake", { requireIdle: true }),
-		).rejects.toThrow("in-progress request")
-		expect(continueTaskFromUserMessage).not.toHaveBeenCalled()
+		await sendParallelConversationMessage(provider, "cv-live", "wake")
+		expect(continueTaskFromUserMessage).toHaveBeenCalledWith("wake")
 	})
-	it("host-sends a paused live ask even when requireIdle is set", async () => {
+	it("host-sends a paused live ask via messageResponse", async () => {
 		const handleWebviewAskResponse = vi.fn()
 		const continueTaskFromUserMessage = vi.fn().mockResolvedValue(undefined)
 		const provider = {
@@ -247,7 +245,7 @@ describe("selectParallelConversation", () => {
 			postMessageToWebview: vi.fn(),
 		} as unknown as ClineProvider
 
-		await sendParallelConversationMessage(provider, "cv-live", "wake", { requireIdle: true })
+		await sendParallelConversationMessage(provider, "cv-live", "wake")
 		expect(handleWebviewAskResponse).toHaveBeenCalledWith("messageResponse", "wake")
 		expect(continueTaskFromUserMessage).not.toHaveBeenCalled()
 	})
@@ -418,7 +416,7 @@ describe("consumeWakePayloadAfterSidebarReady", () => {
 		})
 		expect(unlink).toHaveBeenCalled()
 	})
-	it("leaves the payload file when the stacked task is still running", async () => {
+	it("sends into a running stacked task without waiting for pause", async () => {
 		const continueTaskFromUserMessage = vi.fn().mockResolvedValue(undefined)
 		const provider = {
 			isViewVisible: true,
@@ -441,10 +439,15 @@ describe("consumeWakePayloadAfterSidebarReady", () => {
 		getVisibleInstance.mockReturnValue(provider)
 		getActiveInstances.mockReturnValue([provider])
 		readFile.mockResolvedValue(JSON.stringify({ id: "cv-live", text: "wake", token: "busy-token" }))
-		await expect(consumeWakePayloadAfterSidebarReady({ appendLine: vi.fn() }, 80, provider)).resolves.toBe(false)
-		expect(continueTaskFromUserMessage).not.toHaveBeenCalled()
-		expect(unlink).not.toHaveBeenCalled()
-		expect(writeFile).not.toHaveBeenCalled()
+		unlink.mockResolvedValue(undefined)
+		mkdir.mockResolvedValue(undefined)
+		writeFile.mockResolvedValue(undefined)
+		rename.mockResolvedValue(undefined)
+		await expect(consumeWakePayloadAfterSidebarReady({ appendLine: vi.fn() }, 80, provider)).resolves.toBe(true)
+		expect(provider.showTaskWithId).toHaveBeenCalledWith("task-live")
+		expect(continueTaskFromUserMessage).toHaveBeenCalledWith("wake")
+		expect(unlink).toHaveBeenCalled()
+		expect(writeFile).toHaveBeenCalled()
 	})
 
 	it("selects the runner file payload token when URI arguments have no token", () => {
