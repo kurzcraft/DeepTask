@@ -19,6 +19,7 @@ description: |-
   用于识别正确窗口/对话。无法确认目标身份时停止，不向可能错误的对话发送内容。
 - 每次只保留当前目标的一份 daemon。启动前用 `status --task-id <id>` 检查；结束或切换目标时，
   用同一 ID 执行 `stop`。不要用不带 ID 的状态或停止命令。
+- 激活消息必须追加进**本对话**。关窗重启后 rail 行可能暂时没有 `sessionId`，但只要还有标题就不是空 sibling。扩展不得把该 ID 当成 `newTask`：那会把激活句写成首提示并改掉任务标题。`file=` 是 payload 路径，不是聊天正文。
 
 ## 开窗进插件发提示词（独立后台服务）
 
@@ -36,14 +37,16 @@ python3 /path/to/deeptask-self-wake/scripts/self_wake.py start \
 ```
 
 无窗或仅有隐藏单实例时，脚本用一次无路径 `codium --reuse-window` 附着，让
-`restoreWindows=all` 恢复原工作区。路径参数会盖住该恢复并打出空欢迎窗。
-已有单实例时 `--new-window` 会打出幽灵窗口，禁止使用。不得让后台 daemon 以 cooldown
-循环持续调用 `codium --reuse-window`。
+`restoreWindows=all` 恢复原工作区。`codium --reuse-window <workspace>` 会盖住该恢复，
+打出空欢迎窗（另一种幽灵窗口）。已有单实例时 `--new-window` 会打出无工作区幽灵窗口，禁止使用。
+不得让后台 daemon 以 cooldown 循环持续调用 `codium --reuse-window`。
 
 恢复后核验窗口 owner、实际工作区和单窗口状态，再检查目标 task-id 的新 token ack。
 
-脚本会恢复/复用窗口，等待 VSCodium CLI IPC 可用后，通过扩展的
-`sendConversationMessage` URI 投递 token 化 payload。扩展成功完成目标对话发送调用后写入同 token ack。
+冷启动（无工作区窗）只写 `send-payload.json`，一次无路径 `--reuse-window`，然后等扩展
+`activate` 消费 payload 并写 token ack。禁止 OCR `inspect()` 等侧栏，也禁止在侧栏未就绪时
+URI 抢发——那会和 `consumeWakePayloadAfterSidebarReady` 抢同一文件并超时。热窗（已有工作区）
+才在 CLI IPC 就绪后 URI 投递。扩展成功完成目标对话发送后写入同 token ack。
 若日志或状态为 `send_unconfirmed`、`payload_unconfirmed`、无 ack、目标 ID 不匹配，结果就是失败；
 不得报告成功，也不得无条件重复发送。先检查日志、状态和目标对话，再决定是否重试。
 
@@ -54,7 +57,15 @@ python3 /path/to/deeptask-self-wake/scripts/self_wake.py start \
 并复核完整进程树退出；绝不单独杀 renderer/zygote/utility，也不用宽泛 pkill/killall。
 用户明确要求关窗时执行一次性前台关窗，不得以共享会话或会触及其他工作区为由停手。
 
-关窗不是 `start`/`daemon` 的职责。用户关窗后，用上面的独立后台 `start` 再开窗发送。
+关窗不是 `start`/`daemon` 的职责，禁止把开窗发送做成关窗服务。一次运行必须写在同一 EXTRA/bash 脚本里：
+
+1. `setsid` 启动独立后台 `start --on timer --in <seconds>`（先于关窗；禁止 `--on all-windows-closed`）。
+2. 用 `xdotool windowclose` 一次性前台关闭已审计的目标窗（不要依赖 `wmctrl`，它可能不在 PATH）。
+3. 关窗失败必须立刻 `stop`，禁止让 timer daemon 在原窗仍开时走 warm 路径发激活。
+4. 关窗成功后，daemon 用无路径 `codium --reuse-window` 附着，让 `restoreWindows=all` 恢复原工作区。禁止 `--new-window`，禁止带路径的 `--reuse-window`。
+5. 有标题的恢复对话不得走 `newTask`（会改首提示和标题）；激活句必须追加进本对话。`file=` 是 payload 路径，不是聊天正文。
+
+不要先关窗再 start：关失败时 daemon 若已在跑，会把激活打进仍开着的原窗。`once` 只测已开窗投递，不算关窗重启。
 
 ## 单次发送与核验
 

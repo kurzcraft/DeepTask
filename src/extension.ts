@@ -46,6 +46,7 @@ import {
 	registerHtmlAppsExplorer,
 	CodeActionProvider,
 } from "./activate"
+import { consumeWakePayloadAfterSidebarReady } from "./activate/selectParallelConversation"
 import { initializeI18n } from "./i18n"
 import { registerGhostProvider } from "./services/ghost" // kilocode_change
 import { registerMainThreadForwardingLogger } from "./utils/fowardingLogger" // kilocode_change
@@ -386,18 +387,30 @@ export async function activate(context: vscode.ExtensionContext) {
 		}),
 	)
 
-	// kilocode_change start
-	// Removed automatic sidebar resizing/focusing: the startup command loop made
-	// the main chat panel disappear on some windows. Panel width now follows the
-	// user's own workbench layout.
-	// kilocode_change end
+	// Reveal the sidebar once after the provider is registered. Do not loop
+	// and do not send workbench.view.extension.* — that command toggles an
+	// opening panel closed. View .focus creates the container; later
+	// WebviewView.show() only reveals.
+	try {
+		// Reveal the provider before consuming a cold-start wake payload. The
+		// consumer requires `view.visible`; starting both operations concurrently
+		// races on a fresh window and leaves the payload unacknowledged.
+		void (async () => {
+			try {
+				await vscode.commands.executeCommand(`${ClineProvider.sideBarId}.focus`)
+				await consumeWakePayloadAfterSidebarReady(outputChannel, 25000, provider)
+			} catch (error) {
+				outputChannel.appendLine(`Error consuming self-wake payload: ${error}`)
+			}
+		})()
+	} catch (error) {
+		outputChannel.appendLine(`Error focusing Deeptask sidebar on activate: ${error}`)
+	}
 
 	// kilocode_change start
 	if (!context.globalState.get("firstInstallCompleted")) {
 		outputChannel.appendLine("First installation detected, opening Deeptask sidebar!")
 		try {
-			await vscode.commands.executeCommand(`${ClineProvider.sideBarId}.focus`)
-
 			outputChannel.appendLine("Opening Kilo Code walkthrough")
 
 			// this can crash, see:

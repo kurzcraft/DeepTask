@@ -3,7 +3,7 @@ import sys
 import unittest
 from argparse import Namespace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 SCRIPT = Path(__file__).with_name("self_wake.py")
 SPEC = importlib.util.spec_from_file_location("self_wake_under_test", SCRIPT)
@@ -42,21 +42,51 @@ class WindowTriggerTests(unittest.TestCase):
             title_substr="",
             on=self_wake.TRIGGER_ALL_CLOSED,
         )
-        state = Namespace(target=self_wake.WindowInfo("1", "welcome"), windows=[])
         with patch.object(
             self_wake, "write_send_payload", return_value=(Path("/tmp/payload"), "tok")
-        ), patch.object(self_wake, "list_codium_windows", return_value=[]), patch.object(
+        ), patch.object(self_wake, "list_workspace_windows", return_value=[]), patch.object(
             self_wake, "codium_running", return_value=True
         ), patch.object(self_wake, "launch_codium") as launch, patch.object(
-            self_wake, "close_extra_welcome_windows"
-        ), patch.object(
-            self_wake, "activate_window", return_value=(True, "")
-        ), patch.object(self_wake, "inspect", return_value=state), patch.object(
+            self_wake, "inspect"
+        ) as inspect, patch.object(self_wake, "nudge_send_command") as nudge, patch.object(
             self_wake, "wait_payload_ack", return_value=True
-        ), patch.object(self_wake, "wait_cli_ipc", return_value=False):
+        ) as ack:
             result = self_wake._ensure_and_send(args)
         launch.assert_called_once_with("/tmp/workspace")
+        inspect.assert_not_called()
+        nudge.assert_not_called()
+        ack.assert_called_once()
+        self.assertGreaterEqual(ack.call_args.args[1], 25.0)
         self.assertIn("launch_codium", result["actions"])
+        self.assertTrue(result["ok"])
+
+    def test_warm_window_nudges_uri_after_cli_ready(self):
+        args = Namespace(
+            task_id="test-task",
+            message="wake",
+            workspace="/tmp/workspace",
+            workspace_hint="/tmp/workspace",
+            title_substr="",
+            on=self_wake.TRIGGER_TIMER,
+        )
+        payload = MagicMock()
+        payload.exists.return_value = True
+        with patch.object(
+            self_wake, "write_send_payload", return_value=(payload, "tok")
+        ), patch.object(
+            self_wake, "list_workspace_windows", return_value=[object()]
+        ), patch.object(self_wake, "launch_codium") as launch, patch.object(
+            self_wake, "inspect"
+        ) as inspect, patch.object(self_wake, "wait_cli_ipc", return_value=True), patch.object(
+            self_wake, "dismiss_command_ui"
+        ), patch.object(self_wake, "nudge_send_command") as nudge, patch.object(
+            self_wake, "wait_payload_ack", return_value=True
+        ):
+            result = self_wake._ensure_and_send(args)
+        launch.assert_not_called()
+        inspect.assert_not_called()
+        nudge.assert_called_once_with("test-task", payload)
+        self.assertIn("nudge_send_command", result["actions"])
         self.assertTrue(result["ok"])
 
 

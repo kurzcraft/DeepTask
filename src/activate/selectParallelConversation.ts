@@ -26,8 +26,9 @@ function folderMatchesCwd(folderPath: string | undefined, cwd: string | undefine
 
 /**
  * Same payload as clicking data-testid="parallel-rail-conversation".
- * Empty siblings (no sessionId) must go through parallel.selectConversation so
- * the start page is shown; setActiveConversation alone leaves the previous chat.
+ * Empty siblings (no sessionId and no title) must go through
+ * parallel.selectConversation so the start page is shown;
+ * setActiveConversation alone leaves the previous chat.
  */
 export async function selectParallelConversation(
 	provider: ClineProvider,
@@ -52,12 +53,24 @@ export async function selectParallelConversation(
 }
 
 /**
- * Select the rail row, then send. Empty siblings use newTask so the pending
- * conversation binds the first message. Never clipboard-paste into the focused
- * webview — that hits another live folder in the same window.
+ * Select the rail row, then send. Only a brand-new empty sibling (no sessionId
+ * and no title) uses newTask so pendingNewConversation binds the first message.
+ * A restored conversation that lost sessionId still has a title — send into it.
+ * Never clipboard-paste into the focused webview — that hits another live
+ * folder in the same window.
  */
 function hasLiveWebviewAsk(task: { getPendingWebviewAskTs?: () => number | undefined } | undefined) {
 	return typeof task?.getPendingWebviewAskTs === "function" && task.getPendingWebviewAskTs() !== undefined
+}
+
+export function isEmptySiblingConversation(target: { sessionId?: string; title?: string } | undefined): boolean {
+	if (!target) {
+		return false
+	}
+	if (target.sessionId) {
+		return false
+	}
+	return !target.title?.trim()
 }
 
 export async function sendParallelConversationMessage(
@@ -70,16 +83,14 @@ export async function sendParallelConversationMessage(
 		return
 	}
 	const manager = provider.parallelManager
-	const target =
-		(await manager.getConversation(conversationId)) ?? manager.conversationForSession(conversationId)
-	if (target && !target.sessionId) {
+	const target = (await manager.getConversation(conversationId)) ?? manager.conversationForSession(conversationId)
+	if (isEmptySiblingConversation(target)) {
 		const { webviewMessageHandler } = await import("../core/webview/webviewMessageHandler")
 		await webviewMessageHandler(provider, { type: "newTask", text: trimmed })
 		return
 	}
 	const sessionId = target?.sessionId || conversationId
-	const stacked =
-		typeof provider.getTaskFromStack === "function" ? provider.getTaskFromStack(sessionId) : undefined
+	const stacked = typeof provider.getTaskFromStack === "function" ? provider.getTaskFromStack(sessionId) : undefined
 	if (hasLiveWebviewAsk(stacked) && typeof stacked?.handleWebviewAskResponse === "function") {
 		// Only a live waiter (getPendingWebviewAskTs) can consume this. A leftover
 		// unanswered row in clineMessages is history, not a waiter.
@@ -93,13 +104,11 @@ export async function sendParallelConversationMessage(
 		return
 	}
 	const selectedId = await selectParallelConversation(provider, conversationId)
-	const selected =
-		selectedId
-			? ((await manager.getConversation(selectedId)) ?? manager.conversationForSession(selectedId))
-			: undefined
+	const selected = selectedId
+		? ((await manager.getConversation(selectedId)) ?? manager.conversationForSession(selectedId))
+		: undefined
 	const restoredId = selected?.sessionId || sessionId
-	const restored =
-		typeof provider.getTaskFromStack === "function" ? provider.getTaskFromStack(restoredId) : undefined
+	const restored = typeof provider.getTaskFromStack === "function" ? provider.getTaskFromStack(restoredId) : undefined
 	if (hasLiveWebviewAsk(restored) && typeof restored?.handleWebviewAskResponse === "function") {
 		restored.handleWebviewAskResponse("messageResponse", trimmed)
 		return
@@ -260,7 +269,7 @@ export async function writeSendPayloadAck(
 
 export async function consumeWakePayloadAfterSidebarReady(
 	outputChannel?: { appendLine: (value: string) => void },
-	timeoutMs = 8000,
+	timeoutMs = 25000,
 	registered?: ClineProvider,
 ): Promise<boolean> {
 	const visible = await waitForVisibleWakeProvider(timeoutMs, registered, outputChannel)

@@ -1167,52 +1167,34 @@ def ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
+    """Write JSON payload, then either let activate consume it (cold) or URI-nudge (warm).
+
+    Cold start must not OCR-inspect or URI-send before the sidebar exists: that
+    races consumeWakePayloadAfterSidebarReady and times out. The extra-message
+    contract is send-payload.json + token ack.
+    """
     result: dict[str, Any] = {"ts": utc_now(), "ok": False, "skipped": [], "actions": []}
     payload_path, payload_token = write_send_payload(args.task_id, args.message)
     result["actions"].append("write_send_payload")
-    if not list_workspace_windows():
+    cold = not list_workspace_windows()
+    if cold:
         launched = launch_codium(args.workspace)
         result["actions"].append("launch_codium")
         if not launched:
             result["error"] = "launch_failed_no_window"
             STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
             return result
+        ack_timeout = 25.0
     else:
         result["skipped"].append("codium_already_running")
-
-    state = inspect(args.workspace_hint, args.title_substr)
-    if state.target is None:
-        wins = list_codium_windows()
-        if wins:
-            state.target = pick_target(wins, args.workspace_hint)
-            result["actions"].append("reuse_existing_window")
-        else:
-            result["error"] = "no_vscodium_window_after_launch"
-            STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
-            return result
-    if state.target is None:
-        result["error"] = "no_vscodium_window"
-        STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
-        return result
-
-    activated, activation_error = activate_window(state.target)
-    if not activated:
-        result["error"] = "window_activation_failed"
-        result["activationError"] = activation_error
-        STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
-        log("result " + json.dumps(result, ensure_ascii=False))
-        return result
-    result["actions"].append(f"activate:{state.target.title}")
-    # Trigger the command immediately once the CLI is reachable. The payload
-    # may already have been claimed by the sidebar, so the token ack is the
-    # only success criterion.
-    ipc_ok = wait_cli_ipc(8.0)
-    result["actions"].append(f"wait_cli_ipc:{ipc_ok}")
-    if ipc_ok and payload_path.exists():
-        dismiss_command_ui()
-        nudge_send_command(args.task_id, payload_path)
-        result["actions"].append("nudge_send_command")
-    if wait_payload_ack(payload_token, 8.0):
+        ipc_ok = wait_cli_ipc(8.0)
+        result["actions"].append(f"wait_cli_ipc:{ipc_ok}")
+        if ipc_ok and payload_path.exists():
+            dismiss_command_ui()
+            nudge_send_command(args.task_id, payload_path)
+            result["actions"].append("nudge_send_command")
+        ack_timeout = 8.0
+    if wait_payload_ack(payload_token, ack_timeout):
         result["actions"].append("send_wake_phrase:acknowledged")
         result["ok"] = True
         STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))

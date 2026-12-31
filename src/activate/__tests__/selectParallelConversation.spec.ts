@@ -31,6 +31,7 @@ vi.mock("fs/promises", () => ({
 
 import {
 	consumeWakePayloadAfterSidebarReady,
+	isEmptySiblingConversation,
 	parseSendPayloadBody,
 	selectParallelConversation,
 	selectSendPayloadForAck,
@@ -89,6 +90,40 @@ describe("selectParallelConversation", () => {
 			text: "续1",
 		})
 		expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+	})
+
+	it("does not treat a titled restored chat without sessionId as an empty sibling", async () => {
+		expect(isEmptySiblingConversation({ title: "自唤醒 skill 与打包安装" })).toBe(false)
+		expect(isEmptySiblingConversation({ sessionId: "task-1" })).toBe(false)
+		expect(isEmptySiblingConversation(undefined)).toBe(false)
+		expect(isEmptySiblingConversation({})).toBe(true)
+
+		const restored = {
+			id: "01a2cb12-3f1b-7289-8e17-eb81c5ea9216",
+			title: "自唤醒 skill 与打包安装",
+			folderPath: "/media/kurz/aleber/vscode/deeptask",
+		}
+		const getConversation = vi.fn().mockResolvedValue(restored)
+		const provider = {
+			parallelManager: {
+				getConversation,
+				conversationForSession: vi.fn(),
+			},
+			getTaskFromStack: vi.fn().mockReturnValue(undefined),
+			showTaskWithId: vi.fn().mockResolvedValue(undefined),
+			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
+		} as unknown as ClineProvider
+
+		await sendParallelConversationMessage(provider, restored.id, "你已被自动程序激活")
+		expect(webviewMessageHandler).not.toHaveBeenCalledWith(provider, {
+			type: "newTask",
+			text: "你已被自动程序激活",
+		})
+		expect(provider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "invoke",
+			invoke: "sendMessage",
+			text: "你已被自动程序激活",
+		})
 	})
 
 	it("answers only a live webview waiter, not a leftover unanswered history ask", async () => {
@@ -223,11 +258,7 @@ describe("selectParallelConversation", () => {
 			postMessageToWebview: vi.fn().mockResolvedValue(undefined),
 		} as unknown as ClineProvider
 
-		await sendParallelConversationMessage(
-			provider,
-			"01a2b6c4-e2ef-7649-ae6b-3e7080615dc8",
-			"你已被自动程序激活",
-		)
+		await sendParallelConversationMessage(provider, "01a2b6c4-e2ef-7649-ae6b-3e7080615dc8", "你已被自动程序激活")
 		expect(showTaskWithId).not.toHaveBeenCalled()
 		expect(getTaskFromStack).toHaveBeenCalledWith("01a2b6c4-e2ef-7649-ae6b-3e7080615dc8")
 		expect(handleWebviewAskResponse).not.toHaveBeenCalled()
@@ -251,11 +282,7 @@ describe("selectParallelConversation", () => {
 		} as unknown as ClineProvider
 
 		const started = Date.now()
-		await sendParallelConversationMessage(
-			provider,
-			"01a2bbd5-6171-70ad-bf53-99e89866d89c",
-			"你已被自动程序激活",
-		)
+		await sendParallelConversationMessage(provider, "01a2bbd5-6171-70ad-bf53-99e89866d89c", "你已被自动程序激活")
 		expect(Date.now() - started).toBeLessThan(500)
 		expect(showTaskWithId).toHaveBeenCalledWith("01a2bbd5-6171-70ad-bf53-99e89866d89c")
 		expect(getTaskFromStack).toHaveBeenCalled()
@@ -309,22 +336,16 @@ describe("consumeWakePayloadAfterSidebarReady", () => {
 	})
 
 	it("does not consume the payload file before the sidebar is visible", async () => {
-		readFile.mockResolvedValue(
-			JSON.stringify({ id: "cv-empty", text: "你已被自动程序激活" }),
-		)
+		readFile.mockResolvedValue(JSON.stringify({ id: "cv-empty", text: "你已被自动程序激活" }))
 		const registered = { isViewVisible: false } as unknown as ClineProvider
-		await expect(
-			consumeWakePayloadAfterSidebarReady({ appendLine: vi.fn() }, 1, registered),
-		).resolves.toBe(false)
+		await expect(consumeWakePayloadAfterSidebarReady({ appendLine: vi.fn() }, 1, registered)).resolves.toBe(false)
 		expect(unlink).not.toHaveBeenCalled()
 		expect(webviewMessageHandler).not.toHaveBeenCalled()
 	})
 
 	it("selects the runner file payload token when URI arguments have no token", () => {
 		const filePayload = { id: "cv-empty", text: "wake", token: "runner-file-token" }
-		expect(
-			selectSendPayloadForAck({ id: "cv-empty", text: "wake" }, { text: "" }, filePayload),
-		).toBe(filePayload)
+		expect(selectSendPayloadForAck({ id: "cv-empty", text: "wake" }, { text: "" }, filePayload)).toBe(filePayload)
 	})
 
 	it("writes the payload token ack only after a successful send", async () => {
@@ -372,15 +393,13 @@ describe("consumeWakePayloadAfterSidebarReady", () => {
 		} as unknown as ClineProvider
 		getVisibleInstance.mockReturnValue(provider)
 		getActiveInstances.mockReturnValue([provider])
-		readFile.mockResolvedValue(
-			JSON.stringify({ id: "cv-empty", text: "wake", token: "failed-wake-token" }),
-		)
+		readFile.mockResolvedValue(JSON.stringify({ id: "cv-empty", text: "wake", token: "failed-wake-token" }))
 		unlink.mockResolvedValue(undefined)
 		webviewMessageHandler.mockRejectedValueOnce(new Error("send failed"))
 
-		await expect(
-			consumeWakePayloadAfterSidebarReady({ appendLine: vi.fn() }, 1000, provider),
-		).rejects.toThrow("send failed")
+		await expect(consumeWakePayloadAfterSidebarReady({ appendLine: vi.fn() }, 1000, provider)).rejects.toThrow(
+			"send failed",
+		)
 		expect(writeFile).not.toHaveBeenCalled()
 		expect(rename).not.toHaveBeenCalled()
 	})
@@ -408,9 +427,7 @@ describe("consumeWakePayloadAfterSidebarReady", () => {
 		mkdir.mockResolvedValue(undefined)
 		writeFile.mockResolvedValue(undefined)
 		rename.mockResolvedValue(undefined)
-		await expect(
-			consumeWakePayloadAfterSidebarReady({ appendLine: vi.fn() }, 1000, provider),
-		).resolves.toBe(true)
+		await expect(consumeWakePayloadAfterSidebarReady({ appendLine: vi.fn() }, 1000, provider)).resolves.toBe(true)
 		expect(unlink).toHaveBeenCalled()
 		expect(writeFile).toHaveBeenCalledWith(
 			expect.stringContaining("send-ack-wake-token-1.json."),
