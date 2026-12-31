@@ -1,12 +1,13 @@
 ---
 name: deeptask-self-wake
 description: |-
-    在真实关闭 VSCodium 窗口后恢复指定 DeepTask 对话，并可向该对话发送一条激活消息。
-    开窗进插件发提示词用独立后台 start/daemon（setsid/fork，左栏 execute_command 入轨）。
-    关窗只能一次性前台。已有单实例时禁止 --new-window（会打出幽灵窗口），用一次 --reuse-window 附着。
+    钩子范本：按事件把激活句追加进指定 DeepTask 对话（关窗冷启动、外部文本编辑器上升沿、once 已开窗直发）。
+    用户自建复发激活 skill 应复制本目录的 TRIGGER_HOOKS / start 入轨 / payload+ack 模式，不要另写关窗 daemon。
+    开窗进插件发提示词用独立后台 start/daemon（setsid/fork，左栏 execute_command 入轨，stdout 首行 pid=）。
+    关窗只能一次性前台。已有单实例时禁止 --new-window，用一次无路径 --reuse-window 附着。
 ---
 
-# DeepTask 指定对话自唤醒
+# DeepTask 指定对话自唤醒（钩子范本）
 
 本 skill 通过本目录的 `scripts/self_wake.py` 操作 VSCodium。脚本的成功状态是
 `~/.cache/deeptask-self-wake/state.json` 中 `ok: true`，且日志含本轮 token 对应的
@@ -21,12 +22,58 @@ description: |-
   用同一 ID 执行 `stop`。不要用不带 ID 的状态或停止命令。
 - 激活消息必须追加进**本对话**。关窗重启后 rail 行可能暂时没有 `sessionId`，但只要还有标题就不是空 sibling。扩展不得把该 ID 当成 `newTask`：那会把激活句写成首提示并改掉任务标题。`file=` 是 payload 路径，不是聊天正文。
 
+## 钩子范本（给用户自建复发 skill）
+
+本 skill 不是「关窗专用脚本」，而是可扩展触发表：`--on` 对应 `TRIGGER_HOOKS`，每个钩子独立 pid
+（`~/.cache/deeptask-self-wake/daemon-<task-id>-<on>.pid`），互不顶替。自建复发激活 skill
+应复用同一套：事件 → 写 payload → 扩展 ack → 左栏常驻。不要复制关窗循环。
+
+内置钩子：
+
+| `--on` | 事件 | 发送 |
+|--------|------|------|
+| `all-windows-closed` | 全部真窗关闭（命令或手动） | 冷启动：写 payload + 无路径 `--reuse-window`，等 8s ack |
+| `text-editor` | 外部编辑器（Gedit/Kate/Mousepad 等）**上升沿**；不含 VSCodium `Code`/`code-oss` | 有窗 URI 直发；无窗则冷启动 |
+| `timer` / `once` | 已开窗立刻发 | 不关窗、不等关窗 |
+
+新增钩子：在 `TRIGGER_HOOKS` 加一项（`persist` + `help`），`ensure_and_send` 里按 `args.on` 分支等待事件；`start` stdout **必须**首行 `pid=<n>`，`purpose` 用用户界面语言。
+
+### 自启动提示词注入（复制到自建 skill）
+
+左栏入轨（独立后台）：`execute_command` 必须同时给非空 `purpose`（简体中文 UI 一两句，不是命令名）。缺 `purpose` 会在开终端前被拒，包装脚本里即使没有字面 `pid=` 也一样。成功只认左栏出现对应行；stdout 有 `pid=` 但左栏没有行视为失败。
+
+```bash
+python3 ~/.deeptask/skills/deeptask-self-wake/scripts/self_wake.py start \
+  --task-id <当前对话 id> \
+  --workspace /absolute/path/to/workspace \
+  --on all-windows-closed \
+  --in 0 --every 0 \
+  --message '你已被自动程序激活'
+# stdout 必须是：pid=<n>
+```
+
+`purpose` 示例：`关窗后冷启动并把激活句追加进本对话。` / `等外部文本编辑器窗口出现后再向本对话发送激活句。`
+
+扩展侧注入（已实现，自建 skill 不要改宿主）：payload JSON `{id,text,token}` → 侧栏可见后 `continueTaskFromUserMessage`（有会话）或 `newTask`（空 sibling）→ 写同 token ack。自建 skill 只负责写 payload / 调 `once`，不要自己 OCR 或 URI 抢发。
+
+用户 skill 骨架（`~/.deeptask/skills/my-recurring-wake/SKILL.md`）：
+
+```markdown
+# 我的复发激活
+1. 左栏 start 本仓库 self_wake.py，--on 选事件，--message 写激活句。
+2. 不要关窗 daemon；关窗用 close_all_codium.sh 一次性前台。
+3. 成功只认 state.json ok:true 且本轮 token ack。
+```
+
 ## 开窗进插件发提示词（独立后台服务）
 
 `start` / `daemon` 必须 `setsid`/`fork` 脱离 PTY，由左栏 `execute_command` 入轨。
 `start` 必须打印行首 `pid=<n>`，否则左栏不会保留立刻退出的包装进程。
-`--every` cooldown 循环会被拒绝。`--on all-windows-closed` 是常驻钩子：全部真窗关闭
-（命令关或手动关）后冷启动并发送，发完等到新窗出现再等下一轮关窗，进程不退出。
+`--every` cooldown 循环会被拒绝。`--on` 是可扩展钩子表（`TRIGGER_HOOKS`）：每个钩子独立 pid
+（`daemon-<task-id>-<on>.pid`），互不顶替。`status`/`stop` 不带 `--on` 时列出/停掉该 task 的全部钩子。
+
+- `--on all-windows-closed`：全部真窗关闭后冷启动并发送，发完等到新窗出现再等下一轮。
+- `--on text-editor`：等到 Gedit/Kate/Mousepad 等外部文本编辑器窗口出现后再发送；不关 VSCodium。
 
 下次直接跑内置脚本（工作区可用 `DEEPTASK_WORKSPACE` / `DEEPTASK_TASK_ID` 覆盖）：
 
@@ -60,6 +107,14 @@ python3 /path/to/deeptask-self-wake/scripts/self_wake.py start \
 不得报告成功，也不得无条件重复发送。先检查日志、状态和目标对话，再决定是否重试。
 
 ## 关窗只能一次性前台
+
+彻底关闭全部 VSCodium 真窗（当前焦点窗最后关，不按打开目录名过滤），再 TERM 仍占单实例锁的残留 GUI 主进程：
+
+```bash
+bash /path/to/deeptask-self-wake/scripts/close_all_codium.sh
+```
+
+等价于 `python3 .../self_wake.py close`。不要传 `--workspace`：用目录名去对标题会先关掉焦点窗，脚本随窗死、其它工作区窗留下。一次性前台，禁止做成 daemon。`close` 只发 `xdotool windowclose` 后立刻返回，禁止在被关窗的 PTY 里等窗口消失；等窗和残留 TERM 交给已入轨的 `all-windows-closed` 钩子。
 
 关窗前必须按目标工作区审计窗口 owner PID、完整 argv、cwd、PPID/进程树、PGID/SID 与启动参数；
 窗口消失不代表主进程退出。对已证明确属目标工作区且窗口关闭后仍占单实例锁的残留主进程，才可精确 TERM，

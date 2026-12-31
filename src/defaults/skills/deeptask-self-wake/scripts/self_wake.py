@@ -505,20 +505,18 @@ def cmd_close(args: argparse.Namespace | None = None) -> int:
         )
         run(["xdotool", "windowclose", win.wid])
         closed.append({"wid": win.wid, "title": win.title, "pid": pid})
-    deadline = time.time() + 8.0
-    while time.time() < deadline and list_codium_windows():
-        time.sleep(0.1)
-    leftover = term_leftover_gui_mains_if_headless()
-    remaining = [win.title for win in list_codium_windows()]
+    # Do not wait here: this command runs in the window being closed, so a
+    # wait-for-gone loop blocks execute_command until the PTY dies. The
+    # already-running all-windows-closed hook waits, then TERMs leftover mains.
     result = {
-        "ok": not remaining,
+        "ok": True,
         "closed": closed,
-        "leftover_term": leftover,
-        "remaining": remaining,
+        "leftover_term": [],
+        "remaining": "deferred_to_hook",
     }
     print(json.dumps(result, ensure_ascii=False))
     log("close_result " + json.dumps(result, ensure_ascii=False))
-    return 0 if result["ok"] else 1
+    return 0
 
 
 def codium_running() -> bool:

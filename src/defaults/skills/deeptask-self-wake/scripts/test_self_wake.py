@@ -178,14 +178,16 @@ class OpenWindowServiceTests(unittest.TestCase):
                 closed.append(cmd[2])
             return type("R", (), {"stdout": "", "returncode": 0})()
 
-        with patch.object(self_wake, "list_codium_windows", side_effect=[[other, current], [], []]), patch.object(
+        leftover = MagicMock(return_value=[])
+        with patch.object(self_wake, "list_codium_windows", return_value=[other, current]), patch.object(
             self_wake, "run", side_effect=fake_run
         ), patch.object(self_wake, "audit_pid", return_value={"argv": "codium", "cwd": "/tmp", "ppid": "1", "pgrp": "1", "sid": "1"}), patch.object(
-            self_wake, "term_leftover_gui_mains_if_headless", return_value=[]
+            self_wake, "term_leftover_gui_mains_if_headless", leftover
         ):
             args = Namespace(workspace="/media/kurz/aleber/vscode/deeptask")
             self.assertEqual(self_wake.cmd_close(args), 0)
         self.assertEqual(closed, ["2", "1"])
+        leftover.assert_not_called()
 
     def test_launch_codium_uses_reuse_window_not_new_window(self):
         captured = {}
