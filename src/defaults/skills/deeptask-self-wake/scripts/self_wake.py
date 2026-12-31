@@ -12,7 +12,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.parse import quote
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -459,14 +458,13 @@ def wait_until_all_vscodium_closed(poll_s: float = 0.1, stable_s: float = 0.2) -
 
 
 def pick_target(windows: list[WindowInfo], workspace_hint: str) -> WindowInfo | None:
-    if not windows:
+    usable = [win for win in windows if is_workspace_window(win)]
+    if not usable:
         return None
     scored: list[tuple[int, WindowInfo]] = []
-    for win in windows:
+    for win in usable:
         title = win.title or ""
         score = 0
-        if "欢迎" in title:
-            score -= 50
         if workspace_hint and workspace_hint in title:
             score += 40
         if "Scientist" in title:
@@ -480,6 +478,18 @@ def pick_target(windows: list[WindowInfo], workspace_hint: str) -> WindowInfo | 
         scored.append((score, win))
     scored.sort(key=lambda item: item[0], reverse=True)
     return scored[0][1]
+
+
+def wait_for_workspace_windows(timeout_s: float = 20.0, poll_s: float = 0.1) -> list[WindowInfo]:
+    """Wait until a restored workspace editor exists. Welcome is not enough."""
+    deadline = time.time() + max(timeout_s, 0.0)
+    while True:
+        wins = list_workspace_windows()
+        if wins:
+            return wins
+        if time.time() >= deadline:
+            return []
+        time.sleep(max(poll_s, 0.05))
 
 
 def activate_window(win: WindowInfo) -> tuple[bool, str]:
@@ -796,24 +806,28 @@ def wait_payload_ack(token: str, timeout_s: float = 8.0) -> bool:
 
 
 def nudge_send_command(task_id: str, message: str) -> None:
-    """Send the wake phrase through the explicit extension URI contract.
+    """Deliver the on-disk payload through codium --command.
 
-    Installed 9.6.0 handleUri only forwards text=/message=. file= is a
-    filesystem path and must never be the message body.
+    vscode:// sendConversationMessage lands in the title-bar search and never
+    reaches the chat. --command with no extra args lets the installed
+    sendConversationMessage consume the default payload file.
     """
-    uri = (
-        "vscode://deeptask.deeptask/sendConversationMessage?"
-        f"id={quote(task_id, safe='')}&text={quote(message, safe='')}"
+    del task_id, message
+    run(
+        [CODIUM_BIN, "--reuse-window", "--command", "workbench.view.extension.deeptask-ActivityBar"],
+        timeout=15,
     )
-    run([CODIUM_BIN, "--reuse-window", "--open-url", uri], timeout=15)
+    run(
+        [CODIUM_BIN, "--reuse-window", "--command", "deeptask.sendConversationMessage"],
+        timeout=15,
+    )
 
 
 def send_wake_phrase(task_id: str, message: str, token: str) -> str:
-    """Trigger send as soon as CLI is ready, then require this round's ack."""
+    """Trigger send after the workspace window is up, then require this round's ack."""
     if not task_id or not message:
         return "skip_empty"
-    if wait_cli_ipc(8.0):
-        nudge_send_command(task_id, message)
+    nudge_send_command(task_id, message)
     if wait_payload_ack(token, 8.0):
         return "acknowledged"
     log(f"payload_unconfirmed token={token}")
@@ -1167,8 +1181,6 @@ def ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
 
 def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
     result: dict[str, Any] = {"ts": utc_now(), "ok": False, "skipped": [], "actions": []}
-    payload_path, payload_token = write_send_payload(args.task_id, args.message)
-    result["actions"].append("write_send_payload")
     if not list_workspace_windows():
         launched = launch_codium(args.workspace)
         result["actions"].append("launch_codium")
@@ -1176,41 +1188,37 @@ def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
             result["error"] = "launch_failed_no_window"
             STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
             return result
+        workspace_wins = wait_for_workspace_windows(20.0)
+        result["actions"].append(f"wait_workspace:{len(workspace_wins)}")
+        if not workspace_wins:
+            result["error"] = "no_workspace_window_after_launch"
+            STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
+            return result
     else:
         result["skipped"].append("codium_already_running")
 
-    state = inspect(args.workspace_hint, args.title_substr)
-    if state.target is None:
-        wins = list_codium_windows()
-        if wins:
-            state.target = pick_target(wins, args.workspace_hint)
-            result["actions"].append("reuse_existing_window")
-        else:
-            result["error"] = "no_vscodium_window_after_launch"
-            STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
-            return result
-    if state.target is None:
-        result["error"] = "no_vscodium_window"
+    wins = list_workspace_windows()
+    target = pick_target(wins, args.workspace_hint)
+    if target is None:
+        result["error"] = "no_workspace_window"
         STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
         return result
 
-    activated, activation_error = activate_window(state.target)
+    activated, activation_error = activate_window(target)
     if not activated:
         result["error"] = "window_activation_failed"
         result["activationError"] = activation_error
         STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
         log("result " + json.dumps(result, ensure_ascii=False))
         return result
-    result["actions"].append(f"activate:{state.target.title}")
-    # Trigger the command immediately once the CLI is reachable. The payload
-    # may already have been claimed by the sidebar, so the token ack is the
-    # only success criterion.
-    ipc_ok = wait_cli_ipc(8.0)
-    result["actions"].append(f"wait_cli_ipc:{ipc_ok}")
-    if ipc_ok:
-        dismiss_command_ui()
-        nudge_send_command(args.task_id, args.message)
-        result["actions"].append("nudge_send_command")
+    result["actions"].append(f"activate:{target.title}")
+    # Write the payload only after the workspace window is the target. A
+    # welcome window that restores first would otherwise consume it.
+    _payload_path, payload_token = write_send_payload(args.task_id, args.message)
+    result["actions"].append("write_send_payload")
+    dismiss_command_ui()
+    nudge_send_command(args.task_id, args.message)
+    result["actions"].append("nudge_send_command")
     if wait_payload_ack(payload_token, 8.0):
         result["actions"].append("send_wake_phrase:acknowledged")
         result["ok"] = True
