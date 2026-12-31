@@ -56,11 +56,11 @@ class WindowTriggerTests(unittest.TestCase):
         inspect.assert_not_called()
         nudge.assert_not_called()
         ack.assert_called_once()
-        self.assertGreaterEqual(ack.call_args.args[1], 25.0)
+        self.assertEqual(ack.call_args.args[1], 8.0)
         self.assertIn("launch_codium", result["actions"])
         self.assertTrue(result["ok"])
 
-    def test_warm_window_nudges_uri_after_cli_ready(self):
+    def test_warm_window_skips_uri_and_does_not_send(self):
         args = Namespace(
             task_id="test-task",
             message="wake",
@@ -73,21 +73,22 @@ class WindowTriggerTests(unittest.TestCase):
         payload.exists.return_value = True
         with patch.object(
             self_wake, "write_send_payload", return_value=(payload, "tok")
-        ), patch.object(
+        ) as write_payload, patch.object(
             self_wake, "list_workspace_windows", return_value=[object()]
         ), patch.object(self_wake, "launch_codium") as launch, patch.object(
             self_wake, "inspect"
-        ) as inspect, patch.object(self_wake, "wait_cli_ipc", return_value=True), patch.object(
-            self_wake, "dismiss_command_ui"
-        ), patch.object(self_wake, "nudge_send_command") as nudge, patch.object(
-            self_wake, "wait_payload_ack", return_value=True
-        ):
+        ) as inspect, patch.object(self_wake, "nudge_send_command") as nudge, patch.object(
+            self_wake, "wait_payload_ack"
+        ) as ack:
             result = self_wake._ensure_and_send(args)
+        write_payload.assert_not_called()
         launch.assert_not_called()
         inspect.assert_not_called()
-        nudge.assert_called_once_with("test-task", payload)
-        self.assertIn("nudge_send_command", result["actions"])
-        self.assertTrue(result["ok"])
+        nudge.assert_not_called()
+        ack.assert_not_called()
+        self.assertIn("codium_already_running", result["skipped"])
+        self.assertEqual(result["error"], "skip_warm_no_uri")
+        self.assertFalse(result["ok"])
 
 
 class OpenWindowServiceTests(unittest.TestCase):
@@ -100,6 +101,7 @@ class OpenWindowServiceTests(unittest.TestCase):
         self.assertEqual(parser.parse_args(["daemon", "--task-id", "tid"]).cmd, "daemon")
         self.assertEqual(parser.parse_args(["stop", "--task-id", "tid"]).cmd, "stop")
         self.assertEqual(parser.parse_args(["status", "--task-id", "tid"]).cmd, "status")
+        self.assertEqual(parser.parse_args(["close", "--workspace", "/tmp/ws"]).cmd, "close")
 
     def test_start_refuses_close_window_trigger(self):
         args = Namespace(
@@ -124,6 +126,31 @@ class OpenWindowServiceTests(unittest.TestCase):
         )
         self.assertIn("cooldown", self_wake.refuse_close_window_service(args))
         self.assertEqual(self_wake.cmd_start(args), 2)
+
+    def test_close_orders_current_workspace_last(self):
+        current = self_wake.WindowInfo("1", "deeptask — Visual Studio Code", pid=11)
+        other = self_wake.WindowInfo("2", "resume — Visual Studio Code", pid=22)
+        ordered = self_wake.ordered_close_windows([current, other], "/media/kurz/aleber/vscode/deeptask")
+        self.assertEqual([win.wid for win in ordered], ["2", "1"])
+
+    def test_cmd_close_closes_other_windows_before_current(self):
+        current = self_wake.WindowInfo("1", "deeptask — Visual Studio Code", pid=11)
+        other = self_wake.WindowInfo("2", "resume — Visual Studio Code", pid=22)
+        closed: list[str] = []
+
+        def fake_run(cmd, timeout=15):
+            if cmd[:2] == ["xdotool", "windowclose"]:
+                closed.append(cmd[2])
+            return type("R", (), {"stdout": "", "returncode": 0})()
+
+        with patch.object(self_wake, "list_codium_windows", side_effect=[[other, current], [], []]), patch.object(
+            self_wake, "run", side_effect=fake_run
+        ), patch.object(self_wake, "audit_pid", return_value={"argv": "codium", "cwd": "/tmp", "ppid": "1", "pgrp": "1", "sid": "1"}), patch.object(
+            self_wake, "term_leftover_gui_mains_if_headless", return_value=[]
+        ):
+            args = Namespace(workspace="/media/kurz/aleber/vscode/deeptask")
+            self.assertEqual(self_wake.cmd_close(args), 0)
+        self.assertEqual(closed, ["2", "1"])
 
     def test_launch_codium_uses_reuse_window_not_new_window(self):
         captured = {}

@@ -44,9 +44,9 @@ python3 /path/to/deeptask-self-wake/scripts/self_wake.py start \
 恢复后核验窗口 owner、实际工作区和单窗口状态，再检查目标 task-id 的新 token ack。
 
 冷启动（无工作区窗）只写 `send-payload.json`，一次无路径 `--reuse-window`，然后等扩展
-`activate` 消费 payload 并写 token ack。禁止 OCR `inspect()` 等侧栏，也禁止在侧栏未就绪时
-URI 抢发——那会和 `consumeWakePayloadAfterSidebarReady` 抢同一文件并超时。热窗（已有工作区）
-才在 CLI IPC 就绪后 URI 投递。扩展成功完成目标对话发送后写入同 token ack。
+`activate` 消费 payload 并写 token ack（上限 8s）。禁止 OCR `inspect()` 等侧栏，也禁止 URI
+抢发——热窗 URI 会把激活打进仍开着的对话，daemon 记成功后退出，关窗就不会再自动开窗。
+已有工作区窗时直接 `skip_warm_no_uri`，不写 payload、不发 URI。扩展成功完成目标对话发送后写入同 token ack。
 若日志或状态为 `send_unconfirmed`、`payload_unconfirmed`、无 ack、目标 ID 不匹配，结果就是失败；
 不得报告成功，也不得无条件重复发送。先检查日志、状态和目标对话，再决定是否重试。
 
@@ -87,7 +87,10 @@ payload 文件消失或窗口出现代替 ack。
 ```bash
 python3 /path/to/deeptask-self-wake/scripts/self_wake.py status --task-id <id>
 python3 /path/to/deeptask-self-wake/scripts/self_wake.py stop --task-id <id> --workspace /absolute/path/to/workspace
+python3 /path/to/deeptask-self-wake/scripts/self_wake.py close --workspace /absolute/path/to/workspace
 ```
+
+`close` 是一次性前台关窗：先审计每个真实编辑器窗口的 owner PID、argv、cwd、PPID/PGID/SID，再 `xdotool windowclose`。其它工作区先关，`--workspace` 对应的当前窗最后关。窗口消失后若仍有无窗 GUI main 占单实例锁，才精确 TERM；不杀 renderer/zygote/utility，也不用 `pkill`/`killall`。禁止做成关窗 daemon / watcher / cooldown 循环。
 
 daemon PID 文件位于 `~/.cache/deeptask-self-wake/daemon-<task-id>.pid`。PID 文件只提供候选 PID，不能单独作为杀进程依据。`stop` 只有在 `/proc/<pid>/cmdline` 同时匹配本 skill 的绝对脚本路径、`daemon`、准确 task-id、工作区参数，且 `/proc/<pid>/stat` 证明该 PID 是独立 daemon 的 PPID/PGID/SID 后才发送 TERM；任一字段不匹配就拒绝操作并保留诊断日志。`start` 和 `daemon` 只记录 foreign daemon，不向其它后台服务发送 TERM/KILL，也不使用宽泛的 `pkill`/`killall`。
 

@@ -200,6 +200,57 @@ describe("selectParallelConversation", () => {
 		expect(webviewMessageHandler).not.toHaveBeenCalled()
 		expect(provider.postMessageToWebview).not.toHaveBeenCalled()
 	})
+	it("refuses to inject a wake payload into an in-progress request", async () => {
+		const continueTaskFromUserMessage = vi.fn().mockResolvedValue(undefined)
+		const provider = {
+			parallelManager: {
+				getConversation: vi.fn().mockResolvedValue({
+					id: "cv-live",
+					sessionId: "task-live",
+					folderPath: "/media/kurz/aleber/RSI",
+				}),
+				conversationForSession: vi.fn(),
+			},
+			getTaskFromStack: vi.fn().mockReturnValue({
+				isActivelyRunningTaskLoop: () => true,
+				getPendingWebviewAskTs: () => undefined,
+				continueTaskFromUserMessage,
+			}),
+			showTaskWithId: vi.fn(),
+			postMessageToWebview: vi.fn(),
+		} as unknown as ClineProvider
+
+		await expect(
+			sendParallelConversationMessage(provider, "cv-live", "wake", { requireIdle: true }),
+		).rejects.toThrow("in-progress request")
+		expect(continueTaskFromUserMessage).not.toHaveBeenCalled()
+	})
+	it("host-sends a paused live ask even when requireIdle is set", async () => {
+		const handleWebviewAskResponse = vi.fn()
+		const continueTaskFromUserMessage = vi.fn().mockResolvedValue(undefined)
+		const provider = {
+			parallelManager: {
+				getConversation: vi.fn().mockResolvedValue({
+					id: "cv-live",
+					sessionId: "task-live",
+					folderPath: "/media/kurz/aleber/RSI",
+				}),
+				conversationForSession: vi.fn(),
+			},
+			getTaskFromStack: vi.fn().mockReturnValue({
+				isActivelyRunningTaskLoop: () => true,
+				getPendingWebviewAskTs: () => 42,
+				handleWebviewAskResponse,
+				continueTaskFromUserMessage,
+			}),
+			showTaskWithId: vi.fn(),
+			postMessageToWebview: vi.fn(),
+		} as unknown as ClineProvider
+
+		await sendParallelConversationMessage(provider, "cv-live", "wake", { requireIdle: true })
+		expect(handleWebviewAskResponse).toHaveBeenCalledWith("messageResponse", "wake")
+		expect(continueTaskFromUserMessage).not.toHaveBeenCalled()
+	})
 	it("falls back to invoke sendMessage when the child is not on the stack", async () => {
 		const live = { id: "cv-child", sessionId: "task-child", folderPath: "/workspace" }
 		const getConversation = vi.fn().mockResolvedValue(live)
@@ -335,12 +386,65 @@ describe("consumeWakePayloadAfterSidebarReady", () => {
 		unlink.mockReset()
 	})
 
-	it("does not consume the payload file before the sidebar is visible", async () => {
+	it("does not consume the payload file when no provider is available", async () => {
 		readFile.mockResolvedValue(JSON.stringify({ id: "cv-empty", text: "你已被自动程序激活" }))
-		const registered = { isViewVisible: false } as unknown as ClineProvider
-		await expect(consumeWakePayloadAfterSidebarReady({ appendLine: vi.fn() }, 1, registered)).resolves.toBe(false)
+		await expect(consumeWakePayloadAfterSidebarReady({ appendLine: vi.fn() }, 1)).resolves.toBe(false)
 		expect(unlink).not.toHaveBeenCalled()
 		expect(webviewMessageHandler).not.toHaveBeenCalled()
+	})
+	it("sends immediately through a registered provider even if the sidebar is not yet visible", async () => {
+		const provider = {
+			isViewVisible: false,
+			parallelManager: {
+				getConversation: vi.fn().mockResolvedValue({
+					id: "cv-empty",
+					folderPath: "/media/kurz/aleber/RSI",
+					workspacePath: "/media/kurz/aleber/RSI",
+				}),
+				conversationForSession: vi.fn(),
+			},
+			showTaskWithId: vi.fn(),
+			postMessageToWebview: vi.fn(),
+		} as unknown as ClineProvider
+		readFile.mockResolvedValue(JSON.stringify({ id: "cv-empty", text: "你已被自动程序激活", token: "fast-wake" }))
+		unlink.mockResolvedValue(undefined)
+		mkdir.mockResolvedValue(undefined)
+		writeFile.mockResolvedValue(undefined)
+		rename.mockResolvedValue(undefined)
+		await expect(consumeWakePayloadAfterSidebarReady({ appendLine: vi.fn() }, 1, provider)).resolves.toBe(true)
+		expect(webviewMessageHandler).toHaveBeenCalledWith(provider, {
+			type: "newTask",
+			text: "你已被自动程序激活",
+		})
+		expect(unlink).toHaveBeenCalled()
+	})
+	it("leaves the payload file when the stacked task is still running", async () => {
+		const continueTaskFromUserMessage = vi.fn().mockResolvedValue(undefined)
+		const provider = {
+			isViewVisible: true,
+			parallelManager: {
+				getConversation: vi.fn().mockResolvedValue({
+					id: "cv-live",
+					sessionId: "task-live",
+					folderPath: "/media/kurz/aleber/RSI",
+				}),
+				conversationForSession: vi.fn(),
+			},
+			getTaskFromStack: vi.fn().mockReturnValue({
+				isActivelyRunningTaskLoop: () => true,
+				getPendingWebviewAskTs: () => undefined,
+				continueTaskFromUserMessage,
+			}),
+			showTaskWithId: vi.fn(),
+			postMessageToWebview: vi.fn(),
+		} as unknown as ClineProvider
+		getVisibleInstance.mockReturnValue(provider)
+		getActiveInstances.mockReturnValue([provider])
+		readFile.mockResolvedValue(JSON.stringify({ id: "cv-live", text: "wake", token: "busy-token" }))
+		await expect(consumeWakePayloadAfterSidebarReady({ appendLine: vi.fn() }, 80, provider)).resolves.toBe(false)
+		expect(continueTaskFromUserMessage).not.toHaveBeenCalled()
+		expect(unlink).not.toHaveBeenCalled()
+		expect(writeFile).not.toHaveBeenCalled()
 	})
 
 	it("selects the runner file payload token when URI arguments have no token", () => {

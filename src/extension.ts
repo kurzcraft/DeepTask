@@ -398,7 +398,7 @@ export async function activate(context: vscode.ExtensionContext) {
 		void (async () => {
 			try {
 				await vscode.commands.executeCommand(`${ClineProvider.sideBarId}.focus`)
-				await consumeWakePayloadAfterSidebarReady(outputChannel, 25000, provider)
+				await consumeWakePayloadAfterSidebarReady(outputChannel, 8000, provider)
 			} catch (error) {
 				outputChannel.appendLine(`Error consuming self-wake payload: ${error}`)
 			}

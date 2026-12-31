@@ -177,6 +177,7 @@ class WindowInfo:
     y: int = 0
     w: int = 0
     h: int = 0
+    pid: int = 0
 
 
 # Hidden singleton / splash surfaces stay after the editor closes (20x20, 400x400).
@@ -417,10 +418,87 @@ def list_codium_windows() -> list[WindowInfo]:
                 info.w = int(v)
             elif k == "HEIGHT":
                 info.h = int(v)
+        pid_proc = run(["xdotool", "getwindowpid", wid])
+        try:
+            info.pid = int(pid_proc.stdout.strip())
+        except ValueError:
+            info.pid = 0
         if not is_real_editor_window(info):
             continue
         out.append(info)
     return out
+
+
+def window_owner_pid(wid: str) -> int:
+    proc = run(["xdotool", "getwindowpid", wid])
+    try:
+        return int(proc.stdout.strip())
+    except ValueError:
+        return 0
+
+
+def audit_pid(pid: int) -> dict[str, str]:
+    argv = read_cmdline(pid)
+    try:
+        cwd = os.readlink(f"/proc/{pid}/cwd")
+    except OSError:
+        cwd = ""
+    info = proc_session_info(pid)
+    return {
+        "argv": argv,
+        "cwd": cwd,
+        "ppid": str(info[0] if info else ""),
+        "pgrp": str(info[1] if info else ""),
+        "sid": str(info[2] if info else ""),
+        "start_ticks": str(info[3] if info else ""),
+    }
+
+
+def is_current_workspace_window(win: WindowInfo, workspace: str) -> bool:
+    name = Path(workspace).name.lower() if workspace else Path(DEFAULT_WORKSPACE).name.lower()
+    return bool(name) and name in win.title.lower()
+
+
+def ordered_close_windows(windows: list[WindowInfo], workspace: str) -> list[WindowInfo]:
+    current = [win for win in windows if is_current_workspace_window(win, workspace)]
+    others = [win for win in windows if win not in current]
+    return others + current
+
+
+def cmd_close(args: argparse.Namespace | None = None) -> int:
+    """One-shot foreground close: every real editor window, current workspace last."""
+    workspace = DEFAULT_WORKSPACE
+    if args is not None:
+        workspace = str(getattr(args, "workspace", "") or DEFAULT_WORKSPACE)
+    windows = list_codium_windows()
+    ordered = ordered_close_windows(windows, workspace)
+    closed: list[dict[str, object]] = []
+    for win in ordered:
+        pid = win.pid or window_owner_pid(win.wid)
+        audit = audit_pid(pid) if pid else {}
+        log(
+            "close_audit "
+            f"wid={win.wid} title={win.title!r} pid={pid or '-'} "
+            f"argv={audit.get('argv', '')!r} cwd={audit.get('cwd', '')} "
+            f"ppid={audit.get('ppid', '-')} pgrp={audit.get('pgrp', '-')} "
+            f"sid={audit.get('sid', '-')}"
+        )
+        run(["xdotool", "windowclose", win.wid])
+        closed.append({"wid": win.wid, "title": win.title, "pid": pid})
+    deadline = time.time() + 8.0
+    while time.time() < deadline and list_codium_windows():
+        time.sleep(0.1)
+    leftover = term_leftover_gui_mains_if_headless()
+    remaining = [win.title for win in list_codium_windows()]
+    result = {
+        "ok": not remaining,
+        "closed": closed,
+        "leftover_term": leftover,
+        "remaining": remaining,
+    }
+    print(json.dumps(result, ensure_ascii=False))
+    log("close_result " + json.dumps(result, ensure_ascii=False))
+    return 0 if result["ok"] else 1
 
 
 def codium_running() -> bool:
@@ -1150,7 +1228,7 @@ def cli_ready() -> bool:
     return False
 
 
-def wait_cli_ipc(timeout_s: float = 25.0) -> bool:
+def wait_cli_ipc(timeout_s: float = 8.0) -> bool:
     """Cold start: wait until CLI can reach the instance. Never use main.sock."""
     deadline = time.time() + timeout_s
     while time.time() < deadline:
@@ -1166,35 +1244,37 @@ def ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
     return _ensure_and_send(args)
 
 
-def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
-    """Write JSON payload, then either let activate consume it (cold) or URI-nudge (warm).
+def wait_until_workspace_windows_closed() -> None:
+    """Block until no workspace editor windows remain. Do not write payload or URI."""
+    last_log = 0.0
+    while list_workspace_windows():
+        now = time.time()
+        if now - last_log >= 10:
+            log("wait until workspace windows are closed; no payload, no URI")
+            last_log = now
+        time.sleep(0.2)
 
-    Cold start must not OCR-inspect or URI-send before the sidebar exists: that
-    races consumeWakePayloadAfterSidebarReady and times out. The extra-message
-    contract is send-payload.json + token ack.
+
+def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
+    """Cold start only: wait for close, then send-payload.json + pathless --reuse-window.
+
+    Warm windows must not URI-nudge or write payload. That injects into the still-open
+    chat, the daemon exits, and close never auto-opens. Extra-message contract is
+    payload file + token ack after activate consumes it.
     """
     result: dict[str, Any] = {"ts": utc_now(), "ok": False, "skipped": [], "actions": []}
-    payload_path, payload_token = write_send_payload(args.task_id, args.message)
+    if list_workspace_windows():
+        result["actions"].append("wait_until_workspace_windows_closed")
+        wait_until_workspace_windows_closed()
+    _payload_path, payload_token = write_send_payload(args.task_id, args.message)
     result["actions"].append("write_send_payload")
-    cold = not list_workspace_windows()
-    if cold:
-        launched = launch_codium(args.workspace)
-        result["actions"].append("launch_codium")
-        if not launched:
-            result["error"] = "launch_failed_no_window"
-            STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
-            return result
-        ack_timeout = 25.0
-    else:
-        result["skipped"].append("codium_already_running")
-        ipc_ok = wait_cli_ipc(8.0)
-        result["actions"].append(f"wait_cli_ipc:{ipc_ok}")
-        if ipc_ok and payload_path.exists():
-            dismiss_command_ui()
-            nudge_send_command(args.task_id, payload_path)
-            result["actions"].append("nudge_send_command")
-        ack_timeout = 8.0
-    if wait_payload_ack(payload_token, ack_timeout):
+    launched = launch_codium(args.workspace)
+    result["actions"].append("launch_codium")
+    if not launched:
+        result["error"] = "launch_failed_no_window"
+        STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
+        return result
+    if wait_payload_ack(payload_token, 8.0):
         result["actions"].append("send_wake_phrase:acknowledged")
         result["ok"] = True
         STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
@@ -1406,6 +1486,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("daemon", parents=[common])
     sub.add_parser("stop", parents=[common])
     sub.add_parser("status", parents=[common])
+    sub.add_parser("close", parents=[common], help="One-shot foreground close: all windows, current last.")
     return p
 
 
@@ -1413,6 +1494,8 @@ def main() -> int:
     args = build_parser().parse_args()
     if args.cmd == "status":
         return cmd_status(args)
+    if args.cmd == "close":
+        return cmd_close(args)
     if args.cmd == "stop":
         return cmd_stop(args)
     if not require_task_id(args):

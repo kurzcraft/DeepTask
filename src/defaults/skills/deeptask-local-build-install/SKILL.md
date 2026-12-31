@@ -2,14 +2,14 @@
 name: deeptask-local-build-install
 description: |-
     Local-only DeepTask VSIX pipeline: version follows src/package.json (now
-    9.4.6+). Update CHANGELOG under the current version heading. Run
+    9.6.0). Update CHANGELOG under the current version heading. Run
     scripts_package_install_deeptask_vsix.sh, then close ALL VSCodium windows
     so self-wake restores this chat. Reload Window is not live verify.
     First close only after /proc/<pid>/cmdline contains --task-id <this host id>.
     Canonical self-wake is the builtin skill under vscode/deeptask, not a user copy.
     No Marketplace, no GitHub release. Bump only when the user names the new version.
     Use this skill when the user asks to "build the extension", "package a VSIX",
-    "install the build into VSCodium/VS Code", "rebuild 9.4.6", or any variation
+    "install the build into VSCodium/VS Code", "rebuild 9.6.0", or any variation
     of local extension build + install verification.
 ---
 
@@ -85,8 +85,8 @@ Rules:
 
 ### Step 2: Version + CHANGELOG (follows `src/package.json`)
 
-**Current product (2026-12-05):** local DeepTask is whatever
-`src/package.json` `version` says (now `9.4.6`). Same-version
+**Current product (2026-12-31):** local DeepTask is whatever
+`src/package.json` `version` says (now `9.6.0`). Same-version
 re-package/re-install is the default. Do **not** bump unless the user
 explicitly names the new version in this conversation.
 
@@ -104,7 +104,7 @@ explicitly names the new version in this conversation.
 
 ### Step 3: Package the VSIX
 
-**Verified entry (2026-12-05, current 9.4.6):** do **not** run `pnpm vsix` as the
+**Verified entry (2026-12-31, current 9.6.0):** do **not** run `pnpm vsix` as the
 install/release packager. Turbo `vsix` skips the force webview rebuild, legacy
 branding patch, `vscode:prepublish` strip, copy-to-repo-root, and
 installed-bundle sha256 check.
@@ -169,7 +169,7 @@ bundler ate.
 **Survives minify (assert these):** IPC / state **string literals** that the
 host and webview exchange, e.g. `userMessageRail`, `transcriptLength`,
 `requestCommandOutput`, `commandOutputFull`, `clineMessagesTombstoned`.
-9.4.6 reuses `requestTranscriptPage` as the **focus-window** IPC (rail tick
+9.6.0 reuses `requestTranscriptPage` as the **focus-window** IPC (rail tick
 outside the projected head+tail). Assert it. Do **not** assert removed
 sliding-page fields (`transcriptPageIsLiveTail`, `transcriptPageMode`).
 Prompt or path literals shipped as strings (`.inc-idx.json`,
@@ -321,7 +321,7 @@ A single foreground `self_wake.py once` delivery can test message routing withou
   paths (`scripts/deeptask/scripts_package_*.sh` already pin them).
 - Canonical wrapper shape (2026-11-25): call the **install** script, then
   **one** checker. See `EXTRA/bash/package_install_938_fold_display.sh`.
-- Version discipline: current product is `src/package.json` (now 9.4.6).
+- Version discipline: current product is `src/package.json` (now 9.6.0).
   Same-version re-package after code changes is the default. Never invent
   a bump; never restore 9.3.8.
 - Edit this skill at `~/.deeptask/skills/deeptask-local-build-install/SKILL.md`,
@@ -336,7 +336,7 @@ A single foreground `self_wake.py once` delivery can test message routing withou
 
 **User says:** "打包安装"
 
-**Action:** Stay on `src/package.json` (now `9.4.6`). Run fold/project tests
+**Action:** Stay on `src/package.json` (now `9.6.0`). Run fold/project tests
 with `cd packages/core && pnpm test src/message-utils/__tests__/projectCommandOutput.spec.ts`.
 Write an `EXTRA/bash/` wrapper that calls
 `scripts/deeptask/scripts_package_install_deeptask_vsix.sh`, then
