@@ -799,6 +799,7 @@ export interface WebviewMessage {
 		| "clearTask"
 		| "didShowAnnouncement"
 		| "selectImages"
+		| "captureScreenshot" // kilocode_change: paperclip screenshot + optional comment
 		| "exportCurrentTask"
 		| "shareCurrentTask"
 		| "showTaskWithId"

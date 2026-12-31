@@ -495,7 +495,9 @@
 		"noResults": "Không có kết quả",
 		"problems": "Vấn đề",
 		"terminal": "Terminal",
-		"url": "Dán URL để lấy nội dung"
+		"url": "Dán URL để lấy nội dung",
+		"addImage": "Add Image",
+		"screenshot": "Screenshot and comment"
 	},
 	"queuedMessages": {
 		"title": "Tin nhắn trong hàng đợi",

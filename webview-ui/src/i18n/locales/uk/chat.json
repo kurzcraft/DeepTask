@@ -563,7 +563,9 @@
 		"noResults": "Результатів немає",
 		"problems": "Проблеми",
 		"terminal": "Термінал",
-		"url": "Вставити URL для отримання вмісту"
+		"url": "Вставити URL для отримання вмісту",
+		"addImage": "Add Image",
+		"screenshot": "Screenshot and comment"
 	},
 	"todo": {
 		"partial": "{{completed}} з {{total}} завдань виконано",

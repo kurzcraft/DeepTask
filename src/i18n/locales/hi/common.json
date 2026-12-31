@@ -283,5 +283,13 @@
 		"copyInstructions": "नीचे त्रुटि विवरण कॉपी करें:",
 		"errorStack": "त्रुटि स्टैक",
 		"componentStack": "कॉम्पोनेंट स्टैक"
+	},
+	"screenshot": {
+		"progress": "Select a screen region to capture",
+		"commentTitle": "Screenshot comment",
+		"commentPrompt": "Add what the model should focus on (optional)",
+		"commentPlaceholder": "Optional comment",
+		"unavailable": "No screenshot tool is available on this system.",
+		"failed": "Screenshot capture failed."
 	}
 }

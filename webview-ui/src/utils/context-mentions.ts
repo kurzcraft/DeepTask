@@ -107,6 +107,7 @@ export enum ContextMenuOptionType {
 	NoResults = "noResults",
 	Mode = "mode", // Add mode type
 	Image = "image", // kilocode_change
+	Screenshot = "screenshot", // kilocode_change: capture region + optional comment
 	Command = "command", // Add command type
 	SectionHeader = "sectionHeader", // Add section header type
 }
@@ -256,6 +257,7 @@ export function getContextMenuOptions(
 			{ type: ContextMenuOptionType.Folder },
 			{ type: ContextMenuOptionType.File },
 			{ type: ContextMenuOptionType.Image }, // kilocode_change
+			{ type: ContextMenuOptionType.Screenshot }, // kilocode_change: capture region + optional comment
 			{ type: ContextMenuOptionType.Git },
 		]
 	}
@@ -279,6 +281,18 @@ export function getContextMenuOptions(
 	}
 	if ("terminal".startsWith(lowerQuery)) {
 		suggestions.push({ type: ContextMenuOptionType.Terminal })
+	}
+	if ("image".startsWith(lowerQuery) || "图片".startsWith(query) || "添加图片".startsWith(query)) {
+		suggestions.push({ type: ContextMenuOptionType.Image })
+	}
+	if (
+		"screenshot".startsWith(lowerQuery) ||
+		"shot".startsWith(lowerQuery) ||
+		"截屏".startsWith(query) ||
+		"截图".startsWith(query) ||
+		"截图评论".startsWith(query)
+	) {
+		suggestions.push({ type: ContextMenuOptionType.Screenshot })
 	}
 	if (query.startsWith("http")) {
 		suggestions.push({ type: ContextMenuOptionType.URL, value: query })

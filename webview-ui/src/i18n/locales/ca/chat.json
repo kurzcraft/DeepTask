@@ -502,7 +502,9 @@
 		"noResults": "Sense resultats",
 		"problems": "Problemes",
 		"terminal": "Terminal",
-		"url": "Enganxa la URL per obtenir-ne el contingut"
+		"url": "Enganxa la URL per obtenir-ne el contingut",
+		"addImage": "Add Image",
+		"screenshot": "Screenshot and comment"
 	},
 	"todo": {
 		"partial": "{{completed}} de {{total}} tasques pendents fetes",

@@ -167,7 +167,9 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
 				return <span>{t("chat:contextMenu.noResults")}</span>
 			// kilocode_change start
 			case ContextMenuOptionType.Image:
-				return <span>Add Image</span>
+				return <span>{t("chat:contextMenu.addImage")}</span>
+			case ContextMenuOptionType.Screenshot:
+				return <span>{t("chat:contextMenu.screenshot")}</span>
 			// kilocode_change end
 			case ContextMenuOptionType.Git:
 				if (option.value) {
@@ -254,6 +256,8 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
 			// kilocode_change start
 			case ContextMenuOptionType.Image:
 				return "device-camera"
+			case ContextMenuOptionType.Screenshot:
+				return "device-camera-video"
 			// kilocode_change end
 			case ContextMenuOptionType.Git:
 				return "git-commit"

@@ -556,7 +556,9 @@
 		"noResults": "لا توجد نتائج",
 		"problems": "المشاكل",
 		"terminal": "الطرفية",
-		"url": "لصق الرابط لجلب المحتوى"
+		"url": "لصق الرابط لجلب المحتوى",
+		"addImage": "Add Image",
+		"screenshot": "Screenshot and comment"
 	},
 	"text": {
 		"rooSaid": "قال Kilo"

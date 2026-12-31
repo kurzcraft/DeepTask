@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>Download Deeptask 9.6.0</strong></a>
+  <a href="https://github.com/kurzcraft/DeepTask/releases/latest"><strong>Download Deeptask 9.6.1</strong></a>
   ·
   <a href="#start-in-three-minutes">Quick Start</a>
   ·
@@ -35,6 +35,8 @@
   <a href="#architecture-and-trust">Architecture</a>
 </p>
 
+> **Deeptask 9.6.1** The paperclip `@` menu now includes **Screenshot and comment**: capture a screen region, optionally annotate it, and attach both the image and comment to the composer. Falsification: the paperclip list has no screenshot item; the captured image never becomes an attachment; a typed comment overwrites existing composer text.
+>
 > **Deeptask 9.6.0** The left folder rail keeps a persistent Background Commands heading above the folder list even when no rows are running. The list shows only `execute_command` processes that no longer block inference (`backgrounded`); a wait that still holds the model stays off the rail, and switching back to that chat still restores Run/Kill/Continue. Each listed row has a kill button that aborts that task's shell instead of the focused chat. A start script that forks and exits immediately (`self_wake.py start`) keeps the daemon on the rail when a parsed `pid=` is still alive, and Kill sends SIGTERM to that pid. A hard `timeout` abort still removes the row. `activeCommands` is posted into webview state so the heading is not missing after install. Force Continue stays on a live command wait only; leftover `proceedWhileRunning` text after the shell exits or the next API turn starts no longer keeps the button. Pause/cancel resume no longer resends the previous user prompt as a new turn; only an edited resend keeps that prefix. Falsification: the heading disappears when no background process is running; a blocking wait appears on the rail; a forked daemon vanishes from the rail after the parent exits; kill targets the current conversation; Force Continue remains after the command ends; Pause resume inserts the last user prompt again.
 >
 > **Deeptask 9.5.9** A live conversation after continuation or retry no longer stays idle on the left rail because a stale `completedAt` marker blocked the spinner. Completing a task stays on that chat instead of jumping to an empty New Chat snapshot. After a command finishes, the integrated terminal scrolls back to the bottom prompt and returns the captured `LOG=` / `EXIT=` tail so the model does not need the log file. The latest finished command keeps its green/red status dot instead of remaining on a spinner because it is last. Compacting a huge newest command dump still keeps the `LOG=` / `EXIT=` tail instead of only the webpack head. Falsification: a running chat still shows the idle rail icon; a completed subagent spins again from leftover occupancy; task completion jumps to the empty home; the terminal stays at the top after a command; the model cannot see `EXIT=`; the latest command has no color status dot after it finishes; a huge command dump still shows only the head.

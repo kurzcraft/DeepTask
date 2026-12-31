@@ -494,7 +494,9 @@
 		"noResults": "Geen resultaten",
 		"problems": "Problemen",
 		"terminal": "Terminal",
-		"url": "Plak URL om inhoud op te halen"
+		"url": "Plak URL om inhoud op te halen",
+		"addImage": "Add Image",
+		"screenshot": "Screenshot and comment"
 	},
 	"queuedMessages": {
 		"title": "Berichten in wachtrij",

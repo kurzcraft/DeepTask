@@ -286,5 +286,13 @@
 		"copyInstructions": "複製下方的錯誤詳情：",
 		"errorStack": "錯誤堆疊",
 		"componentStack": "元件堆疊"
+	},
+	"screenshot": {
+		"progress": "請框選要擷取的螢幕區域",
+		"commentTitle": "截圖評論",
+		"commentPrompt": "補充模型應關注的內容（可選）",
+		"commentPlaceholder": "可選評論",
+		"unavailable": "目前系統沒有可用的截圖工具。",
+		"failed": "截圖失敗。"
 	}
 }

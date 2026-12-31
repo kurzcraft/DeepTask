@@ -494,7 +494,9 @@
 		"noResults": "Brak wyników",
 		"problems": "Problemy",
 		"terminal": "Terminal",
-		"url": "Wklej adres URL, aby pobrać zawartość"
+		"url": "Wklej adres URL, aby pobrać zawartość",
+		"addImage": "Add Image",
+		"screenshot": "Screenshot and comment"
 	},
 	"queuedMessages": {
 		"title": "Wiadomości w kolejce",

@@ -494,7 +494,9 @@
 		"noResults": "Tidak ada hasil",
 		"problems": "Masalah",
 		"terminal": "Terminal",
-		"url": "Tempel URL untuk mengambil konten"
+		"url": "Tempel URL untuk mengambil konten",
+		"addImage": "Add Image",
+		"screenshot": "Screenshot and comment"
 	},
 	"queuedMessages": {
 		"title": "Pesan Antrian",

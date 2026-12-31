@@ -494,7 +494,9 @@
 		"noResults": "결과 없음",
 		"problems": "문제",
 		"terminal": "터미널",
-		"url": "콘텐츠를 가져올 URL 붙여넣기"
+		"url": "콘텐츠를 가져올 URL 붙여넣기",
+		"addImage": "Add Image",
+		"screenshot": "Screenshot and comment"
 	},
 	"queuedMessages": {
 		"title": "대기열 메시지",

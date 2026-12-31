@@ -2,6 +2,7 @@
 import {
 	shouldCompactRendererFromSensor,
 	shouldRecycleBannerHeapFromSensor,
+	shouldRecycleBeforeWebviewLaunch,
 	shouldRecycleDeadDocumentFromSensor,
 	shouldRecycleHeapFromSensor,
 	shouldRecycleWebviewFromSensor,
@@ -151,6 +152,13 @@ describe("shouldRecycleWebviewFromSensor", () => {
 				webview: { heapPercent: "90" },
 			}),
 		).toBe(false)
+	})
+})
+
+describe("shouldRecycleBeforeWebviewLaunch", () => {
+	it("does not recycle before the webview has launched", () => {
+		expect(shouldRecycleBeforeWebviewLaunch(false)).toBe(true)
+		expect(shouldRecycleBeforeWebviewLaunch(true)).toBe(false)
 	})
 })
 

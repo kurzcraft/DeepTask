@@ -494,7 +494,9 @@
 		"noResults": "結果なし",
 		"problems": "問題",
 		"terminal": "ターミナル",
-		"url": "URLを貼り付けてコンテンツを取得"
+		"url": "URLを貼り付けてコンテンツを取得",
+		"addImage": "Add Image",
+		"screenshot": "Screenshot and comment"
 	},
 	"queuedMessages": {
 		"title": "キューメッセージ",

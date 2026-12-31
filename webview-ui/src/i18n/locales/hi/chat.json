@@ -494,7 +494,9 @@
 		"noResults": "कोई परिणाम नहीं",
 		"problems": "समस्याएँ",
 		"terminal": "टर्मिनल",
-		"url": "सामग्री लाने के लिए URL पेस्ट करें"
+		"url": "सामग्री लाने के लिए URL पेस्ट करें",
+		"addImage": "Add Image",
+		"screenshot": "Screenshot and comment"
 	},
 	"queuedMessages": {
 		"title": "कतार में संदेश",

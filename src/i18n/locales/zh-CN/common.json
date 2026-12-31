@@ -291,5 +291,13 @@
 		"copyInstructions": "复制下方的错误详情:",
 		"errorStack": "错误堆栈",
 		"componentStack": "组件堆栈"
+	},
+	"screenshot": {
+		"progress": "请框选要截取的屏幕区域",
+		"commentTitle": "截图评论",
+		"commentPrompt": "补充模型应关注的内容（可选）",
+		"commentPlaceholder": "可选评论",
+		"unavailable": "当前系统没有可用的截屏工具。",
+		"failed": "截屏失败。"
 	}
 }

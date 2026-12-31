@@ -504,7 +504,9 @@
 		"noResults": "No results",
 		"problems": "Problems",
 		"terminal": "Terminal",
-		"url": "Paste URL to fetch contents"
+		"url": "Paste URL to fetch contents",
+		"addImage": "Add Image",
+		"screenshot": "Screenshot and comment"
 	},
 	"todo": {
 		"partial": "{{completed}} of {{total}} to-dos done",

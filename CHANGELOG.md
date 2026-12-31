@@ -1,5 +1,9 @@
 # Deeptask
 
+## 9.6.1
+
+- Paperclip `@` menu now includes **Screenshot and comment**: capture a screen region, optionally annotate it, and attach both the image and comment to the composer.
+
 ## 9.6.0
 
 ### Minor Changes

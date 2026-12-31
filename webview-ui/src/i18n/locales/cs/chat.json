@@ -550,7 +550,9 @@
 		"noResults": "Žádné výsledky",
 		"problems": "Problémy",
 		"terminal": "Terminál",
-		"url": "Vložit URL pro získání obsahu"
+		"url": "Vložit URL pro získání obsahu",
+		"addImage": "Add Image",
+		"screenshot": "Screenshot and comment"
 	},
 	"todo": {
 		"partial": "{{completed}} z {{total}} úkolů hotovo",

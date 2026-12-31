@@ -494,7 +494,9 @@
 		"noResults": "No hay resultados",
 		"problems": "Problemas",
 		"terminal": "Terminal",
-		"url": "Pega la URL para obtener el contenido"
+		"url": "Pega la URL para obtener el contenido",
+		"addImage": "Add Image",
+		"screenshot": "Screenshot and comment"
 	},
 	"queuedMessages": {
 		"title": "Mensajes en cola",

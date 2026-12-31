@@ -495,7 +495,9 @@
 		"noResults": "Sonuç yok",
 		"problems": "Sorunlar",
 		"terminal": "Terminal",
-		"url": "İçeriği getirmek için URL'yi yapıştırın"
+		"url": "İçeriği getirmek için URL'yi yapıştırın",
+		"addImage": "Add Image",
+		"screenshot": "Screenshot and comment"
 	},
 	"queuedMessages": {
 		"title": "Sıradaki Mesajlar",

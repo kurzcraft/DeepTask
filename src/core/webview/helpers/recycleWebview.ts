@@ -138,6 +138,10 @@ export function shouldRecycleWebviewFromSensor(
 	return false
 }
 
+export function shouldRecycleBeforeWebviewLaunch(isViewLaunched: boolean): boolean {
+	return !isViewLaunched
+}
+
 export function shouldCompactRendererFromSensor(
 	values?: Record<string, unknown>,
 	panelVisible?: boolean,

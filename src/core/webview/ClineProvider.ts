@@ -3221,7 +3221,7 @@ export class ClineProvider
 		} catch (error) {
 			return {
 				ok: false,
-				reason: `Failed to switch provider profile: ${error instanceof Error ? error.message : String(error)}`,
+				reason: `Provider preflight failed: ${error instanceof Error ? error.message : String(error)}`,
 			}
 		}
 	}

@@ -238,7 +238,7 @@ describe("getContextMenuOptions", () => {
 
 	it("should return all option types for empty query", () => {
 		const result = getContextMenuOptions("", null, [])
-		expect(result).toHaveLength(7) // kilocode_change: added image option
+		expect(result).toHaveLength(8) // kilocode_change: added image + screenshot options
 		expect(result.map((item) => item.type)).toEqual([
 			ContextMenuOptionType.Problems,
 			ContextMenuOptionType.Terminal,
@@ -246,8 +246,15 @@ describe("getContextMenuOptions", () => {
 			ContextMenuOptionType.Folder,
 			ContextMenuOptionType.File,
 			ContextMenuOptionType.Image, // kilocode_change
+			ContextMenuOptionType.Screenshot, // kilocode_change: capture region + optional comment
 			ContextMenuOptionType.Git,
 		])
+	})
+
+	it("should match screenshot queries", () => {
+		expect(getContextMenuOptions("shot", null, [])[0].type).toBe(ContextMenuOptionType.Screenshot)
+		expect(getContextMenuOptions("截屏", null, [])[0].type).toBe(ContextMenuOptionType.Screenshot)
+		expect(getContextMenuOptions("截图评论", null, [])[0].type).toBe(ContextMenuOptionType.Screenshot)
 	})
 
 	it("should filter by selected type when query is empty", () => {

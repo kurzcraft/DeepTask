@@ -71,6 +71,7 @@ import { openFile } from "../../integrations/misc/open-file"
 import { openHtmlAppInEditor } from "../../activate/htmlAppsExplorer"
 import { openImage, saveImage } from "../../integrations/misc/image-handler"
 import { selectImages } from "../../integrations/misc/process-images"
+import { captureScreenshotWithComment } from "../../integrations/misc/capture-screenshot"
 import { getTheme } from "../../integrations/theme/getTheme"
 import { discoverChromeHostUrl, tryChromeHostUrl } from "../../services/browser/browserDiscovery"
 import { searchWorkspaceFiles } from "../../services/search/file-search"
@@ -2049,6 +2050,23 @@ export const webviewMessageHandler = async (
 				messageTs: message.messageTs,
 			})
 			break
+		case "captureScreenshot": {
+			const capture = await captureScreenshotWithComment()
+			if (capture.status !== "ok") {
+				break
+			}
+			await provider.postMessageToWebview({
+				type: "selectedImages",
+				images: [capture.image],
+			})
+			if (capture.comment) {
+				await provider.postMessageToWebview({
+					type: "insertTextToChatArea",
+					text: capture.comment,
+				})
+			}
+			break
+		}
 		case "exportCurrentTask":
 			const currentTaskId = provider.getCurrentTask()?.taskId
 			if (currentTaskId) {

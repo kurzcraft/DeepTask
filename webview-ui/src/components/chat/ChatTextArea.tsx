@@ -263,9 +263,11 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 						setFileSearchResults(message.results || [])
 					}
 				} else if (message.type === "insertTextToChatArea") {
-					// kilocode_change
+					// kilocode_change: append so screenshot comments keep existing composer text
 					if (message.text) {
-						setInputValue(message.text)
+						const current = textAreaRef.current?.value ?? inputValue
+						const trimmed = current.trim()
+						setInputValue(trimmed ? `${trimmed}\n${message.text}` : message.text)
 						setTimeout(() => {
 							if (textAreaRef.current) {
 								textAreaRef.current.focus()
@@ -526,8 +528,8 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 
 		const handleMentionSelect = useCallback(
 			(type: ContextMenuOptionType, value?: string) => {
-				if (type === ContextMenuOptionType.Image) {
-					// kilocode_change start: Image selection handling
+				if (type === ContextMenuOptionType.Image || type === ContextMenuOptionType.Screenshot) {
+					// kilocode_change start: Image / screenshot selection handling
 					// Close the context menu and remove the @character in this case
 					setShowContextMenu(false)
 					setSelectedType(null)
@@ -543,10 +545,13 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 						}
 					}
 
-					// Call the image selection function
-					onSelectImages()
+					if (type === ContextMenuOptionType.Screenshot) {
+						vscode.postMessage({ type: "captureScreenshot" })
+					} else {
+						onSelectImages()
+					}
 					return
-				} // kilocode_change end: Image selection handling
+				} // kilocode_change end: Image / screenshot selection handling
 
 				if (type === ContextMenuOptionType.NoResults) {
 					return

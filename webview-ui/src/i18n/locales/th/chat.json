@@ -572,7 +572,9 @@
 		"noResults": "ไม่มีผลลัพธ์",
 		"problems": "ปัญหา",
 		"terminal": "เทอร์มินัล",
-		"url": "วาง URL เพื่อดึงเนื้อหา"
+		"url": "วาง URL เพื่อดึงเนื้อหา",
+		"addImage": "Add Image",
+		"screenshot": "Screenshot and comment"
 	},
 	"todo": {
 		"partial": "ทำเสร็จ {{completed}} จาก {{total}} รายการ",

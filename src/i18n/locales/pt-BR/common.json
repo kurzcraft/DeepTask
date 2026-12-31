@@ -283,5 +283,13 @@
 		"copyInstructions": "Copie os detalhes do erro abaixo:",
 		"errorStack": "Stack do Erro",
 		"componentStack": "Stack de Componentes"
+	},
+	"screenshot": {
+		"progress": "Select a screen region to capture",
+		"commentTitle": "Screenshot comment",
+		"commentPrompt": "Add what the model should focus on (optional)",
+		"commentPlaceholder": "Optional comment",
+		"unavailable": "No screenshot tool is available on this system.",
+		"failed": "Screenshot capture failed."
 	}
 }

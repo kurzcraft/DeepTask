@@ -505,7 +505,9 @@
 		"noResults": "无结果",
 		"problems": "问题",
 		"terminal": "终端",
-		"url": "粘贴URL以获取内容"
+		"url": "粘贴URL以获取内容",
+		"addImage": "添加图片",
+		"screenshot": "截屏并添加到对话"
 	},
 	"queuedMessages": {
 		"title": "队列消息",
