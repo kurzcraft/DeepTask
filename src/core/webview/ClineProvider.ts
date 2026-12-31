@@ -1,6 +1,7 @@
 import os from "os"
 import * as path from "path"
 import fs from "fs/promises"
+import { readFileSync } from "fs"
 import EventEmitter from "events"
 import { CoalesceLatestWork } from "./helpers/coalesceLatestWork" // kilocode_change
 import {
@@ -14,6 +15,7 @@ import {
 import {
 	shouldCompactRendererFromSensor,
 	shouldRecycleBannerHeapFromSensor,
+	shouldRecycleBeforeWebviewLaunch,
 	shouldRecycleDeadDocumentFromSensor,
 	shouldRecycleHeapFromSensor,
 	shouldRecycleWebviewFromSensor,
@@ -136,6 +138,7 @@ import { getWorkspacePath } from "../../utils/path"
 import { OrganizationAllowListViolationError } from "../../utils/errors"
 
 import { setPanel } from "../../activate/registerCommands"
+import { consumeWakePayloadAfterSidebarReady } from "../../activate/selectParallelConversation"
 
 import { t } from "../../i18n"
 
@@ -356,6 +359,9 @@ export class ClineProvider
 			this.pendingHiddenHeapRecycle = true
 			return false
 		}
+		if (shouldRecycleBeforeWebviewLaunch(this.isViewLaunched)) {
+			return false
+		}
 		const now = Date.now()
 		const inCooldown =
 			!options?.skipCooldown && now - this.lastWebviewRecycleAt < ClineProvider.WEBVIEW_RECYCLE_COOLDOWN_MS
@@ -374,7 +380,7 @@ export class ClineProvider
 			const html =
 				this.contextProxy.extensionMode === vscode.ExtensionMode.Development
 					? await this.getHMRHtmlContent(view.webview)
-					: await this.getHtmlContent(view.webview)
+					: this.getHtmlContent(view.webview)
 			this.isViewLaunched = false
 			this.invalidatePostedClineMessagesCursor()
 			view.webview.html = html
@@ -1149,6 +1155,9 @@ export class ClineProvider
 
 	public ingestRuntimeSensor(values?: Record<string, unknown>) {
 		void this.runtimeSensor?.ingestWebview(values)
+		if (shouldRecycleBeforeWebviewLaunch(this.isViewLaunched)) {
+			return
+		}
 		const panelVisible = this.isWebviewPanelVisible()
 		if (shouldRecycleWebviewFromSensor(values, panelVisible)) {
 			const deadDocument = shouldRecycleDeadDocumentFromSensor(values)
@@ -1492,7 +1501,17 @@ export class ClineProvider
 	}
 
 	/** Folder-rail occupancy follows the task loop, not leftover shell chrome. */
-	private isTaskLoopLiveForRail(task: { isStreaming?: boolean; isActivelyRunningTaskLoop?: () => boolean }): boolean {
+	private isTaskLoopLiveForRail(task: {
+		isStreaming?: boolean
+		isActivelyRunningTaskLoop?: () => boolean
+		isSoftCompletionBoundaryPending?: () => boolean
+	}): boolean {
+		// Soft completion already wrote completedAt. The request loop may still
+		// be draining; occupancy leftover must not treat that drain as live or
+		// it will clear the green-dot timestamp and steal home focus.
+		if (typeof task.isSoftCompletionBoundaryPending === "function" && task.isSoftCompletionBoundaryPending()) {
+			return false
+		}
 		return typeof task.isActivelyRunningTaskLoop === "function"
 			? task.isActivelyRunningTaskLoop()
 			: task.isStreaming === true
@@ -1701,6 +1720,14 @@ export class ClineProvider
 
 	async dispose() {
 		this.log("Disposing ClineProvider...")
+
+		// Snapshot live rail rows BEFORE aborting tasks. Abort releases PTYs,
+		// which SIGHUP non-detached children and posts `exited`; that would
+		// persist [] over the restart snapshot. Close this instance's persist
+		// and freeze empty writes so abort untrack cannot wipe globalState.
+		await this.persistBackgroundedCommands()
+		this.backgroundCommandsPersistClosed = true
+		ClineProvider.backgroundCommandsPersistFrozen = true
 
 		// Clear all tasks from the stack.
 		while (this.clineStack.length > 0) {
@@ -1946,10 +1973,13 @@ export class ClineProvider
 			localResourceRoots: resourceRoots,
 		}
 
+		// Assign html before any further await. Awaiting getState() here left
+		// the vscode-webview iframe on about:blank while Chromium registered
+		// its Service Worker; the later navigation then throws InvalidStateError.
 		webviewView.webview.html =
 			this.contextProxy.extensionMode === vscode.ExtensionMode.Development
 				? await this.getHMRHtmlContent(webviewView.webview)
-				: await this.getHtmlContent(webviewView.webview)
+				: this.getHtmlContent(webviewView.webview)
 
 		// Sets up an event listener to listen for messages passed from the webview view context
 		// and executes code based on the message that is received.
@@ -1966,6 +1996,19 @@ export class ClineProvider
 		})
 		this.webviewDisposables.push(activeEditorSubscription)
 
+		const consumeWakeIfVisible = () => {
+			if (!this.view?.visible) {
+				return
+			}
+			void consumeWakePayloadAfterSidebarReady(
+				{ appendLine: (value: string) => this.log(value) },
+				8000,
+				this,
+			).catch((error) => {
+				this.log(`Error consuming self-wake payload: ${error}`)
+			})
+		}
+
 		// Listen for when the panel becomes visible.
 		// https://github.com/microsoft/vscode-discussions/discussions/840
 		if ("onDidChangeViewState" in webviewView) {
@@ -1974,6 +2017,7 @@ export class ClineProvider
 			const viewStateDisposable = webviewView.onDidChangeViewState(() => {
 				if (this.view?.visible) {
 					this.postMessageToWebview({ type: "action", action: "didBecomeVisible" })
+					consumeWakeIfVisible()
 				} else {
 					this.flushPendingHiddenHeapRecycle()
 				}
@@ -1985,6 +2029,7 @@ export class ClineProvider
 			const visibilityDisposable = webviewView.onDidChangeVisibility(() => {
 				if (this.view?.visible) {
 					this.postMessageToWebview({ type: "action", action: "didBecomeVisible" })
+					consumeWakeIfVisible()
 				} else {
 					this.flushPendingHiddenHeapRecycle()
 				}
@@ -1992,6 +2037,8 @@ export class ClineProvider
 
 			this.webviewDisposables.push(visibilityDisposable)
 		}
+
+		consumeWakeIfVisible()
 
 		// Listen for when the view is disposed
 		// This happens when the user closes the view or when the view is closed programmatically
@@ -2550,11 +2597,7 @@ export class ClineProvider
 		const nonce = getNonce()
 
 		// Get the OpenRouter base URL from configuration
-		const { apiConfiguration, language } = await this.getState()
-		const openRouterBaseUrl = apiConfiguration.openRouterBaseUrl || "https://openrouter.ai"
-		// Extract the domain for CSP
-		const openRouterDomain = openRouterBaseUrl.match(/^(https?:\/\/[^\/]+)/)?.[1] || "https://openrouter.ai"
-		const bootLanguage = language ?? formatLanguage(vscode.env.language)
+		const { openRouterDomain, bootLanguage } = this.getWebviewBootMeta()
 
 		const stylesUri = getUri(webview, this.contextProxy.extensionUri, [
 			"webview-ui",
@@ -2624,6 +2667,14 @@ export class ClineProvider
 		`
 	}
 
+	private getWebviewBootMeta(): { openRouterDomain: string; bootLanguage: string } {
+		const providerSettings = this.contextProxy.getProviderSettings()
+		const openRouterBaseUrl = providerSettings.openRouterBaseUrl || "https://openrouter.ai"
+		const openRouterDomain = openRouterBaseUrl.match(/^(https?:\/\/[^\/]+)/)?.[1] || "https://openrouter.ai"
+		const bootLanguage = this.contextProxy.getGlobalState("language") ?? formatLanguage(vscode.env.language)
+		return { openRouterDomain, bootLanguage }
+	}
+
 	/**
 	 * Defines and returns the HTML that should be rendered within the webview panel.
 	 *
@@ -2635,7 +2686,7 @@ export class ClineProvider
 	 * @returns A template string literal containing the HTML that should be
 	 * rendered within the webview panel
 	 */
-	private async getHtmlContent(webview: vscode.Webview): Promise<string> {
+	private getHtmlContent(webview: vscode.Webview): string {
 		// Get the local path to main script run in the webview,
 		// then convert it to a uri we can use in the webview.
 
@@ -2672,11 +2723,7 @@ export class ClineProvider
 		const nonce = getNonce()
 
 		// Get the OpenRouter base URL from configuration
-		const { apiConfiguration, language } = await this.getState()
-		const openRouterBaseUrl = apiConfiguration.openRouterBaseUrl || "https://openrouter.ai"
-		// Extract the domain for CSP
-		const openRouterDomain = openRouterBaseUrl.match(/^(https?:\/\/[^\/]+)/)?.[1] || "https://openrouter.ai"
-		const bootLanguage = language ?? formatLanguage(vscode.env.language)
+		const { openRouterDomain, bootLanguage } = this.getWebviewBootMeta()
 
 		// Tip: Install the es6-string-html VS Code extension to enable code highlighting below
 		return /*html*/ `
@@ -2949,12 +2996,10 @@ export class ClineProvider
 				const focusHeld = this.resolveStickyTaskTarget() === focusedTaskAtEntry
 
 				if (focusHeld) {
-					await Promise.all([
-						this.updateGlobalState("listApiConfigMeta", listApiConfigMeta),
-						this.updateGlobalState("currentApiConfigName", name),
-						this.providerSettingsManager.setModeConfig(mode, id),
-						this.contextProxy.setProviderSettings(providerSettings),
-					])
+					await this.contextProxy.setProviderSettings(providerSettings)
+					await this.updateGlobalState("listApiConfigMeta", listApiConfigMeta)
+					await this.updateGlobalState("currentApiConfigName", name)
+					await this.providerSettingsManager.setModeConfig(mode, id)
 
 					await TelemetryService.instance.updateIdentity(providerSettings.kilocodeToken ?? "")
 					this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
@@ -3075,16 +3120,10 @@ export class ClineProvider
 			// the same profile can hold different models. Guard the call: test
 			// doubles and partial Task-like objects may omit the setter, and a
 			// throw here used to skip the history write entirely.
-			// During a stream/retry the live handler is still the previous
-			// snapshot; persist the pending/effective overlay so the new
-			// profile name is not paired with the old model.
-			if (typeof task.setTaskApiModelId === "function" && !task.taskApiModelId) {
-				const effective =
-					typeof task.getEffectiveApiConfiguration === "function"
-						? task.getEffectiveApiConfiguration()
-						: task.apiConfiguration
-				task.setTaskApiModelId(effective ? getModelId(effective) : undefined)
-			}
+			// Do not recreate a conversation overlay from getEffectiveApiConfiguration
+			// after an explicit clear. That path reapplied the previous model onto the
+			// newly activated named profile ("Make Active" snapped back to the old model).
+			const stickyModelId = task.taskApiModelId ?? getModelId(task.apiConfiguration)
 
 			const history = this.getGlobalState("taskHistory") ?? []
 			const taskHistoryItem = history.find((item) => item.id === task.taskId)
@@ -3093,7 +3132,7 @@ export class ClineProvider
 				await this.updateTaskHistory({
 					...taskHistoryItem,
 					apiConfigName,
-					apiModelId: task.taskApiModelId,
+					apiModelId: stickyModelId,
 				})
 			}
 		} catch (error) {
@@ -3107,12 +3146,14 @@ export class ClineProvider
 	}
 
 	/**
-	 * Validate a provider profile against the live task before committing it.
-	 * The current profile remains untouched until both checks pass.
+	 * Apply a provider profile / model from the chat footer immediately.
+	 * Same-profile model changes persist to the named config so the picker
+	 * does not snap back. Cross-profile switches activate the stored profile.
+	 * A live connectivity probe used to block the footer picker entirely.
 	 */
 	async switchProviderProfileWithPreflight(
 		name: string,
-		task: Task,
+		task?: Task,
 		modelId?: string,
 	): Promise<{ ok: true; modelId: string } | { ok: false; reason: string }> {
 		try {
@@ -3143,57 +3184,51 @@ export class ClineProvider
 			const candidate = buildApiHandler(providerSettings)
 			const candidateModel = candidate.getModel()
 			const targetContextWindow = candidateModel.info.contextWindow
-			const currentContextTokens = task.getTokenUsage().contextTokens ?? 0
 			if (!Number.isFinite(targetContextWindow) || targetContextWindow <= 0) {
 				return { ok: false, reason: `Model "${candidateModel.id}" did not report a valid context window.` }
 			}
-			if (currentContextTokens >= targetContextWindow) {
-				return {
-					ok: false,
-					reason: `Current context (${currentContextTokens} tokens) exceeds model "${candidateModel.id}" context window (${targetContextWindow} tokens).`,
+			if (task) {
+				const currentContextTokens = task.getTokenUsage().contextTokens ?? 0
+				if (currentContextTokens >= targetContextWindow) {
+					return {
+						ok: false,
+						reason: `Current context (${currentContextTokens} tokens) exceeds model "${candidateModel.id}" context window (${targetContextWindow} tokens).`,
+					}
 				}
 			}
 
-			const probeStream = candidate.createMessage(
-				"Respond with one short confirmation.",
-				[{ role: "user", content: "Connectivity probe. Reply with OK." }],
-				{ taskId: task.taskId, store: false, suppressPreviousResponseId: true },
-			)
-			const iterator = probeStream[Symbol.asyncIterator]()
-			const firstChunk = await iterator.next()
-			if (firstChunk.done || firstChunk.value?.type === "error") {
-				return { ok: false, reason: `Model "${candidateModel.id}" did not return a valid response.` }
-			}
-			await iterator.return?.(undefined)
-			if (modelId && typeof task.setTaskApiModelId === "function") {
+			if (modelId && task && typeof task.setTaskApiModelId === "function") {
 				task.setTaskApiModelId(modelId)
 			}
 			const currentName = this.getValue("currentApiConfigName")
 			const sameProfile = currentName === name
-			// Same-profile model changes must not activate the named profile:
-			// activateProviderProfile posts the profile default and snaps the
-			// footer picker back. Overlay stays conversation-scoped.
-			if (!sameProfile) {
-				await this.activateProviderProfile({ name })
-			}
-			// Rebuild from overlayed settings, not the stored profile default.
-			this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
+			// Persist same-profile model changes immediately. A live connectivity
+			// probe used to block the footer picker, and activateProviderProfile
+			// reloads the stored default which snapped the picker back.
 			if (sameProfile) {
-				await this.persistStickyProviderProfileToCurrentTask(name)
+				await this.providerSettingsManager.saveConfig(name, providerSettings)
+				await this.contextProxy.setProviderSettings(providerSettings)
+				this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
+				if (task) {
+					await this.persistStickyProviderProfileToCurrentTask(name)
+				}
 				await this.postStateToWebview()
+			} else {
+				await this.activateProviderProfile({ name }, { clearModelOverlay: !modelId })
+				this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
 			}
 			return { ok: true, modelId: candidateModel.id }
 		} catch (error) {
 			return {
 				ok: false,
-				reason: `Provider preflight failed: ${error instanceof Error ? error.message : String(error)}`,
+				reason: `Failed to switch provider profile: ${error instanceof Error ? error.message : String(error)}`,
 			}
 		}
 	}
 
 	activateProviderProfile(
 		args: { name: string } | { id: string },
-		options?: { persistModeConfig?: boolean; persistTaskHistory?: boolean },
+		options?: { persistModeConfig?: boolean; persistTaskHistory?: boolean; clearModelOverlay?: boolean },
 	): Promise<void> {
 		const focusedTaskAtEntry = this.resolveStickyTaskTarget()
 		const activation = this.providerProfileActivation.then(() =>
@@ -3205,13 +3240,20 @@ export class ClineProvider
 
 	private async activateProviderProfileTransaction(
 		args: { name: string } | { id: string },
-		options: { persistModeConfig?: boolean; persistTaskHistory?: boolean } | undefined,
+		options: { persistModeConfig?: boolean; persistTaskHistory?: boolean; clearModelOverlay?: boolean } | undefined,
 		focusedTaskAtEntry: Task | undefined,
 	) {
 		const { name, id, ...providerSettings } = await this.providerSettingsManager.activateProfile(args)
 
 		const persistModeConfig = options?.persistModeConfig ?? true
 		const persistTaskHistory = options?.persistTaskHistory ?? true
+		// User-initiated activation must drop the previous conversation overlay.
+		// Otherwise the footer keeps showing the model from before "Make Active"
+		// and persistSticky can write that old model onto the newly named profile.
+		const clearModelOverlay = options?.clearModelOverlay ?? persistTaskHistory
+		if (clearModelOverlay && focusedTaskAtEntry && typeof focusedTaskAtEntry.setTaskApiModelId === "function") {
+			focusedTaskAtEntry.setTaskApiModelId(undefined)
+		}
 		const listApiConfigMeta = await this.providerSettingsManager.listConfig()
 		const focusedTaskNow = this.resolveStickyTaskTarget()
 		const focusHeld = focusedTaskNow === focusedTaskAtEntry
@@ -3221,11 +3263,11 @@ export class ClineProvider
 		// not rewrite the global/UI provider. Restoration (persistTaskHistory
 		// false) still writes global state because that IS the focused chat.
 		if (focusHeld || !persistTaskHistory) {
-			await Promise.all([
-				this.contextProxy.setValue("listApiConfigMeta", listApiConfigMeta),
-				this.contextProxy.setValue("currentApiConfigName", name),
-				this.contextProxy.setProviderSettings(providerSettings),
-			])
+			// Write provider settings before renaming the active profile. Parallel
+			// setValue used to leave the new name paired with the previous model.
+			await this.contextProxy.setProviderSettings(providerSettings)
+			await this.contextProxy.setValue("listApiConfigMeta", listApiConfigMeta)
+			await this.contextProxy.setValue("currentApiConfigName", name)
 		} else {
 			await this.contextProxy.setValue("listApiConfigMeta", listApiConfigMeta)
 			if (focusedTaskAtEntry) {
@@ -3683,7 +3725,13 @@ export class ClineProvider
 	private async flushStateToWebview(force = false): Promise<void> {
 		if (this.stateSnapshotDisposed) return
 		const cursor = this.clineMessagesCursor()
-		let includeClineMessages = shouldPostClineMessages(force, cursor, this.lastPostedClineMessagesCursor)
+		// Home / New Chat must always carry the empty page. The pending cursor
+		// is the same "empty" token as a missing focused task, so an omit here
+		// would keep the stack-top background transcript on screen.
+		let includeClineMessages =
+			force ||
+			Boolean(this.pendingNewConversation) ||
+			shouldPostClineMessages(force, cursor, this.lastPostedClineMessagesCursor)
 		let state = await this.getStateToPostToWebview({ includeClineMessages })
 		if (this.stateSnapshotDisposed) return
 		// getStateToPostToWebview always reads the live focused task. An omit
@@ -3695,6 +3743,10 @@ export class ClineProvider
 			state = await this.getStateToPostToWebview({ includeClineMessages: true })
 			if (this.stateSnapshotDisposed) return
 		}
+		// Registry can mutate while getStateToPostToWebview awaits. An empty
+		// activeCommands array is authoritative in the webview merge, so a
+		// stale snapshot would wipe the folder-rail service list.
+		state.activeCommands = this.getActiveCommands()
 		await this.postMessageToWebview({ type: "state", state })
 		this.lastPostedClineMessagesCursor = this.clineMessagesCursor()
 		// kilocode_change end
@@ -3853,13 +3905,16 @@ export class ClineProvider
 		}
 		const focusedId = this.parallelManager?.focusedConversationId
 		if (!focusedId) {
-			return this.getCurrentTask()?.taskId
+			// Home / New Chat: do not treat a leftover stack-top occupant as
+			// the visible session. That painted background chats as the home
+			// transcript and kept occupancy spinning after soft completion.
+			return undefined
 		}
 		const conversation = this.parallelManager.getConversationById(focusedId)
 		// A settled chat may keep its conversation id after the live Task
 		// leaves clineStack and before sessionId is rebound. Falling through
-		// to undefined made the empty snapshot look like New Chat.
-		return conversation?.sessionId || conversation?.id || this.getCurrentTask()?.taskId
+		// to the stack top would paint a leftover background occupant.
+		return conversation?.sessionId || conversation?.id
 	}
 
 	private pageTranscriptSnapshot(
@@ -4296,7 +4351,7 @@ export class ClineProvider
 				await getKilocodeDefaultModel(apiConfiguration.kilocodeToken, apiConfiguration.kilocodeOrganizationId)
 			).defaultModel,
 			currentTaskItem: this.pendingNewConversation
-				? undefined
+				? null
 				: (taskHistory || []).find(
 						(item: HistoryItem) =>
 							item.id === (this.getFocusedChatTask()?.taskId ?? this.focusedSessionId()),
@@ -5075,12 +5130,13 @@ export class ClineProvider
 		}
 		const focusedId = this.parallelManager?.focusedConversationId
 		if (!focusedId) {
-			return this.getCurrentTask()
+			// Home / New Chat: do not paint a leftover background occupant.
+			return undefined
 		}
 		const conversation = this.parallelManager.getConversationById(focusedId)
 		const sessionId = conversation?.sessionId || conversation?.id
 		if (!sessionId) {
-			return this.getCurrentTask()
+			return undefined
 		}
 		return (
 			this.clineStack.find((task) => task.taskId === sessionId || task.subagent?.sessionId === sessionId) ??
@@ -5088,8 +5144,7 @@ export class ClineProvider
 			// while its ParallelManager session still holds the live Task. Falling
 			// back to the stack top here would paint the parent; returning undefined
 			// paints an empty chat. Bind the session Task so auto-jump cannot blank.
-			this.parallelManager.getSession?.(sessionId)?.task ??
-			this.getCurrentTask()
+			this.parallelManager.getSession?.(sessionId)?.task
 		)
 	}
 
@@ -5103,13 +5158,24 @@ export class ClineProvider
 	// Shared across sidebar/tab instances: execute_command may track on one
 	// ClineProvider while the folder rail reads getActiveCommands() on another.
 	// The map keeps every still-alive execution (started + backgrounded) so
-	// focusTask can restore chat controls. The folder rail only lists rows
-	// whose status is backgrounded — waits that still block inference stay
-	// off the rail.
+	// focusTask can restore chat controls. The folder rail lists live-pid
+	// started rows and backgrounded daemons; pid-less started waits stay off
+	// the rail (chat Run/Kill/Continue only).
 	private static readonly BACKGROUND_COMMANDS_STATE_KEY = "deeptask.backgroundedCommands"
+	/** After window-close persist, skip empty snapshots so abort untrack cannot wipe the restart list. */
+	private static backgroundCommandsPersistFrozen = false
+	/** Disposing instance: skip all further persist writes (abort untrack is not a real empty rail). */
+	private backgroundCommandsPersistClosed = false
 	private static activeCommandExecutionsByTask = new Map<
 		string,
-		{ executionId: string; command?: string; status: "started" | "backgrounded"; pid?: number }[]
+		{
+			executionId: string
+			command?: string
+			status: "started" | "backgrounded"
+			pid?: number
+			cmdline?: string
+			purpose?: string
+		}[]
 	>()
 
 	private static isPidAlive(pid: number | undefined): boolean {
@@ -5130,6 +5196,9 @@ export class ClineProvider
 	 * for foreground waits.
 	 */
 	public untrackCommandExecution(taskId: string, executionId: string): void {
+		if (this.backgroundCommandsPersistClosed) {
+			return
+		}
 		if (!ClineProvider.activeCommandExecutionsByTask) {
 			return
 		}
@@ -5155,7 +5224,7 @@ export class ClineProvider
 	 * upsert a row. `timeout` drops a foreground wait, but never a still-alive
 	 * backgrounded daemon (inference timeout ≠ rail close). `exited` removes
 	 * the row unless a still-alive pid was recorded. The folder rail reads
-	 * only backgrounded rows via getActiveCommands().
+	 * backgrounded rows and live-pid started rows via getActiveCommands().
 	 */
 	public trackCommandExecutionStatus(
 		taskId: string | undefined,
@@ -5163,8 +5232,9 @@ export class ClineProvider
 		status: string,
 		command?: string,
 		pid?: number,
+		purpose?: string,
 	): void {
-		if (!taskId) {
+		if (this.backgroundCommandsPersistClosed || !taskId) {
 			return
 		}
 		// Defensive: prototype-borrowed mocks and older test harnesses may not
@@ -5174,7 +5244,11 @@ export class ClineProvider
 		}
 		const list = ClineProvider.activeCommandExecutionsByTask.get(taskId) ?? []
 		const existing = list.find((entry) => entry.executionId === executionId)
-		const livePid = pid && pid > 1 ? pid : existing?.pid
+		const claimedPid = pid && pid > 1 ? pid : undefined
+		// A later ordinary command may reprint `pid=<already-tracked daemon>`.
+		// That pid already has an owner; do not mint a second rail row for it.
+		const pidOwnedByOther = ClineProvider.isPidOwnedByOtherExecution(claimedPid, taskId, executionId)
+		const livePid = pidOwnedByOther ? existing?.pid : (claimedPid ?? existing?.pid)
 		if (status === "timeout") {
 			const keepPid =
 				(existing?.pid != null && ClineProvider.isPidAlive(existing.pid) ? existing.pid : undefined) ??
@@ -5186,12 +5260,20 @@ export class ClineProvider
 					if (command && !existing.command) {
 						existing.command = command
 					}
+					if (purpose && !existing.purpose) {
+						existing.purpose = purpose
+					}
+					if (!existing.cmdline) {
+						existing.cmdline = ClineProvider.readPidCmdline(keepPid)
+					}
 				} else {
 					list.push({
 						executionId,
 						command,
 						status: "backgrounded",
 						pid: keepPid,
+						cmdline: keepPid ? ClineProvider.readPidCmdline(keepPid) : undefined,
+						purpose,
 					})
 					ClineProvider.activeCommandExecutionsByTask.set(taskId, list)
 				}
@@ -5204,9 +5286,12 @@ export class ClineProvider
 		}
 		if (status === "exited") {
 			const eventPid = pid && pid > 1 ? pid : undefined
+			const claimedEventPid = ClineProvider.isPidOwnedByOtherExecution(eventPid, taskId, executionId)
+				? undefined
+				: eventPid
 			const keepPid =
 				(existing?.pid != null && ClineProvider.isPidAlive(existing.pid) ? existing.pid : undefined) ??
-				(ClineProvider.isPidAlive(eventPid) ? eventPid : undefined)
+				(ClineProvider.isPidAlive(claimedEventPid) ? claimedEventPid : undefined)
 			// A live daemon (from pid=) must survive the parent shell's exited,
 			// even if the row is still "started" (onLine attach before onCompleted).
 			if (keepPid) {
@@ -5216,12 +5301,16 @@ export class ClineProvider
 					if (command && !existing.command) {
 						existing.command = command
 					}
+					if (purpose && !existing.purpose) {
+						existing.purpose = purpose
+					}
 				} else {
 					list.push({
 						executionId,
 						command,
 						status: "backgrounded",
 						pid: keepPid,
+						purpose,
 					})
 					ClineProvider.activeCommandExecutionsByTask.set(taskId, list)
 				}
@@ -5249,12 +5338,45 @@ export class ClineProvider
 			if (command && !existing.command) {
 				existing.command = command
 			}
-			existing.status = status
-			if (livePid) {
-				existing.pid = livePid
+			if (purpose && !existing.purpose) {
+				existing.purpose = purpose
+			}
+			if (status === "backgrounded" && pidOwnedByOther && !existing.pid) {
+				return
+			}
+			const keepBackgrounded =
+				existing.status === "backgrounded" &&
+				status === "started" &&
+				existing.pid != null &&
+				ClineProvider.isPidAlive(existing.pid)
+			// Late onShellExecutionStarted / onLine "started" must not demote a
+			// live daemon. The folder rail lists only backgrounded rows; a
+			// downgrade leaves chat on "running" and the left rail empty.
+			if (!keepBackgrounded) {
+				existing.status = status
+			}
+			if (livePid && !(keepBackgrounded && livePid !== existing.pid)) {
+				if (existing.pid !== livePid) {
+					existing.pid = livePid
+					existing.cmdline = ClineProvider.readPidCmdline(livePid)
+				} else if (!existing.cmdline) {
+					existing.cmdline = ClineProvider.readPidCmdline(livePid)
+				}
 			}
 		} else {
-			list.push({ executionId, command, status, pid: livePid })
+			// Ordinary commands that reprint an already-tracked pid must not
+			// mint a second row for that process.
+			if (pidOwnedByOther) {
+				return
+			}
+			list.push({
+				executionId,
+				command,
+				status,
+				pid: livePid,
+				cmdline: livePid ? ClineProvider.readPidCmdline(livePid) : undefined,
+				purpose,
+			})
 		}
 		ClineProvider.activeCommandExecutionsByTask.set(taskId, list)
 		this.persistBackgroundedCommands()
@@ -5266,12 +5388,14 @@ export class ClineProvider
 		}
 	}
 
-	/** Flatten backgrounded execute_command rows for the folder-rail list. */
+	/** Flatten live execute_command rows for the folder-rail service pool. */
 	public getActiveCommands(): {
 		taskId: string
 		executionId: string
 		command: string
 		pid?: number
+		cmdline?: string
+		purpose?: string
 		status?: "started" | "output" | "exited" | "fallback" | "timeout" | "backgrounded"
 	}[] {
 		if (!ClineProvider.activeCommandExecutionsByTask) {
@@ -5282,38 +5406,55 @@ export class ClineProvider
 			executionId: string
 			command: string
 			pid?: number
+			cmdline?: string
+			purpose?: string
 			status?: "started" | "output" | "exited" | "fallback" | "timeout" | "backgrounded"
 		}[] = []
+		const seenPids = new Set<number>()
 		for (const [taskId, list] of ClineProvider.activeCommandExecutionsByTask) {
 			for (const entry of list) {
-				// Foreground `started` rows stay in the registry for chat Continue/
-				// Terminate. The folder rail is only the background-command manager.
+				// Pid-less `started` rows stay in the registry for chat Continue/
+				// Terminate only. Live-pid started rows are running services: the
+				// default command timeout is 0, so they are never timeout-promoted.
 				const liveBackgrounded =
 					entry.status === "backgrounded" && (!entry.pid || ClineProvider.isPidAlive(entry.pid))
-				if (!liveBackgrounded) {
+				const liveStarted = entry.status === "started" && !!entry.pid && ClineProvider.isPidAlive(entry.pid)
+				if (!liveBackgrounded && !liveStarted) {
 					continue
+				}
+				if (entry.pid && entry.pid > 1) {
+					if (seenPids.has(entry.pid)) {
+						continue
+					}
+					seenPids.add(entry.pid)
 				}
 				out.push({
 					taskId,
 					executionId: entry.executionId,
 					command: entry.command ?? "",
-					status: "backgrounded",
+					status: liveStarted ? "started" : "backgrounded",
 					...(entry.pid ? { pid: entry.pid } : {}),
+					...(entry.cmdline ? { cmdline: entry.cmdline } : {}),
+					...(entry.purpose ? { purpose: entry.purpose } : {}),
 				})
 			}
 		}
 		return out
 	}
 
-	private persistBackgroundedCommands(): void {
-		if (!this.context?.globalState?.update) {
+	private async persistBackgroundedCommands(): Promise<void> {
+		if (this.backgroundCommandsPersistClosed || !this.context?.globalState?.update) {
 			return
 		}
 		const rows = this.getActiveCommands()
-		void this.context.globalState.update(ClineProvider.BACKGROUND_COMMANDS_STATE_KEY, rows)
+		if (ClineProvider.backgroundCommandsPersistFrozen && rows.length === 0) {
+			return
+		}
+		await this.context.globalState.update(ClineProvider.BACKGROUND_COMMANDS_STATE_KEY, rows)
 	}
 
 	private restoreBackgroundedCommands(): void {
+		ClineProvider.backgroundCommandsPersistFrozen = false
 		if (!this.context?.globalState?.get) {
 			return
 		}
@@ -5329,27 +5470,90 @@ export class ClineProvider
 			executionId?: string
 			command?: string
 			pid?: number
+			cmdline?: string
+			purpose?: string
 			status?: string
 		}[]) {
 			if (!row?.taskId || !row.executionId) {
 				continue
 			}
-			if (row.pid && !ClineProvider.isPidAlive(row.pid)) {
-				continue
+			if (row.pid) {
+				if (
+					!ClineProvider.pidMatchesTrackedIdentity(row.pid, {
+						command: row.command,
+						cmdline: row.cmdline,
+					})
+				) {
+					continue
+				}
 			}
 			const list = ClineProvider.activeCommandExecutionsByTask.get(row.taskId) ?? []
 			if (list.some((entry) => entry.executionId === row.executionId)) {
 				continue
 			}
+			if (ClineProvider.isPidOwnedByOtherExecution(row.pid, row.taskId, row.executionId)) {
+				continue
+			}
 			list.push({
 				executionId: row.executionId,
 				command: row.command,
-				status: "backgrounded",
+				status: row.status === "started" ? "started" : "backgrounded",
 				pid: row.pid,
+				cmdline: row.cmdline ?? (row.pid ? ClineProvider.readPidCmdline(row.pid) : undefined),
+				purpose: row.purpose,
 			})
 			ClineProvider.activeCommandExecutionsByTask.set(row.taskId, list)
 		}
 		this.persistBackgroundedCommands()
+	}
+
+	private static readPidCmdline(pid: number): string | undefined {
+		if (!Number.isInteger(pid) || pid <= 1) {
+			return undefined
+		}
+		try {
+			return readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ").trim() || undefined
+		} catch {
+			return undefined
+		}
+	}
+
+	private static isPidOwnedByOtherExecution(pid: number | undefined, taskId: string, executionId: string): boolean {
+		if (!pid || pid <= 1 || !ClineProvider.activeCommandExecutionsByTask) {
+			return false
+		}
+		for (const [ownerTaskId, rows] of ClineProvider.activeCommandExecutionsByTask) {
+			for (const entry of rows) {
+				if (entry.pid === pid && (ownerTaskId !== taskId || entry.executionId !== executionId)) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	private static isSessionCriticalCmdline(cmdline: string): boolean {
+		const hay = cmdline.toLowerCase()
+		return (
+			hay.includes("gnome-session") ||
+			hay.includes("gdm-session") ||
+			/(^|\/)(gdm|gdm3|gnome-shell|xorg|xwayland|systemd|systemd-logind)(\s|$)/.test(hay)
+		)
+	}
+
+	private static pidMatchesTrackedIdentity(pid: number, expected: { command?: string; cmdline?: string }): boolean {
+		if (!ClineProvider.isPidAlive(pid) || pid <= 1) {
+			return false
+		}
+		const live = ClineProvider.readPidCmdline(pid)
+		if (!live || ClineProvider.isSessionCriticalCmdline(live)) {
+			return false
+		}
+		if (expected.cmdline) {
+			return live === expected.cmdline
+		}
+		const command = expected.command?.trim()
+		return !!command && live.includes(command)
 	}
 
 	/** Kill a detached daemon pid recorded for a rail row. Returns true if signaled. */
@@ -5357,19 +5561,21 @@ export class ClineProvider
 		const list = ClineProvider.activeCommandExecutionsByTask?.get(taskId)
 		const entry = list?.find((row) => row.executionId === executionId)
 		const tracked = entry?.pid
-		if (tracked === undefined || !ClineProvider.isPidAlive(tracked)) {
+		if (
+			tracked === undefined ||
+			tracked <= 1 ||
+			!ClineProvider.pidMatchesTrackedIdentity(tracked, {
+				command: entry?.command,
+				cmdline: entry?.cmdline,
+			})
+		) {
 			return false
 		}
 		try {
 			process.kill(tracked, "SIGTERM")
 			return true
 		} catch {
-			try {
-				process.kill(-tracked, "SIGTERM")
-				return true
-			} catch {
-				return false
-			}
+			return false
 		}
 	}
 

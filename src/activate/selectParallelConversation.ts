@@ -90,32 +90,8 @@ export async function sendParallelConversationMessage(
 		return
 	}
 	const sessionId = target?.sessionId || conversationId
-	const stacked = typeof provider.getTaskFromStack === "function" ? provider.getTaskFromStack(sessionId) : undefined
-	if (hasLiveWebviewAsk(stacked) && typeof stacked?.handleWebviewAskResponse === "function") {
-		// Only a live waiter (getPendingWebviewAskTs) can consume this. A leftover
-		// unanswered row in clineMessages is history, not a waiter.
-		stacked.handleWebviewAskResponse("messageResponse", trimmed)
-		return
-	}
-	// Stack hit: host-send immediately. Do not rail-select, showTaskWithId,
-	// or wait for the sidebar — those serialize the wake phrase behind UI.
-	if (typeof stacked?.continueTaskFromUserMessage === "function") {
-		await stacked.continueTaskFromUserMessage(trimmed)
-		return
-	}
-	const selectedId = await selectParallelConversation(provider, conversationId)
-	const selected = selectedId
-		? ((await manager.getConversation(selectedId)) ?? manager.conversationForSession(selectedId))
-		: undefined
-	const restoredId = selected?.sessionId || sessionId
-	const restored = typeof provider.getTaskFromStack === "function" ? provider.getTaskFromStack(restoredId) : undefined
-	if (hasLiveWebviewAsk(restored) && typeof restored?.handleWebviewAskResponse === "function") {
-		restored.handleWebviewAskResponse("messageResponse", trimmed)
-		return
-	}
-	if (typeof restored?.continueTaskFromUserMessage === "function") {
-		await restored.continueTaskFromUserMessage(trimmed)
-		return
+	if (sessionId) {
+		await provider.showTaskWithId(sessionId)
 	}
 	await provider.postMessageToWebview({
 		type: "invoke",

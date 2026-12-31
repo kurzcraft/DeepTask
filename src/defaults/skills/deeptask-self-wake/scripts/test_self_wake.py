@@ -66,11 +66,13 @@ class WindowTriggerTests(unittest.TestCase):
         def fake_windows():
             if remaining["n"] > 0:
                 remaining["n"] -= 1
-                return [object()]
+                return [MagicMock()]
             return []
 
         with patch.object(
-            self_wake, "list_workspace_windows", side_effect=fake_windows
+            self_wake, "list_codium_windows", side_effect=fake_windows
+        ), patch.object(
+            self_wake, "is_real_editor_window", return_value=True
         ), patch.object(self_wake.time, "sleep") as sleep:
             self_wake.wait_until_workspace_windows_closed()
         self.assertEqual(remaining["n"], 0)
@@ -93,16 +95,21 @@ class WindowTriggerTests(unittest.TestCase):
         with patch.object(
             self_wake, "write_send_payload", return_value=(Path("/tmp/payload"), "tok")
         ) as write_payload, patch.object(
-            self_wake, "list_workspace_windows", return_value=[object()]
+            self_wake, "list_codium_windows", return_value=[MagicMock()]
+        ), patch.object(
+            self_wake, "is_real_editor_window", return_value=True
         ), patch.object(
             self_wake, "wait_until_workspace_windows_closed", side_effect=fake_wait
-        ) as wait_close, patch.object(self_wake, "launch_codium") as launch, patch.object(
+        ) as wait_close, patch.object(
+            self_wake, "term_leftover_gui_mains_if_headless", return_value=[1]
+        ) as leftover, patch.object(self_wake, "launch_codium") as launch, patch.object(
             self_wake, "inspect"
         ) as inspect, patch.object(self_wake, "nudge_send_command") as nudge, patch.object(
             self_wake, "wait_payload_ack", return_value=True
         ) as ack:
             result = self_wake._ensure_and_send(args)
         wait_close.assert_called_once()
+        leftover.assert_called_once()
         self.assertEqual(wrote_during_wait, [False])
         write_payload.assert_called_once()
         launch.assert_called_once_with("/tmp/workspace")
@@ -111,6 +118,7 @@ class WindowTriggerTests(unittest.TestCase):
         ack.assert_called_once()
         self.assertEqual(ack.call_args.args[1], 8.0)
         self.assertIn("wait_until_workspace_windows_closed", result["actions"])
+        self.assertIn("term_leftover_gui_mains_if_headless", result["actions"])
         self.assertIn("write_send_payload", result["actions"])
         self.assertIn("launch_codium", result["actions"])
         self.assertNotIn("codium_already_running", result["skipped"])
@@ -130,7 +138,7 @@ class OpenWindowServiceTests(unittest.TestCase):
         self.assertEqual(parser.parse_args(["status", "--task-id", "tid"]).cmd, "status")
         self.assertEqual(parser.parse_args(["close", "--workspace", "/tmp/ws"]).cmd, "close")
 
-    def test_start_refuses_close_window_trigger(self):
+    def test_start_allows_all_windows_closed_trigger(self):
         args = Namespace(
             task_id="tid",
             on=self_wake.TRIGGER_ALL_CLOSED,
@@ -139,8 +147,7 @@ class OpenWindowServiceTests(unittest.TestCase):
             message="wake",
             workspace="/tmp/workspace",
         )
-        self.assertIn("cannot wait for window close", self_wake.refuse_close_window_service(args))
-        self.assertEqual(self_wake.cmd_start(args), 2)
+        self.assertEqual(self_wake.refuse_close_window_service(args), "")
 
     def test_start_refuses_reuse_window_cooldown_loop(self):
         args = Namespace(

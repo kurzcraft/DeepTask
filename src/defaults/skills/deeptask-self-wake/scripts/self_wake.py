@@ -965,11 +965,11 @@ def term_leftover_gui_mains_if_headless() -> list[int]:
     Window close does not exit the singleton. A leftover main holding the
     instance lock makes pathless --reuse-window attach and open a welcome window.
     """
-    workspace_wins = list_workspace_windows()
-    if workspace_wins:
+    real_wins = [w for w in list_codium_windows() if is_real_editor_window(w)]
+    if real_wins:
         log(
-            "skip leftover TERM; workspace window still open: "
-            + " | ".join(w.title for w in workspace_wins)
+            "skip leftover TERM; real editor window still open: "
+            + " | ".join(w.title for w in real_wins)
         )
         return []
     mains = iter_codium_gui_mains()
@@ -1245,9 +1245,9 @@ def ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def wait_until_workspace_windows_closed() -> None:
-    """Block until no workspace editor windows remain. Do not write payload or URI."""
+    """Block until every real editor window is gone. Do not write payload or URI."""
     last_log = 0.0
-    while list_workspace_windows():
+    while any(is_real_editor_window(w) for w in list_codium_windows()):
         now = time.time()
         if now - last_log >= 10:
             log("wait until workspace windows are closed; no payload, no URI")
@@ -1263,9 +1263,12 @@ def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
     payload file + token ack after activate consumes it.
     """
     result: dict[str, Any] = {"ts": utc_now(), "ok": False, "skipped": [], "actions": []}
-    if list_workspace_windows():
+    if any(is_real_editor_window(w) for w in list_codium_windows()):
         result["actions"].append("wait_until_workspace_windows_closed")
         wait_until_workspace_windows_closed()
+    leftover = term_leftover_gui_mains_if_headless()
+    if leftover:
+        result["actions"].append("term_leftover_gui_mains_if_headless")
     _payload_path, payload_token = write_send_payload(args.task_id, args.message)
     result["actions"].append("write_send_payload")
     launched = launch_codium(args.workspace)
@@ -1401,7 +1404,7 @@ def cmd_start(args: argparse.Namespace) -> int:
     )
     write_pid(proc.pid, tid)
     log(f"started pid={proc.pid} task-id={tid} in={args.delay}s every={args.every or 0}")
-    print(f"started pid={proc.pid} delay={args.delay}s log={LOG_FILE}")
+    print(f"pid={proc.pid} delay={args.delay}s log={LOG_FILE}")
     return 0
 
 
@@ -1423,6 +1426,7 @@ def cmd_daemon(args: argparse.Namespace) -> int:
         f"daemon begin trigger={trigger} delay={args.delay} every={args.every or 0} "
         f"message={args.message!r} task_id={args.task_id!r}"
     )
+    persist = trigger == TRIGGER_ALL_CLOSED
     try:
         while True:
             if args.delay > 0:
@@ -1432,6 +1436,11 @@ def cmd_daemon(args: argparse.Namespace) -> int:
                 ensure_and_send(args)
             except Exception as exc:  # noqa: BLE001
                 log(f"ERROR {type(exc).__name__}: {exc}")
+            if persist:
+                log("persist: wait until a real editor window exists, then wait for next close")
+                while not any(is_real_editor_window(w) for w in list_codium_windows()):
+                    time.sleep(0.2)
+                continue
             if not args.every:
                 break
             log(f"sleep every {args.every}")
@@ -1445,12 +1454,10 @@ def cmd_daemon(args: argparse.Namespace) -> int:
 
 
 def refuse_close_window_service(args: argparse.Namespace) -> str:
-    """start/daemon may open+send; they must not wait for close or loop reuse-window."""
-    if getattr(args, "on", "") == TRIGGER_ALL_CLOSED:
-        return (
-            "error: start/daemon cannot wait for window close; "
-            "close is one-shot foreground only"
-        )
+    """start/daemon may wait for all windows closed, then cold-start.
+
+    They must not loop reuse-window. Close itself stays one-shot foreground.
+    """
     if getattr(args, "every", 0):
         return (
             "error: --every cooldown loops that re-call codium --reuse-window "
@@ -1472,7 +1479,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--on",
         default=TRIGGER_TIMER,
         choices=(TRIGGER_TIMER, TRIGGER_ALL_CLOSED),
-        help="timer: delay then open+send. all-windows-closed is refused for start/daemon.",
+        help="timer: delay then open+send. all-windows-closed: wait for every real window, then cold-start.",
     )
     common.add_argument("--in", dest="delay", type=float, default=0)
     common.add_argument(

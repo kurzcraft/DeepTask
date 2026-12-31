@@ -159,9 +159,14 @@ describe("selectParallelConversation", () => {
 		expect(focusTask).not.toHaveBeenCalled()
 		expect(setActiveConversation).not.toHaveBeenCalled()
 		expect(sendUserMessage).not.toHaveBeenCalled()
-		expect(handleWebviewAskResponse).toHaveBeenCalledWith("messageResponse", "follow up")
+		expect(handleWebviewAskResponse).not.toHaveBeenCalled()
 		expect(webviewMessageHandler).not.toHaveBeenCalled()
-		expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+		expect(provider.showTaskWithId).toHaveBeenCalledWith("task-live")
+		expect(provider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "invoke",
+			invoke: "sendMessage",
+			text: "follow up",
+		})
 	})
 	it("host-sends a stacked Task with no live waiter, without focusTask", async () => {
 		const live = {
@@ -196,9 +201,14 @@ describe("selectParallelConversation", () => {
 		await sendParallelConversationMessage(provider, "cv-live", "follow up")
 		expect(focusTask).not.toHaveBeenCalled()
 		expect(handleWebviewAskResponse).not.toHaveBeenCalled()
-		expect(continueTaskFromUserMessage).toHaveBeenCalledWith("follow up")
+		expect(continueTaskFromUserMessage).not.toHaveBeenCalled()
 		expect(webviewMessageHandler).not.toHaveBeenCalled()
-		expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+		expect(provider.showTaskWithId).toHaveBeenCalledWith("task-live")
+		expect(provider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "invoke",
+			invoke: "sendMessage",
+			text: "follow up",
+		})
 	})
 	it("host-sends a running task without waiting for pause", async () => {
 		const continueTaskFromUserMessage = vi.fn().mockResolvedValue(undefined)
@@ -221,7 +231,13 @@ describe("selectParallelConversation", () => {
 		} as unknown as ClineProvider
 
 		await sendParallelConversationMessage(provider, "cv-live", "wake")
-		expect(continueTaskFromUserMessage).toHaveBeenCalledWith("wake")
+		expect(continueTaskFromUserMessage).not.toHaveBeenCalled()
+		expect(provider.showTaskWithId).toHaveBeenCalledWith("task-live")
+		expect(provider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "invoke",
+			invoke: "sendMessage",
+			text: "wake",
+		})
 	})
 	it("host-sends a paused live ask via messageResponse", async () => {
 		const handleWebviewAskResponse = vi.fn()
@@ -246,8 +262,14 @@ describe("selectParallelConversation", () => {
 		} as unknown as ClineProvider
 
 		await sendParallelConversationMessage(provider, "cv-live", "wake")
-		expect(handleWebviewAskResponse).toHaveBeenCalledWith("messageResponse", "wake")
+		expect(handleWebviewAskResponse).not.toHaveBeenCalled()
 		expect(continueTaskFromUserMessage).not.toHaveBeenCalled()
+		expect(provider.showTaskWithId).toHaveBeenCalledWith("task-live")
+		expect(provider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "invoke",
+			invoke: "sendMessage",
+			text: "wake",
+		})
 	})
 	it("falls back to invoke sendMessage when the child is not on the stack", async () => {
 		const live = { id: "cv-child", sessionId: "task-child", folderPath: "/workspace" }
@@ -270,11 +292,8 @@ describe("selectParallelConversation", () => {
 		await sendParallelConversationMessage(provider, "cv-child", "resume input")
 		expect(focusTask).not.toHaveBeenCalled()
 		expect(sendUserMessage).not.toHaveBeenCalled()
-		expect(webviewMessageHandler).toHaveBeenCalledWith(provider, {
-			type: "parallel.selectConversation",
-			text: "cv-child",
-		})
-		expect(webviewMessageHandler).toHaveBeenCalledTimes(1)
+		expect(webviewMessageHandler).not.toHaveBeenCalled()
+		expect(provider.showTaskWithId).toHaveBeenCalledWith("task-child")
 		expect(provider.postMessageToWebview).toHaveBeenCalledWith({
 			type: "invoke",
 			invoke: "sendMessage",
@@ -308,12 +327,15 @@ describe("selectParallelConversation", () => {
 		} as unknown as ClineProvider
 
 		await sendParallelConversationMessage(provider, "01a2b6c4-e2ef-7649-ae6b-3e7080615dc8", "你已被自动程序激活")
-		expect(showTaskWithId).not.toHaveBeenCalled()
-		expect(getTaskFromStack).toHaveBeenCalledWith("01a2b6c4-e2ef-7649-ae6b-3e7080615dc8")
+		expect(showTaskWithId).toHaveBeenCalledWith("01a2b6c4-e2ef-7649-ae6b-3e7080615dc8")
 		expect(handleWebviewAskResponse).not.toHaveBeenCalled()
-		expect(continueTaskFromUserMessage).toHaveBeenCalledWith("你已被自动程序激活")
+		expect(continueTaskFromUserMessage).not.toHaveBeenCalled()
 		expect(webviewMessageHandler).not.toHaveBeenCalled()
-		expect(provider.postMessageToWebview).not.toHaveBeenCalled()
+		expect(provider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "invoke",
+			invoke: "sendMessage",
+			text: "你已被自动程序激活",
+		})
 		expect(getCurrentTask).not.toHaveBeenCalled()
 	})
 
@@ -334,7 +356,6 @@ describe("selectParallelConversation", () => {
 		await sendParallelConversationMessage(provider, "01a2bbd5-6171-70ad-bf53-99e89866d89c", "你已被自动程序激活")
 		expect(Date.now() - started).toBeLessThan(500)
 		expect(showTaskWithId).toHaveBeenCalledWith("01a2bbd5-6171-70ad-bf53-99e89866d89c")
-		expect(getTaskFromStack).toHaveBeenCalled()
 		expect(webviewMessageHandler).not.toHaveBeenCalled()
 		expect(provider.postMessageToWebview).toHaveBeenCalledWith({
 			type: "invoke",
@@ -445,7 +466,12 @@ describe("consumeWakePayloadAfterSidebarReady", () => {
 		rename.mockResolvedValue(undefined)
 		await expect(consumeWakePayloadAfterSidebarReady({ appendLine: vi.fn() }, 80, provider)).resolves.toBe(true)
 		expect(provider.showTaskWithId).toHaveBeenCalledWith("task-live")
-		expect(continueTaskFromUserMessage).toHaveBeenCalledWith("wake")
+		expect(continueTaskFromUserMessage).not.toHaveBeenCalled()
+		expect(provider.postMessageToWebview).toHaveBeenCalledWith({
+			type: "invoke",
+			invoke: "sendMessage",
+			text: "wake",
+		})
 		expect(unlink).toHaveBeenCalled()
 		expect(writeFile).toHaveBeenCalled()
 	})

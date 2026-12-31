@@ -23,16 +23,25 @@ description: |-
 
 ## 开窗进插件发提示词（独立后台服务）
 
-`start` / `daemon` 只做开窗 + 发送，必须 `setsid`/`fork` 脱离 PTY，由左栏 `execute_command`
-入轨。禁止把开窗发送做成关窗服务：`--on all-windows-closed` 与 `--every` cooldown 循环会被拒绝。
+`start` / `daemon` 必须 `setsid`/`fork` 脱离 PTY，由左栏 `execute_command` 入轨。
+`start` 必须打印行首 `pid=<n>`，否则左栏不会保留立刻退出的包装进程。
+`--every` cooldown 循环会被拒绝。`--on all-windows-closed` 是常驻钩子：全部真窗关闭
+（命令关或手动关）后冷启动并发送，发完等到新窗出现再等下一轮关窗，进程不退出。
 
-将 `<id>`、工作区路径和提示词替换为已核实的值：
+下次直接跑内置脚本（工作区可用 `DEEPTASK_WORKSPACE` / `DEEPTASK_TASK_ID` 覆盖）：
+
+```bash
+bash /path/to/deeptask-self-wake/scripts/start_all_windows_closed.sh
+```
+
+或显式 start：
 
 ```bash
 python3 /path/to/deeptask-self-wake/scripts/self_wake.py start \
   --task-id <id> \
   --workspace /absolute/path/to/workspace \
   --workspace-hint <workspace-name> \
+  --on all-windows-closed \
   --message '简短激活提示'
 ```
 
@@ -43,10 +52,10 @@ python3 /path/to/deeptask-self-wake/scripts/self_wake.py start \
 
 恢复后核验窗口 owner、实际工作区和单窗口状态，再检查目标 task-id 的新 token ack。
 
-冷启动（无工作区窗）只写 `send-payload.json`，一次无路径 `--reuse-window`，然后等扩展
+冷启动只写 `send-payload.json`，一次无路径 `--reuse-window`，然后等扩展
 `activate` 消费 payload 并写 token ack（上限 8s）。禁止 OCR `inspect()` 等侧栏，也禁止 URI
 抢发——热窗 URI 会把激活打进仍开着的对话，daemon 记成功后退出，关窗就不会再自动开窗。
-已有工作区窗时先等到关完，再写 payload 并冷启动；等待期间不写 payload、不发 URI。扩展成功完成目标对话发送后写入同 token ack。
+`start`/`daemon` 的触发是全部真窗关闭（命令关或手动关均可）。等到全部真窗关完后，先 TERM 仍占单实例锁的残留 GUI 主进程，再写 payload 并冷启动；等待期间不写 payload、不发 URI。扩展成功完成目标对话发送后写入同 token ack。
 若日志或状态为 `send_unconfirmed`、`payload_unconfirmed`、无 ack、目标 ID 不匹配，结果就是失败；
 不得报告成功，也不得无条件重复发送。先检查日志、状态和目标对话，再决定是否重试。
 
@@ -57,13 +66,13 @@ python3 /path/to/deeptask-self-wake/scripts/self_wake.py start \
 并复核完整进程树退出；绝不单独杀 renderer/zygote/utility，也不用宽泛 pkill/killall。
 用户明确要求关窗时执行一次性前台关窗，不得以共享会话或会触及其他工作区为由停手。
 
-关窗不是 `start`/`daemon` 的职责，禁止把开窗发送做成关窗服务。一次运行必须写在同一 EXTRA/bash 脚本里：
+关窗本身仍是一次性前台，不是 daemon 去关窗。常驻钩子只等待窗关事件。一次运行必须写在同一 EXTRA/bash 脚本里：
 
-1. `setsid` 启动独立后台 `start --on timer --in <seconds>`（先于关窗；禁止 `--on all-windows-closed`）。
+1. `setsid` 启动独立后台 `start --on all-windows-closed`（先于关窗；发完继续等下一轮）。
 2. 用 `xdotool windowclose` 一次性前台关闭已审计的目标窗（不要依赖 `wmctrl`，它可能不在 PATH）。
-3. 关窗失败必须立刻 `stop`，禁止让 timer daemon 在原窗仍开时走 warm 路径发激活。
-4. 关窗成功后，daemon 用无路径 `codium --reuse-window` 附着，让 `restoreWindows=all` 恢复原工作区。禁止 `--new-window`，禁止带路径的 `--reuse-window`。
-5. 有标题的恢复对话不得走 `newTask`（会改首提示和标题）；激活句必须追加进本对话。`file=` 是 payload 路径，不是聊天正文。
+3. 关窗失败必须立刻 `stop`，禁止让 daemon 在原窗仍开时走 warm 路径发激活。
+4. 关窗成功后，daemon 先 TERM 残留 GUI 主进程，再写 payload，用无路径 `codium --reuse-window` 附着。禁止 `--new-window`，禁止带路径的 `--reuse-window`。
+5. 有标题的恢复对话不得走 `newTask`（会改首提示和标题）；激活句必须追加进本对话。`file=` 是 payload 路径，不是聊天正文。扩展用 `invoke: sendMessage` 立刻打断投递，不绑暂停。
 
 不要先关窗再 start：关失败时 daemon 若已在跑，会把激活打进仍开着的原窗。`once` 只测已开窗投递，不算关窗重启。
 
