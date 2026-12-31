@@ -1,6 +1,8 @@
 // kilocode_change - new file
 import * as vscode from "vscode"
 import * as fs from "fs/promises"
+import * as os from "os"
+import * as path from "path"
 
 import { ClineProvider } from "../core/webview/ClineProvider"
 
@@ -54,38 +56,56 @@ export async function selectParallelConversation(
  * conversation binds the first message. Never clipboard-paste into the focused
  * webview — that hits another live folder in the same window.
  */
+function hasLiveWebviewAsk(task: { getPendingWebviewAskTs?: () => number | undefined } | undefined) {
+	return typeof task?.getPendingWebviewAskTs === "function" && task.getPendingWebviewAskTs() !== undefined
+}
+
 export async function sendParallelConversationMessage(
 	provider: ClineProvider,
 	conversationId: string,
 	text: string,
 ): Promise<void> {
-	const selectedId = await selectParallelConversation(provider, conversationId)
 	const trimmed = text.trim()
 	if (!trimmed) {
 		return
 	}
 	const manager = provider.parallelManager
-	const target = selectedId
-		? ((await manager.getConversation(selectedId)) ?? manager.conversationForSession(selectedId))
-		: undefined
-	const { webviewMessageHandler } = await import("../core/webview/webviewMessageHandler")
+	const target =
+		(await manager.getConversation(conversationId)) ?? manager.conversationForSession(conversationId)
 	if (target && !target.sessionId) {
+		const { webviewMessageHandler } = await import("../core/webview/webviewMessageHandler")
 		await webviewMessageHandler(provider, { type: "newTask", text: trimmed })
 		return
 	}
-	if (target?.sessionId) {
-		await manager.setActiveConversation(target.id)
-		await provider.focusTask(target.sessionId)
-		const delivered = await manager.sendUserMessage(target.sessionId, trimmed)
-		if (!delivered) {
-			// Resume and inject as one transaction. Sending again after the resumed
-			// loop starts would immediately interrupt that loop and park the prompt.
-			await webviewMessageHandler(provider, {
-				type: "parallelSession.resume",
-				text: target.sessionId,
-				continuationText: trimmed,
-			})
-		}
+	const sessionId = target?.sessionId || conversationId
+	const stacked =
+		typeof provider.getTaskFromStack === "function" ? provider.getTaskFromStack(sessionId) : undefined
+	if (hasLiveWebviewAsk(stacked) && typeof stacked?.handleWebviewAskResponse === "function") {
+		// Only a live waiter (getPendingWebviewAskTs) can consume this. A leftover
+		// unanswered row in clineMessages is history, not a waiter.
+		stacked.handleWebviewAskResponse("messageResponse", trimmed)
+		return
+	}
+	// Stack hit: host-send immediately. Do not rail-select, showTaskWithId,
+	// or wait for the sidebar — those serialize the wake phrase behind UI.
+	if (typeof stacked?.continueTaskFromUserMessage === "function") {
+		await stacked.continueTaskFromUserMessage(trimmed)
+		return
+	}
+	const selectedId = await selectParallelConversation(provider, conversationId)
+	const selected =
+		selectedId
+			? ((await manager.getConversation(selectedId)) ?? manager.conversationForSession(selectedId))
+			: undefined
+	const restoredId = selected?.sessionId || sessionId
+	const restored =
+		typeof provider.getTaskFromStack === "function" ? provider.getTaskFromStack(restoredId) : undefined
+	if (hasLiveWebviewAsk(restored) && typeof restored?.handleWebviewAskResponse === "function") {
+		restored.handleWebviewAskResponse("messageResponse", trimmed)
+		return
+	}
+	if (typeof restored?.continueTaskFromUserMessage === "function") {
+		await restored.continueTaskFromUserMessage(trimmed)
 		return
 	}
 	await provider.postMessageToWebview({
@@ -95,23 +115,168 @@ export async function sendParallelConversationMessage(
 	})
 }
 
-export async function readSendPayload(textOrPath: string): Promise<string> {
+export type SendPayload = { id?: string; text: string; token?: string }
+
+export function parseSendPayloadBody(body: string): SendPayload {
+	const raw = body.trim()
+	if (!raw) {
+		return { text: "" }
+	}
+	if (raw.startsWith("{")) {
+		try {
+			const obj = JSON.parse(raw) as { id?: unknown; text?: unknown; token?: unknown }
+			if (obj && typeof obj === "object" && typeof obj.text === "string") {
+				const id = typeof obj.id === "string" ? obj.id.trim() : ""
+				const token = typeof obj.token === "string" ? obj.token.trim() : ""
+				return { id: id || undefined, text: obj.text, token: token || undefined }
+			}
+		} catch {
+			// Fall through: treat the body as the message.
+		}
+	}
+	return { text: raw }
+}
+
+export function defaultSendPayloadPath(): string {
+	return path.join(os.homedir(), ".cache", "deeptask-self-wake", "send-payload.json")
+}
+
+export function defaultSendAckPath(token: string): string {
+	const safeToken = token.replace(/[^a-zA-Z0-9_-]/g, "_")
+	return path.join(os.homedir(), ".cache", "deeptask-self-wake", `send-ack-${safeToken}.json`)
+}
+
+export async function readSendPayload(textOrPath: string): Promise<SendPayload> {
 	const raw = textOrPath.trim()
 	if (!raw) {
-		return ""
+		return { text: "" }
 	}
 	if (raw.startsWith("/") || raw.startsWith("file:")) {
 		const filePath = raw.startsWith("file:") ? vscode.Uri.parse(raw).fsPath : raw
 		try {
 			const stat = await fs.stat(filePath)
 			if (stat.isFile()) {
-				return (await fs.readFile(filePath, "utf8")).trim()
+				return parseSendPayloadBody(await fs.readFile(filePath, "utf8"))
 			}
 		} catch {
-			// Fall through: treat the argument as the message body.
+			// Missing payload files must not become the chat body.
 		}
+		return { text: "" }
 	}
-	return raw
+	return parseSendPayloadBody(raw)
+}
+
+export async function readDefaultSendPayload(): Promise<SendPayload> {
+	return readSendPayload(defaultSendPayloadPath())
+}
+
+export async function consumeDefaultSendPayload(): Promise<SendPayload> {
+	const filePath = defaultSendPayloadPath()
+	let body = ""
+	try {
+		body = await fs.readFile(filePath, "utf8")
+	} catch {
+		return { text: "" }
+	}
+	try {
+		await fs.unlink(filePath)
+	} catch {
+		// Lost the race: another consumer already took the file.
+		return { text: "" }
+	}
+	return parseSendPayloadBody(body)
+}
+
+async function waitForVisibleWakeProvider(
+	timeoutMs: number,
+	registered?: ClineProvider,
+	outputChannel?: { appendLine: (value: string) => void },
+): Promise<ClineProvider | undefined> {
+	const started = Date.now()
+	while (true) {
+		if (registered?.isViewVisible) {
+			return registered
+		}
+		const visible =
+			ClineProvider.getVisibleInstance() ??
+			ClineProvider.getActiveInstances().find((provider) => provider.isViewVisible)
+		if (visible?.isViewVisible) {
+			return visible
+		}
+		if (Date.now() - started >= timeoutMs) {
+			outputChannel?.appendLine("consumeWakePayload: sidebar not visible; leave payload file")
+			return undefined
+		}
+		await new Promise((resolve) => setTimeout(resolve, 50))
+	}
+}
+
+export function selectSendPayloadForAck(
+	argPayload: SendPayload,
+	firstAsPayload: SendPayload,
+	filePayload: SendPayload,
+): SendPayload {
+	return argPayload.token ? argPayload : firstAsPayload.token ? firstAsPayload : filePayload
+}
+
+export async function sendPayloadAndAck(
+	provider: ClineProvider,
+	id: string,
+	text: string,
+	payload: SendPayload,
+	outputChannel?: { appendLine: (value: string) => void },
+): Promise<void> {
+	await sendParallelConversationMessage(provider, id, text)
+	await writeSendPayloadAck({ ...payload, id: payload.id || id }, outputChannel)
+}
+
+export async function writeSendPayloadAck(
+	payload: SendPayload,
+	outputChannel?: { appendLine: (value: string) => void },
+): Promise<void> {
+	const id = payload.id?.trim() ?? ""
+	const token = payload.token?.trim() ?? ""
+	if (!id || !token) {
+		return
+	}
+	const ackPath = defaultSendAckPath(token)
+	const tempPath = `${ackPath}.${process.pid}.${Date.now()}.tmp`
+	await fs.mkdir(path.dirname(ackPath), { recursive: true })
+	await fs.writeFile(
+		tempPath,
+		JSON.stringify({
+			id,
+			token,
+			workspace: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? "",
+			sidebarReady: true,
+			status: "sent",
+			sentAt: new Date().toISOString(),
+		}),
+		"utf8",
+	)
+	await fs.rename(tempPath, ackPath)
+	outputChannel?.appendLine(`send payload: ack token=${token}`)
+}
+
+export async function consumeWakePayloadAfterSidebarReady(
+	outputChannel?: { appendLine: (value: string) => void },
+	timeoutMs = 8000,
+	registered?: ClineProvider,
+): Promise<boolean> {
+	const visible = await waitForVisibleWakeProvider(timeoutMs, registered, outputChannel)
+	if (!visible) {
+		return false
+	}
+	const payload = await consumeDefaultSendPayload()
+	const id = payload.id?.trim() ?? ""
+	const text = payload.text?.trim() ?? ""
+	if (!id || !text) {
+		return false
+	}
+	const provider = (await resolveProviderForConversation(id, visible)) ?? visible
+	outputChannel?.appendLine(`consumeWakePayload: send id=${id}`)
+	await sendPayloadAndAck(provider, id, text, payload, outputChannel)
+	return true
 }
 
 export async function resolveProviderForConversation(

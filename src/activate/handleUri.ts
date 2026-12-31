@@ -17,11 +17,15 @@ export const handleUri = async (uri: vscode.Uri) => {
 		return
 	}
 
-	// kilocode_change start: select the rail row then send. Empty siblings use
-	// newTask; never clipboard-paste into the focused webview.
+	// Open the sidebar first; the send command intentionally refuses to consume
+	// a wake payload while its webview is not visible.
 	if (path === "/sendConversationMessage" || path === "/sendMessage") {
 		const id = query.get("id") ?? query.get("taskId") ?? query.get("conversationId") ?? ""
-		const text = query.get("text") ?? query.get("message") ?? query.get("file") ?? query.get("path") ?? ""
+		// Never treat file=/path as message text. A consumed payload path would
+		// otherwise land in the chat as a JSON filesystem string.
+		const text = query.get("text") ?? query.get("message") ?? ""
+		await vscode.commands.executeCommand(`${Package.name}.SidebarProvider.focus`)
+		await ClineProvider.getInstance()
 		await vscode.commands.executeCommand(`${Package.name}.sendConversationMessage`, id, text)
 		return
 	}

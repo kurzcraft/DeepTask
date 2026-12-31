@@ -796,10 +796,15 @@ def wait_payload_ack(token: str, timeout_s: float = 8.0) -> bool:
 
 
 def nudge_send_command(task_id: str, payload_path: Path) -> None:
-    """Send the current payload through the explicit extension URI contract."""
+    """Send the current payload through the explicit extension URI contract.
+
+    Pass only id=. file= is a filesystem path; after the default payload is
+    consumed, that path would land in chat as the message body.
+    """
+    del payload_path
     uri = (
         "vscode://deeptask.deeptask/sendConversationMessage?"
-        f"id={quote(task_id, safe='')}&file={quote(str(payload_path), safe='')}"
+        f"id={quote(task_id, safe='')}"
     )
     run([CODIUM_BIN, "--reuse-window", "--open-url", uri], timeout=15)
 

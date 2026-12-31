@@ -228,6 +228,22 @@ class OpenWindowServiceTests(unittest.TestCase):
             self.assertEqual(self_wake.term_leftover_gui_mains_if_headless(), [925004])
         self.assertEqual(killed, [(925004, self_wake.signal.SIGTERM)])
 
+    def test_nudge_send_command_omits_file_query(self):
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, timeout=0):
+            del timeout
+            calls.append(list(cmd))
+            return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+        with patch.object(self_wake, "run", side_effect=fake_run):
+            self_wake.nudge_send_command("cv-empty", Path("/tmp/send-payload.json"))
+        self.assertEqual(len(calls), 1)
+        uri = calls[0][-1]
+        self.assertIn("id=cv-empty", uri)
+        self.assertNotIn("file=", uri)
+        self.assertNotIn("send-payload.json", uri)
+
 
 if __name__ == "__main__":
     unittest.main()

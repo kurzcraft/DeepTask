@@ -50,13 +50,23 @@ describe("handleUri", () => {
 		)
 	})
 
-	it("sends a file payload to a rail conversation instead of clipboard-pasting", async () => {
+	it("does not treat file= as the message body", async () => {
 		const vscodeApi = await import("vscode")
 		await handleUri(uri("/sendConversationMessage", "id=cv-empty&file=/tmp/continue.txt"))
 		expect(vscodeApi.commands.executeCommand).toHaveBeenCalledWith(
 			"deeptask.sendConversationMessage",
 			"cv-empty",
-			"/tmp/continue.txt",
+			"",
+		)
+	})
+
+	it("forwards explicit text= as the message body", async () => {
+		const vscodeApi = await import("vscode")
+		await handleUri(uri("/sendConversationMessage", "id=cv-empty&text=wake"))
+		expect(vscodeApi.commands.executeCommand).toHaveBeenCalledWith(
+			"deeptask.sendConversationMessage",
+			"cv-empty",
+			"wake",
 		)
 	})
 })
