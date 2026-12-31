@@ -280,6 +280,80 @@ describe("executeCommand", () => {
 			expect(result).toBe(`Working directory '${nonExistentCwd}' does not exist.`)
 			expect(TerminalRegistry.getOrCreateTerminal).not.toHaveBeenCalled()
 		})
+
+		it("runs a diagnostic echo pid= line without purpose as foreground", async () => {
+			mockProcess.completed = true
+			mockProcess.getFullOutput = vi.fn().mockReturnValue("pid=424242\n")
+			mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
+				setTimeout(() => {
+					callbacks.onCompleted("pid=424242\n", mockProcess)
+					callbacks.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
+				}, 0)
+				return mockProcess
+			})
+			const options: ExecuteCommandOptions = {
+				executionId: "test-fg-pid-echo",
+				command: "echo pid=424242",
+				terminalShellIntegrationDisabled: false,
+				terminalOutputLineLimit: 500,
+			}
+			const [rejected, result] = await executeCommandInTerminal(mockTask, options)
+			expect(rejected).toBe(false)
+			expect(String(result)).not.toContain("must set a non-empty purpose")
+			expect(TerminalRegistry.getOrCreateTerminal).toHaveBeenCalled()
+		})
+
+		it("rejects self_wake.py start without purpose before opening a terminal", async () => {
+			const options: ExecuteCommandOptions = {
+				executionId: "test-bg-start",
+				command: "python3 ~/.deeptask/skills/deeptask-self-wake/scripts/self_wake.py start --on text-editor",
+				terminalShellIntegrationDisabled: false,
+				terminalOutputLineLimit: 500,
+			}
+			const [rejected, result] = await executeCommandInTerminal(mockTask, options)
+			expect(rejected).toBe(false)
+			expect(String(result)).toContain("must set a non-empty purpose")
+			expect(TerminalRegistry.getOrCreateTerminal).not.toHaveBeenCalled()
+		})
+
+		it("rejects a wrapper script whose body starts a daemon when purpose is missing", async () => {
+			;(fs.readFile as any).mockResolvedValue("python3 self_wake.py start --on text-editor\n")
+			const options: ExecuteCommandOptions = {
+				executionId: "test-bg-wrapper",
+				command: "bash EXTRA/bash/start_text_editor_wake_nopurpose.sh",
+				terminalShellIntegrationDisabled: false,
+				terminalOutputLineLimit: 500,
+			}
+			const [rejected, result] = await executeCommandInTerminal(mockTask, options)
+			expect(rejected).toBe(false)
+			expect(String(result)).toContain("must set a non-empty purpose")
+			expect(TerminalRegistry.getOrCreateTerminal).not.toHaveBeenCalled()
+		})
+
+		it("rejects a pid= daemon when the left rail has no matching row", async () => {
+			const livePid = process.pid
+			mockProvider.getActiveCommands = vitest.fn().mockReturnValue([])
+			mockProcess.completed = true
+			mockProcess.getFullOutput = vi.fn().mockReturnValue(`pid=${livePid}\n`)
+			mockTerminal.runCommand.mockImplementation((_command: string, callbacks: RooTerminalCallbacks) => {
+				setTimeout(() => {
+					callbacks.onLine(`pid=${livePid}\n`, mockProcess)
+					callbacks.onCompleted(`pid=${livePid}\n`, mockProcess)
+					callbacks.onShellExecutionComplete({ exitCode: 0 }, mockProcess)
+				}, 0)
+				return mockProcess
+			})
+			const options: ExecuteCommandOptions = {
+				executionId: "test-bg-ghost",
+				command: `echo pid=${livePid}`,
+				purpose: "等外部文本编辑器窗口出现后再发送",
+				terminalShellIntegrationDisabled: false,
+				terminalOutputLineLimit: 500,
+			}
+			const [rejected, result] = await executeCommandInTerminal(mockTask, options)
+			expect(rejected).toBe(false)
+			expect(String(result)).toContain("missing from the left-rail Background Commands list")
+		})
 	})
 
 	describe("Terminal Provider Selection", () => {

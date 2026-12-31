@@ -38,6 +38,7 @@ class ShellIntegrationError extends Error {}
 interface ExecuteCommandParams {
 	command: string
 	cwd?: string
+	purpose?: string | null
 }
 
 export class ExecuteCommandTool extends BaseTool<"execute_command"> {
@@ -47,11 +48,12 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 		return {
 			command: params.command || "",
 			cwd: params.cwd,
+			purpose: params.purpose,
 		}
 	}
 
 	async execute(params: ExecuteCommandParams, task: Task, callbacks: ToolCallbacks): Promise<void> {
-		const { command: rawCommand, cwd: customCwd } = params // kilocode_change
+		const { command: rawCommand, cwd: customCwd, purpose } = params // kilocode_change
 		const { handleError, pushToolResult, askApproval, removeClosingTag, toolProtocol } = callbacks
 
 		try {
@@ -95,6 +97,23 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 			}
 			task.consecutiveMistakeCount = 0
 			const unescapedCommand = command
+			const purposeText = typeof purpose === "string" ? purpose.trim() : ""
+			const workingDirForGate = customCwd
+				? path.isAbsolute(customCwd)
+					? customCwd
+					: path.resolve(task.cwd, customCwd)
+				: task.cwd
+			if (!purposeText && (await commandImpliesBackgroundWithoutPurpose(unescapedCommand, workingDirForGate))) {
+				task.consecutiveMistakeCount++
+				task.recordToolError("execute_command")
+				pushToolResult(
+					formatResponse.toolError(
+						"execute_command rejected: a background command that prints pid= must set a non-empty purpose so it stays on the left-rail Background Commands list.",
+						toolProtocol,
+					),
+				)
+				return
+			}
 			const didApprove = await askApproval("command", unescapedCommand)
 			// kilocode_change end
 
@@ -133,6 +152,7 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 			const options: ExecuteCommandOptions = {
 				executionId,
 				command: unescapedCommand,
+				purpose: typeof purpose === "string" ? purpose.trim() || undefined : undefined,
 				customCwd,
 				terminalShellIntegrationDisabled,
 				terminalOutputLineLimit,
@@ -192,6 +212,20 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 		if (getCommandInputError(command) || isExecuteCommandOverPhysicalLineLimit(command)) {
 			return
 		}
+		const purposeText =
+			typeof block.params.purpose === "string"
+				? block.params.purpose.trim()
+				: typeof block.nativeArgs?.purpose === "string"
+					? block.nativeArgs.purpose.trim()
+					: ""
+		if (
+			command &&
+			!purposeText &&
+			(looksLikePossibleBackgroundPrefix(command) ||
+				(await commandImpliesBackgroundWithoutPurpose(command, task.cwd)))
+		) {
+			return
+		}
 		// kilocode_change end
 		await task
 			.ask("command", this.removeClosingTag("command", command, block.partial), block.partial)
@@ -205,9 +239,7 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 // the user switches conversations and back (transient events are otherwise lost
 // to the task-switch reset with no replay source).
 
-function resolveCommandStatusProvider(
-	provider: (ClineProvider | undefined) | null,
-): ClineProvider | undefined {
+function resolveCommandStatusProvider(provider: (ClineProvider | undefined) | null): ClineProvider | undefined {
 	if (provider) {
 		return provider
 	}
@@ -225,19 +257,80 @@ function postCommandStatusToWebview(
 	// Never attach a pid to `exited`. That value is the parent/shell pid;
 	// filling it makes the rail delete a still-running daemon after 5s.
 	const trackPid = status.status === "exited" ? undefined : (detachedPid ?? statusPid)
+	const purpose = "purpose" in status && typeof status.purpose === "string" ? status.purpose : undefined
 	target?.trackCommandExecutionStatus?.(
 		status.taskId,
 		status.executionId,
 		status.status,
 		"command" in status ? status.command : undefined,
 		trackPid,
+		purpose,
 	)
+}
+
+function backgroundRowMissingFromRail(
+	provider: (ClineProvider | undefined) | null,
+	executionId: string,
+	pid: number,
+): boolean {
+	const target = resolveCommandStatusProvider(provider)
+	const rows = target?.getActiveCommands?.() ?? []
+	return !rows.some(
+		(row) =>
+			row.executionId === executionId &&
+			row.status === "backgrounded" &&
+			row.pid === pid &&
+			Boolean(row.purpose?.trim()),
+	)
+}
+
+const BACKGROUND_INTENT_RE =
+	/\bself_wake\.py\s+(?:start|daemon)\b|python3?\s+"\$[^"]+"\s+(?:start|daemon)\b|\bsetsid\b|\bnohup\b|echo\s+["']?pid=\$!/
+
+function looksLikeBackgroundIntent(text: string): boolean {
+	return BACKGROUND_INTENT_RE.test(text)
+}
+
+function looksLikePossibleBackgroundPrefix(command: string): boolean {
+	const trimmed = command.trim()
+	if (!trimmed) {
+		return false
+	}
+	if (looksLikeBackgroundIntent(trimmed)) {
+		return true
+	}
+	return /^(?:setsid|nohup)(?:\s|$)/.test(trimmed)
+}
+
+async function commandImpliesBackgroundWithoutPurpose(
+	command: string,
+	workingDir: string,
+): Promise<boolean> {
+	if (looksLikeBackgroundIntent(command)) {
+		return true
+	}
+	const scriptMatch = command.match(
+		/(?:^|[;&|]\s*)(?:bash|sh|dash|zsh|ksh)\s+((?:\.\/)?\S+\.sh)\b/,
+	)
+	if (!scriptMatch?.[1]) {
+		return false
+	}
+	const scriptPath = path.isAbsolute(scriptMatch[1])
+		? scriptMatch[1]
+		: path.resolve(workingDir, scriptMatch[1])
+	try {
+		const body = await fs.readFile(scriptPath, "utf8")
+		return looksLikeBackgroundIntent(body.slice(0, 32_768))
+	} catch {
+		return false
+	}
 }
 // kilocode_change end
 
 export type ExecuteCommandOptions = {
 	executionId: string
 	command: string
+	purpose?: string
 	customCwd?: string
 	terminalShellIntegrationDisabled?: boolean
 	terminalOutputLineLimit?: number
@@ -250,6 +343,7 @@ export async function executeCommandInTerminal(
 	{
 		executionId,
 		command,
+		purpose,
 		customCwd,
 		terminalShellIntegrationDisabled = false, // kilocode_change: match product/runtime default
 		terminalOutputLineLimit = 500,
@@ -275,12 +369,20 @@ export async function executeCommandInTerminal(
 		return [false, `Working directory '${workingDir}' does not exist.`]
 	}
 
+	if (!purpose?.trim() && (await commandImpliesBackgroundWithoutPurpose(command, workingDir))) {
+		return [
+			false,
+			"execute_command rejected: a background command that prints pid= must set a non-empty purpose so it stays on the left-rail Background Commands list.",
+		]
+	}
+
 	let message: { text?: string; images?: string[] } | undefined
 	let runInBackground = false
 	let completed = false
 	let commandOutputAskSettled = false
 	let finalStatusPosted = false
 	let skipPidlessExited = false
+	let startedPid: number | undefined
 	let result: string = ""
 	let exitDetails: ExitCodeDetails | undefined
 	let shellIntegrationError: string | undefined
@@ -340,6 +442,7 @@ export async function executeCommandInTerminal(
 						status: "backgrounded",
 						taskId: task.taskId,
 						command,
+						...(purpose ? { purpose } : {}),
 					},
 					detachedPid,
 				)
@@ -386,12 +489,18 @@ export async function executeCommandInTerminal(
 				if (response === "messageResponse" || response === "noButtonClicked") {
 					runInBackground = true
 					message = { text, images }
-					postCommandStatusToWebview(provider, {
-						executionId,
-						status: "backgrounded",
-						taskId: task.taskId,
-						command,
-					})
+					postCommandStatusToWebview(
+						provider,
+						{
+							executionId,
+							status: "backgrounded",
+							taskId: task.taskId,
+							command,
+							...(purpose ? { purpose } : {}),
+						},
+						startedPid,
+					)
+					finalStatusPosted = true
 					process.continue()
 				}
 			} catch (_error) {
@@ -412,6 +521,7 @@ export async function executeCommandInTerminal(
 						status: "backgrounded",
 						taskId: task.taskId,
 						command,
+						...(purpose ? { purpose } : {}),
 					},
 					completedDetachedPid,
 				)
@@ -443,7 +553,24 @@ export async function executeCommandInTerminal(
 						output.includes("fresh shell prompt") ||
 						output.includes("start marker missing")),
 			)
-			const emptyCompletedOutput = !(output && output.trim().length > 0) || screenFallbackOnly
+			// Fork-and-exit parents often complete with only pid=/LOG=/EXIT=
+			// metadata. That is not foreground output; treating it as real
+			// text posts exited and drops the rail before the child is tracked.
+			const pidOnlyCompletedOutput = Boolean(
+				output &&
+					output
+						.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "")
+						.replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, "")
+						.split(/\r?\n/)
+						.every(
+							(line) =>
+								!line.trim() ||
+								/^(?:pid|killed_old_pid)=\d+\s*$/.test(line.trim()) ||
+								/^(?:LOG|EXIT)=/.test(line.trim()),
+						),
+			)
+			const emptyCompletedOutput =
+				!(output && output.trim().length > 0) || screenFallbackOnly || pidOnlyCompletedOutput
 			if (emptyCompletedOutput && !completedDetachedPid) {
 				// Empty complete often races a delayed pid= line, including with
 				// shell integration on. Keep the line listener; do not post
@@ -454,9 +581,7 @@ export async function executeCommandInTerminal(
 				skipPidlessExited = true
 				if (accumulatedOutput.trim() && !finalCommandOutputPersisted) {
 					result = Terminal.compressTerminalOutput(
-						accumulatedDroppedChars > 0
-							? liveOutputTombstone() + accumulatedOutput
-							: accumulatedOutput,
+						accumulatedDroppedChars > 0 ? liveOutputTombstone() + accumulatedOutput : accumulatedOutput,
 						terminalOutputLineLimit,
 						terminalOutputCharacterLimit,
 					)
@@ -535,12 +660,16 @@ export async function executeCommandInTerminal(
 			resolveProcessCompleted?.()
 		},
 		onShellExecutionStarted: (pid: number | undefined) => {
+			if (typeof pid === "number" && pid > 1) {
+				startedPid = pid
+			}
 			postCommandStatusToWebview(provider, {
 				executionId,
 				status: "started",
 				pid,
 				command,
 				taskId: task.taskId,
+				...(purpose ? { purpose } : {}),
 			})
 		},
 		onShellExecutionComplete: (details: ExitCodeDetails) => {
@@ -553,6 +682,7 @@ export async function executeCommandInTerminal(
 						status: "backgrounded",
 						taskId: task.taskId,
 						command,
+						...(purpose ? { purpose } : {}),
 					},
 					completeDetachedPid,
 				)
@@ -604,7 +734,11 @@ export async function executeCommandInTerminal(
 
 		const fallbackDetachedPid =
 			parseDetachedPid(accumulatedOutput) ??
-			parseDetachedPid(typeof process.getFullOutput === "function" ? process.getFullOutput() : "")
+			parseDetachedPid(
+				"getFullOutput" in process && typeof process.getFullOutput === "function"
+					? process.getFullOutput()
+					: "",
+			)
 		if (fallbackDetachedPid) {
 			postCommandStatusToWebview(
 				provider,
@@ -613,6 +747,7 @@ export async function executeCommandInTerminal(
 					status: "backgrounded",
 					taskId: task.taskId,
 					command,
+					...(purpose ? { purpose } : {}),
 				},
 				fallbackDetachedPid,
 			)
@@ -738,11 +873,9 @@ export async function executeCommandInTerminal(
 		parseDetachedPid(accumulatedOutput) ??
 		parseDetachedPid(result) ??
 		parseDetachedPid(
-			"getFullOutput" in process && typeof process.getFullOutput === "function"
-				? process.getFullOutput()
-				: "",
+			"getFullOutput" in process && typeof process.getFullOutput === "function" ? process.getFullOutput() : "",
 		)
-	if (detachedPidAfterReturn) {
+	if (detachedPidAfterReturn && purpose?.trim()) {
 		postCommandStatusToWebview(
 			provider,
 			{
@@ -750,9 +883,16 @@ export async function executeCommandInTerminal(
 				status: "backgrounded",
 				taskId: task.taskId,
 				command,
+				purpose: purpose!.trim(),
 			},
 			detachedPidAfterReturn,
 		)
+		if (backgroundRowMissingFromRail(provider, executionId, detachedPidAfterReturn)) {
+			return [
+				false,
+				`execute_command rejected: pid=${detachedPidAfterReturn} was printed but the command is missing from the left-rail Background Commands list. Do not treat this as a successful background start.`,
+			]
+		}
 	}
 
 	// kilocode_change start

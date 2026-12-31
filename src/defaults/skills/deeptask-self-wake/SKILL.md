@@ -40,7 +40,7 @@ description: |-
 
 ### 自启动提示词注入（复制到自建 skill）
 
-左栏入轨（独立后台）：`execute_command` 必须同时给非空 `purpose`（简体中文 UI 一两句，不是命令名）。缺 `purpose` 会在开终端前被拒，包装脚本里即使没有字面 `pid=` 也一样。成功只认左栏出现对应行；stdout 有 `pid=` 但左栏没有行视为失败。
+前后台不按命令名分。前台：进程占着这次 `execute_command` 直到退出，推理在等——`purpose` 空。后台：工具已经返回，进程还活着，推理继续——必须入左栏。后台第一次调用就要写对：非空 `purpose`（简体中文 UI 一两句，不是命令名），缺则开终端前被拒；stdout 有 `pid=<n>`；成功只认左栏对应行。stdout 有 `pid=` 但左栏没有行视为失败。诊断脚本只是打印别人的 `pid=`、自己随工具退出，仍是前台。
 
 ```bash
 python3 ~/.deeptask/skills/deeptask-self-wake/scripts/self_wake.py start \
