@@ -104,9 +104,9 @@ class WindowTriggerTests(unittest.TestCase):
             self_wake, "term_leftover_gui_mains_if_headless", return_value=[1]
         ) as leftover, patch.object(self_wake, "launch_codium") as launch, patch.object(
             self_wake, "inspect"
-        ) as inspect, patch.object(self_wake, "nudge_send_command") as nudge, patch.object(
-            self_wake, "wait_payload_ack", return_value=True
-        ) as ack:
+        ) as inspect, patch.object(
+            self_wake, "send_wake_phrase", return_value="acknowledged"
+        ) as send:
             result = self_wake._ensure_and_send(args)
         wait_close.assert_called_once()
         leftover.assert_called_once()
@@ -114,16 +114,17 @@ class WindowTriggerTests(unittest.TestCase):
         write_payload.assert_called_once()
         launch.assert_called_once_with("/tmp/workspace")
         inspect.assert_not_called()
-        nudge.assert_not_called()
-        ack.assert_called_once()
-        self.assertEqual(ack.call_args.args[1], 8.0)
+        send.assert_called_once()
+        self.assertEqual(send.call_args.args[0], "test-task")
         self.assertIn("wait_until_workspace_windows_closed", result["actions"])
         self.assertIn("term_leftover_gui_mains_if_headless", result["actions"])
         self.assertIn("write_send_payload", result["actions"])
         self.assertIn("launch_codium", result["actions"])
+        self.assertIn("send_wake_phrase:acknowledged", result["actions"])
         self.assertNotIn("codium_already_running", result["skipped"])
         self.assertNotEqual(result.get("error"), "skip_warm_no_uri")
         self.assertTrue(result["ok"])
+        self.assertIsNone(result.get("error"))
 
 
 class OpenWindowServiceTests(unittest.TestCase):
@@ -261,6 +262,20 @@ class OpenWindowServiceTests(unittest.TestCase):
         with patch.object(self_wake, "run", side_effect=fake_run):
             windows = self_wake.list_codium_windows()
         self.assertEqual([(w.wid, w.w, w.h) for w in windows], [("3", 3956, 2506)])
+
+    def test_ordered_close_puts_focused_window_last_not_folder_name(self):
+        rsi = self_wake.WindowInfo("11", "RSI - VSCodium", w=3956, h=2506)
+        deeptask = self_wake.WindowInfo("22", "deeptask - VSCodium", w=3956, h=2506)
+        ordered = self_wake.ordered_close_windows([rsi, deeptask], active_wid="11")
+        self.assertEqual([w.wid for w in ordered], ["22", "11"])
+        by_name = self_wake.ordered_close_windows([rsi, deeptask], active_wid="")
+        self.assertEqual({w.wid for w in by_name}, {"11", "22"})
+
+    def test_text_editor_classes_exclude_vscodium(self):
+        lowered = {cls.lower() for cls in self_wake.TEXT_EDITOR_CLASSES}
+        self.assertNotIn("code", lowered)
+        self.assertNotIn("code-oss", lowered)
+        self.assertIn("gedit", lowered)
 
     def test_is_codium_gui_main_excludes_helpers(self):
         self.assertTrue(self_wake.is_codium_gui_main("/usr/share/codium/codium --new-window"))

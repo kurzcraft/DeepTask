@@ -24,8 +24,15 @@ LOG_FILE = CACHE / "daemon.log"
 STATE_FILE = CACHE / "last_state.json"
 
 
-def pid_path(task_id: str = "") -> Path:
-    tid = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in (task_id or "").strip())
+def pid_slug(value: str) -> str:
+    return "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in (value or "").strip())
+
+
+def pid_path(task_id: str = "", trigger: str = "") -> Path:
+    tid = pid_slug(task_id)
+    on = pid_slug(trigger)
+    if tid and on:
+        return CACHE / f"daemon-{tid}-{on}.pid"
     if tid:
         return CACHE / f"daemon-{tid}.pid"
     return PID_FILE
@@ -37,6 +44,7 @@ DEFAULT_WORKSPACE = os.environ.get("DEEPTASK_WAKE_WORKSPACE", os.getcwd())
 DEFAULT_WORKSPACE_HINT = os.environ.get("DEEPTASK_WAKE_WORKSPACE_HINT", "")
 TRIGGER_ALL_CLOSED = "all-windows-closed"
 TRIGGER_TIMER = "timer"
+TRIGGER_TEXT_EDITOR = "text-editor"
 DISPLAY_DEFAULT = ":1"
 CODIUM_BIN = shutil.which("codium") or "/usr/bin/codium"
 TESSDATA_HINTS = ("chi_sim+eng", "eng+chi_sim", "chi_sim", "eng")
@@ -79,9 +87,9 @@ def ensure_dirs() -> None:
 
 
 def log(msg: str) -> None:
+    """File-only. stdout of `start` must begin with pid= for the left rail."""
     ensure_dirs()
     line = f"{datetime.now().astimezone().isoformat()} {msg}"
-    print(line, flush=True)
     with LOG_FILE.open("a", encoding="utf-8") as fh:
         fh.write(line + "\n")
 
@@ -367,8 +375,8 @@ def daemon_identity(pid: int, task_id: str, workspace: str = "") -> tuple[bool, 
     return not reasons, ",".join(reasons) or "matched"
 
 
-def read_pid(task_id: str = "") -> int | None:
-    path = pid_path(task_id)
+def read_pid(task_id: str = "", trigger: str = "") -> int | None:
+    path = pid_path(task_id, trigger)
     if not path.exists():
         return None
     try:
@@ -390,9 +398,9 @@ def read_pid(task_id: str = "") -> int | None:
     return pid
 
 
-def write_pid(pid: int, task_id: str = "") -> None:
+def write_pid(pid: int, task_id: str = "", trigger: str = "") -> None:
     ensure_dirs()
-    pid_path(task_id).write_text(str(pid) + "\n")
+    pid_path(task_id, trigger).write_text(str(pid) + "\n")
 
 
 def list_codium_windows() -> list[WindowInfo]:
@@ -454,24 +462,36 @@ def audit_pid(pid: int) -> dict[str, str]:
     }
 
 
-def is_current_workspace_window(win: WindowInfo, workspace: str) -> bool:
-    name = Path(workspace).name.lower() if workspace else Path(DEFAULT_WORKSPACE).name.lower()
-    return bool(name) and name in win.title.lower()
+def active_window_id() -> str:
+    """X11 active window; empty if none. Not a workspace-path filter."""
+    proc = run(["xdotool", "getactivewindow"])
+    return proc.stdout.strip()
 
 
-def ordered_close_windows(windows: list[WindowInfo], workspace: str) -> list[WindowInfo]:
-    current = [win for win in windows if is_current_workspace_window(win, workspace)]
+def ordered_close_windows(
+    windows: list[WindowInfo],
+    active_wid: str = "",
+) -> list[WindowInfo]:
+    """Close every real editor window; the currently focused one last.
+
+    Manual close is not bound to the opened folder. Scripted close must not
+    match Path(workspace).name against titles (deeptask vs RSI), or the
+    focused window is closed first and this process dies with others left.
+    """
+    if not windows:
+        return []
+    current = [win for win in windows if active_wid and win.wid == active_wid]
+    if not current and len(windows) == 1:
+        current = [windows[0]]
     others = [win for win in windows if win not in current]
     return others + current
 
 
 def cmd_close(args: argparse.Namespace | None = None) -> int:
-    """One-shot foreground close: every real editor window, current workspace last."""
-    workspace = DEFAULT_WORKSPACE
-    if args is not None:
-        workspace = str(getattr(args, "workspace", "") or DEFAULT_WORKSPACE)
+    """One-shot foreground close: every real editor window, focused window last."""
+    del args
     windows = list_codium_windows()
-    ordered = ordered_close_windows(windows, workspace)
+    ordered = ordered_close_windows(windows, active_window_id())
     closed: list[dict[str, object]] = []
     for win in ordered:
         pid = win.pid or window_owner_pid(win.wid)
@@ -1244,6 +1264,52 @@ def ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
     return _ensure_and_send(args)
 
 
+TEXT_EDITOR_CLASSES = (
+    "Gedit",
+    "gedit",
+    "Kate",
+    "kate",
+    "Mousepad",
+    "mousepad",
+    "Pluma",
+    "pluma",
+    "Leafpad",
+    "leafpad",
+    "TextEditor",
+    "org.gnome.TextEditor",
+)
+
+
+def list_text_editor_windows() -> list[str]:
+    """Visible non-Codium text editors. Used by the text-editor hook only."""
+    wids: list[str] = []
+    for cls in TEXT_EDITOR_CLASSES:
+        proc = run(["xdotool", "search", "--onlyvisible", "--class", cls])
+        wids.extend(wid for wid in proc.stdout.split() if wid)
+    return wids
+
+
+def wait_until_text_editor_rising_edge() -> None:
+    """Fire only on a new open: if one is already up, wait until all close first."""
+    last_log = 0.0
+    if list_text_editor_windows():
+        log("text-editor already open; wait until all close before next rising edge")
+        while list_text_editor_windows():
+            now = time.time()
+            if now - last_log >= 10:
+                log("wait until text editor windows close")
+                last_log = now
+            time.sleep(0.2)
+    last_log = 0.0
+    while not list_text_editor_windows():
+        now = time.time()
+        if now - last_log >= 10:
+            log("wait until a text editor window is open; no payload, no URI")
+            last_log = now
+        time.sleep(0.2)
+    log("text editor rising edge")
+
+
 def wait_until_workspace_windows_closed() -> None:
     """Block until every real editor window is gone. Do not write payload or URI."""
     last_log = 0.0
@@ -1263,6 +1329,42 @@ def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
     payload file + token ack after activate consumes it.
     """
     result: dict[str, Any] = {"ts": utc_now(), "ok": False, "skipped": [], "actions": []}
+    trigger = getattr(args, "on", TRIGGER_TIMER) or TRIGGER_TIMER
+    if trigger == TRIGGER_TEXT_EDITOR:
+        result["actions"].append("wait_until_text_editor_rising_edge")
+        wait_until_text_editor_rising_edge()
+        if any(is_real_editor_window(w) for w in list_codium_windows()):
+            _payload_path, payload_token = write_send_payload(args.task_id, args.message)
+            result["actions"].append("write_send_payload")
+            sent = send_wake_phrase(args.task_id, args.message, payload_token)
+            result["actions"].append(f"send_wake_phrase:{sent}")
+            if sent == "acknowledged":
+                result["ok"] = True
+            else:
+                result["error"] = "send_unconfirmed"
+            STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
+            log("result " + json.dumps(result, ensure_ascii=False))
+            return result
+        leftover = term_leftover_gui_mains_if_headless()
+        if leftover:
+            result["actions"].append("term_leftover_gui_mains_if_headless")
+        _payload_path, payload_token = write_send_payload(args.task_id, args.message)
+        result["actions"].append("write_send_payload")
+        launched = launch_codium(args.workspace)
+        result["actions"].append("launch_codium")
+        if not launched:
+            result["error"] = "launch_failed_no_window"
+            STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
+            return result
+        sent = send_wake_phrase(args.task_id, args.message, payload_token)
+        result["actions"].append(f"send_wake_phrase:{sent}")
+        if sent == "acknowledged":
+            result["ok"] = True
+        else:
+            result["error"] = "send_unconfirmed"
+        STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
+        log("result " + json.dumps(result, ensure_ascii=False))
+        return result
     if any(is_real_editor_window(w) for w in list_codium_windows()):
         result["actions"].append("wait_until_workspace_windows_closed")
         wait_until_workspace_windows_closed()
@@ -1277,30 +1379,65 @@ def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
         result["error"] = "launch_failed_no_window"
         STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
         return result
-    if wait_payload_ack(payload_token, 8.0):
-        result["actions"].append("send_wake_phrase:acknowledged")
+    sent = send_wake_phrase(args.task_id, args.message, payload_token)
+    result["actions"].append(f"send_wake_phrase:{sent}")
+    if sent == "acknowledged":
         result["ok"] = True
-        STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
-        log("result " + json.dumps(result, ensure_ascii=False))
-        return result
-    result["error"] = "send_unconfirmed"
+    else:
+        result["error"] = "send_unconfirmed"
     STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
     log("result " + json.dumps(result, ensure_ascii=False))
     return result
 
 
+def iter_hook_pid_files(task_id: str) -> list[tuple[str, Path]]:
+    """Return (trigger, pid_path) for this task, including legacy untagged files."""
+    tid = pid_slug(task_id)
+    found: list[tuple[str, Path]] = []
+    seen: set[Path] = set()
+    for trigger in TRIGGER_HOOKS:
+        path = pid_path(task_id, trigger)
+        if path not in seen:
+            found.append((trigger, path))
+            seen.add(path)
+    legacy = pid_path(task_id)
+    if legacy not in seen:
+        found.append(("", legacy))
+    prefix = f"daemon-{tid}-"
+    if CACHE.exists():
+        for path in sorted(CACHE.glob(f"daemon-{tid}*.pid")):
+            if path in seen:
+                continue
+            name = path.name
+            trigger = ""
+            if name.startswith(prefix) and name.endswith(".pid"):
+                trigger = name[len(prefix) : -4]
+            found.append((trigger, path))
+            seen.add(path)
+    return found
+
+
 def cmd_status(args: argparse.Namespace | None = None) -> int:
     tid = ""
+    trigger = ""
     if args is not None:
         tid = (getattr(args, "task_id", None) or "").strip()
-    pid = read_pid(tid)
-    print(f"pid={pid or 'none'}")
-    print(f"pid_file={pid_path(tid)}")
+        trigger = str(getattr(args, "on", None) or "")
+    alive = False
+    if trigger:
+        pid = read_pid(tid, trigger)
+        print(f"on={trigger} pid={pid or 'none'} pid_file={pid_path(tid, trigger)}")
+        alive = bool(pid)
+    else:
+        for on, path in iter_hook_pid_files(tid):
+            pid = read_pid(tid, on) if on else read_pid(tid)
+            print(f"on={on or 'legacy'} pid={pid or 'none'} pid_file={path}")
+            alive = alive or bool(pid)
     print(f"log={LOG_FILE}")
     print(f"state={STATE_FILE}")
     if STATE_FILE.exists():
         print(STATE_FILE.read_text(encoding="utf-8"))
-    return 0 if pid else 1
+    return 0 if alive else 1
 
 
 def cmd_stop(args: argparse.Namespace | None = None) -> int:
@@ -1312,37 +1449,43 @@ def cmd_stop(args: argparse.Namespace | None = None) -> int:
     if not workspace or not Path(workspace).is_absolute():
         print("refusing to stop without an absolute --workspace", file=sys.stderr)
         return 2
-    path = pid_path(tid)
-    pid = read_pid(tid)
-    if not pid:
-        print("not running")
+    trigger = str(getattr(args, "on", None) or "") if args is not None else ""
+    targets = [(trigger, pid_path(tid, trigger))] if trigger else iter_hook_pid_files(tid)
+    stopped = 0
+    for on, path in targets:
+        pid = read_pid(tid, on) if on else read_pid(tid)
+        if not pid:
+            if path.exists():
+                path.unlink()
+            continue
+        matched, reason = daemon_identity(pid, tid, workspace)
+        info = proc_session_info(pid)
+        log(
+            f"stop_identity pid={pid} task-id={tid or '-'} on={on or 'legacy'} "
+            f"matched={matched} reason={reason} "
+            f"ppid={info[0] if info else '-'} pgrp={info[1] if info else '-'} "
+            f"sid={info[2] if info else '-'} start_ticks={info[3] if info else '-'}"
+        )
+        if not matched:
+            print(f"refusing to stop pid={pid}: identity mismatch ({reason})", file=sys.stderr)
+            return 2
+        os.kill(pid, signal.SIGTERM)
+        for _ in range(2):
+            time.sleep(0.1)
+            try:
+                os.kill(pid, 0)
+            except OSError:
+                break
+        else:
+            print(f"refusing SIGKILL for verified daemon pid={pid}; leaving process for inspection", file=sys.stderr)
+            return 2
         if path.exists():
             path.unlink()
-        return 0
-    matched, reason = daemon_identity(pid, tid, workspace)
-    info = proc_session_info(pid)
-    log(
-        f"stop_identity pid={pid} task-id={tid or '-'} matched={matched} reason={reason} "
-        f"ppid={info[0] if info else '-'} pgrp={info[1] if info else '-'} "
-        f"sid={info[2] if info else '-'} start_ticks={info[3] if info else '-'}"
-    )
-    if not matched:
-        print(f"refusing to stop pid={pid}: identity mismatch ({reason})", file=sys.stderr)
-        return 2
-    os.kill(pid, signal.SIGTERM)
-    for _ in range(2):
-        time.sleep(0.1)
-        try:
-            os.kill(pid, 0)
-        except OSError:
-            break
-    else:
-        print(f"refusing SIGKILL for verified daemon pid={pid}; leaving process for inspection", file=sys.stderr)
-        return 2
-    if path.exists():
-        path.unlink()
-    log(f"stopped pid={pid} task-id={tid or '-'}")
-    print(f"stopped {pid}")
+        log(f"stopped pid={pid} task-id={tid or '-'} on={on or 'legacy'}")
+        print(f"stopped {pid} on={on or 'legacy'}")
+        stopped += 1
+    if not stopped:
+        print("not running")
     return 0
 
 
@@ -1360,17 +1503,18 @@ def cmd_start(args: argparse.Namespace) -> int:
     detected = stop_foreign_daemons(tid, workspace, title)
     if detected:
         log(f"start left foreign daemons untouched task_id={tid} pids={detected}")
-    existing = read_pid(tid)
+    trigger = getattr(args, "on", TRIGGER_TIMER) or TRIGGER_TIMER
+    existing = read_pid(tid, trigger)
     if existing:
         bound = cmdline_task_id(read_cmdline(existing))
         if bound == tid:
-            print(f"already running pid={existing} task-id={bound}")
+            print(f"already running pid={existing} task-id={bound} on={trigger}")
             return 0
         print(
-            f"stale_pid_file pid={existing} bound={bound or 'unknown'} requested={tid}",
+            f"stale_pid_file pid={existing} bound={bound or 'unknown'} requested={tid} on={trigger}",
             file=sys.stderr,
         )
-        pid_path(tid).unlink(missing_ok=True)
+        pid_path(tid, trigger).unlink(missing_ok=True)
     ensure_dirs()
     cmd = [
         sys.executable,
@@ -1402,10 +1546,24 @@ def cmd_start(args: argparse.Namespace) -> int:
         env=display_env(),
         cwd=str(Path(__file__).resolve().parent),
     )
-    write_pid(proc.pid, tid)
-    log(f"started pid={proc.pid} task-id={tid} in={args.delay}s every={args.every or 0}")
-    print(f"pid={proc.pid} delay={args.delay}s log={LOG_FILE}")
+    write_pid(proc.pid, tid, trigger)
+    log(f"started pid={proc.pid} task-id={tid} on={trigger} in={args.delay}s every={args.every or 0}")
+    print(f"pid={proc.pid}", flush=True)
     return 0
+
+
+# Extensible trigger hooks: add a name + persist flag; daemon loop stays generic.
+TRIGGER_HOOKS: dict[str, dict[str, Any]] = {
+    TRIGGER_TIMER: {"persist": False, "help": "delay then open+send once"},
+    TRIGGER_ALL_CLOSED: {
+        "persist": True,
+        "help": "wait for every real window, then cold-start; stay for next close",
+    },
+    TRIGGER_TEXT_EDITOR: {
+        "persist": True,
+        "help": "send into the live chat even if a window is already open; stay for next fire",
+    },
+}
 
 
 def cmd_daemon(args: argparse.Namespace) -> int:
@@ -1415,8 +1573,10 @@ def cmd_daemon(args: argparse.Namespace) -> int:
     detected = stop_foreign_daemons(task_id, workspace, title)
     if detected:
         log(f"daemon left foreign daemons untouched task_id={task_id} pids={detected}")
-    write_pid(os.getpid(), task_id)
     trigger = getattr(args, "on", TRIGGER_TIMER) or TRIGGER_TIMER
+    write_pid(os.getpid(), task_id, trigger)
+    trigger = getattr(args, "on", TRIGGER_TIMER) or TRIGGER_TIMER
+    hook = TRIGGER_HOOKS.get(trigger, TRIGGER_HOOKS[TRIGGER_TIMER])
     err = refuse_close_window_service(args)
     if err:
         log(err)
@@ -1426,7 +1586,7 @@ def cmd_daemon(args: argparse.Namespace) -> int:
         f"daemon begin trigger={trigger} delay={args.delay} every={args.every or 0} "
         f"message={args.message!r} task_id={args.task_id!r}"
     )
-    persist = trigger == TRIGGER_ALL_CLOSED
+    persist = bool(hook.get("persist"))
     try:
         while True:
             if args.delay > 0:
@@ -1436,6 +1596,11 @@ def cmd_daemon(args: argparse.Namespace) -> int:
                 ensure_and_send(args)
             except Exception as exc:  # noqa: BLE001
                 log(f"ERROR {type(exc).__name__}: {exc}")
+            if persist and trigger == TRIGGER_TEXT_EDITOR:
+                log("persist: wait until text editor windows close, then wait for next open")
+                while list_text_editor_windows():
+                    time.sleep(0.2)
+                continue
             if persist:
                 log("persist: wait until a real editor window exists, then wait for next close")
                 while not any(is_real_editor_window(w) for w in list_codium_windows()):
@@ -1447,8 +1612,9 @@ def cmd_daemon(args: argparse.Namespace) -> int:
             time.sleep(args.every)
     finally:
         tid = task_id
-        if read_pid(tid) == os.getpid() and pid_path(tid).exists():
-            pid_path(tid).unlink()
+        on = getattr(args, "on", TRIGGER_TIMER) or TRIGGER_TIMER
+        if read_pid(tid, on) == os.getpid() and pid_path(tid, on).exists():
+            pid_path(tid, on).unlink()
         log("daemon exit")
     return 0
 
@@ -1477,9 +1643,10 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--workspace-hint", default=DEFAULT_WORKSPACE_HINT)
     common.add_argument(
         "--on",
-        default=TRIGGER_TIMER,
-        choices=(TRIGGER_TIMER, TRIGGER_ALL_CLOSED),
-        help="timer: delay then open+send. all-windows-closed: wait for every real window, then cold-start.",
+        default=None,
+        choices=tuple(TRIGGER_HOOKS),
+        help="Extensible trigger hooks: " + "; ".join(f"{k}: {v['help']}" for k, v in TRIGGER_HOOKS.items())
+        + ". Omit on status/stop to list or stop every hook for this task.",
     )
     common.add_argument("--in", dest="delay", type=float, default=0)
     common.add_argument(
@@ -1493,7 +1660,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("daemon", parents=[common])
     sub.add_parser("stop", parents=[common])
     sub.add_parser("status", parents=[common])
-    sub.add_parser("close", parents=[common], help="One-shot foreground close: all windows, current last.")
+    sub.add_parser("close", parents=[common], help="One-shot foreground close: all real windows, focused last.")
     return p
 
 
@@ -1508,6 +1675,7 @@ def main() -> int:
     if not require_task_id(args):
         return 2
     if args.cmd == "once":
+        args.on = getattr(args, "on", None) or TRIGGER_TIMER
         args.delay = getattr(args, "delay", 0) or 0
         args.every = 0
         result = ensure_and_send(args)
@@ -1517,6 +1685,7 @@ def main() -> int:
         if err:
             print(err, file=sys.stderr)
             return 2
+        args.on = getattr(args, "on", None) or TRIGGER_TIMER
         if args.cmd == "start":
             return cmd_start(args)
         return cmd_daemon(args)
