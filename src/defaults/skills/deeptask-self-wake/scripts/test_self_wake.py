@@ -237,12 +237,14 @@ class OpenWindowServiceTests(unittest.TestCase):
             return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
 
         with patch.object(self_wake, "run", side_effect=fake_run):
-            self_wake.nudge_send_command("cv-empty", Path("/tmp/send-payload.json"))
+            self_wake.nudge_send_command("cv-empty", "自唤醒回退核验")
         self.assertEqual(len(calls), 1)
         uri = calls[0][-1]
         self.assertIn("id=cv-empty", uri)
+        self.assertIn("text=", uri)
         self.assertNotIn("file=", uri)
         self.assertNotIn("send-payload.json", uri)
+        self.assertIn("%E8%87%AA%E5%94%A4%E9%86%92%E5%9B%9E%E9%80%80%E6%A0%B8%E9%AA%8C", uri)
 
 
 if __name__ == "__main__":

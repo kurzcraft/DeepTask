@@ -795,16 +795,15 @@ def wait_payload_ack(token: str, timeout_s: float = 8.0) -> bool:
     return False
 
 
-def nudge_send_command(task_id: str, payload_path: Path) -> None:
-    """Send the current payload through the explicit extension URI contract.
+def nudge_send_command(task_id: str, message: str) -> None:
+    """Send the wake phrase through the explicit extension URI contract.
 
-    Pass only id=. file= is a filesystem path; after the default payload is
-    consumed, that path would land in chat as the message body.
+    Installed 9.6.0 handleUri only forwards text=/message=. file= is a
+    filesystem path and must never be the message body.
     """
-    del payload_path
     uri = (
         "vscode://deeptask.deeptask/sendConversationMessage?"
-        f"id={quote(task_id, safe='')}"
+        f"id={quote(task_id, safe='')}&text={quote(message, safe='')}"
     )
     run([CODIUM_BIN, "--reuse-window", "--open-url", uri], timeout=15)
 
@@ -813,9 +812,8 @@ def send_wake_phrase(task_id: str, message: str, token: str) -> str:
     """Trigger send as soon as CLI is ready, then require this round's ack."""
     if not task_id or not message:
         return "skip_empty"
-    payload_path = send_payload_path()
-    if payload_path.exists() and wait_cli_ipc(8.0):
-        nudge_send_command(task_id, payload_path)
+    if wait_cli_ipc(8.0):
+        nudge_send_command(task_id, message)
     if wait_payload_ack(token, 8.0):
         return "acknowledged"
     log(f"payload_unconfirmed token={token}")
@@ -1209,9 +1207,9 @@ def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
     # only success criterion.
     ipc_ok = wait_cli_ipc(8.0)
     result["actions"].append(f"wait_cli_ipc:{ipc_ok}")
-    if ipc_ok and payload_path.exists():
+    if ipc_ok:
         dismiss_command_ui()
-        nudge_send_command(args.task_id, payload_path)
+        nudge_send_command(args.task_id, args.message)
         result["actions"].append("nudge_send_command")
     if wait_payload_ack(payload_token, 8.0):
         result["actions"].append("send_wake_phrase:acknowledged")
