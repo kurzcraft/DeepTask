@@ -44,14 +44,26 @@ TESSDATA_HINTS = ("chi_sim+eng", "eng+chi_sim", "chi_sim", "eng")
 FOCUS_COMMAND = "deeptask.focusChatInput"
 FOCUS_KEY = "ctrl+alt+shift+d"
 SELECT_COMMAND = "deeptask.selectConversation"
-SELECT_URI = "vscode://deeptask.deeptask/selectConversation"
-SEND_URI = "vscode://deeptask.deeptask/sendConversationMessage"
 # deeptask.open is plusButtonClicked (new editor tab), not the sidebar.
+# SidebarProvider.focus is a no-op until the webview exists. The activity-bar
+# container command toggles — send it at most once, then only wait/click.
 OPEN_SIDEBAR_COMMAND = "deeptask.focusPanel"
 OPEN_SIDEBAR_COMMANDS = (
     "deeptask.focusPanel",
 )
+ACTIVITY_BAR_COMMAND = "workbench.view.extension.deeptask-ActivityBar"
 DEEPTASK_MARKERS = ("DEEPTASK", "DeepTask", "Deeptask", "新任务")
+# Activity-bar icon OCR of "DeepTask" is not the sidebar. Require panel copy.
+SIDEBAR_PANEL_MARKERS = (
+    "输入消息",
+    "添加上下文",
+    "DeepTask 说",
+    "Deeptask 说",
+    "新对话",
+    "后台命令",
+    "自动批准",
+    "新任务",
+)
 KILO_MARKERS = ("KILO CODE", "Kilo Code", "KiloCode", "KILOCODE")
 SEARCH_UI_MARKERS = ("要运行的操作", "Go to File", "搜索文件", "Quick Open", "命令面板")
 PALETTE_MARKERS = ("要运行的操作", "命令面板")
@@ -167,6 +179,32 @@ class WindowInfo:
     h: int = 0
 
 
+# Hidden singleton / splash surfaces stay after the editor closes (20x20, 400x400).
+# Treating them as open windows makes launch_codium skip --reuse-window.
+MIN_REAL_WINDOW_WIDTH = 800
+MIN_REAL_WINDOW_HEIGHT = 500
+
+
+def is_real_editor_window(win: WindowInfo) -> bool:
+    """Ignore hidden singleton/splash surfaces that are not a usable editor."""
+    return win.w >= MIN_REAL_WINDOW_WIDTH and win.h >= MIN_REAL_WINDOW_HEIGHT
+
+
+def is_welcome_window(win: WindowInfo) -> bool:
+    """Empty welcome/ghost surfaces are not a restored workspace."""
+    title = win.title.strip().lower()
+    return "欢迎" in win.title or title.startswith("welcome")
+
+
+def is_workspace_window(win: WindowInfo) -> bool:
+    """A usable restored editor, not a hidden surface or empty welcome page."""
+    return is_real_editor_window(win) and not is_welcome_window(win)
+
+
+def list_workspace_windows() -> list[WindowInfo]:
+    return [win for win in list_codium_windows() if is_workspace_window(win)]
+
+
 @dataclass
 class UiState:
     codium_running: bool = False
@@ -203,6 +241,79 @@ def cmdline_task_id(raw: str) -> str:
     return ""
 
 
+def cmdline_workspace(raw: str) -> str:
+    parts = raw.split()
+    for i, part in enumerate(parts):
+        if part == "--workspace" and i + 1 < len(parts):
+            return str(Path(parts[i + 1]).resolve())
+        if part.startswith("--workspace="):
+            return str(Path(part.split("=", 1)[1]).resolve())
+    return ""
+
+
+def cmdline_title(raw: str) -> str:
+    parts = raw.split()
+    for i, part in enumerate(parts):
+        if part == "--title-substr" and i + 1 < len(parts):
+            return parts[i + 1]
+        if part.startswith("--title-substr="):
+            return part.split("=", 1)[1]
+    return ""
+
+
+def iter_self_wake_daemons() -> list[tuple[int, str, str, str]]:
+    """Live daemons with PID, task-id, workspace, and title from /proc cmdline."""
+    found: list[tuple[int, str, str, str]] = []
+    proc = Path("/proc")
+    if not proc.is_dir():
+        return found
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        raw = read_cmdline(pid)
+        if "self_wake.py" not in raw:
+            continue
+        parts = raw.split()
+        if "daemon" not in parts:
+            continue
+        found.append((pid, cmdline_task_id(raw), cmdline_workspace(raw), cmdline_title(raw)))
+    return found
+
+
+def stop_foreign_daemons(
+    keep_task_id: str,
+    keep_workspace: str = "",
+    keep_title: str = "",
+) -> list[int]:
+    """Report unrelated daemons without terminating any process.
+
+    A daemon cannot infer ownership of another GUI process safely.  PID files and
+    cmdline matches are diagnostic evidence only; cleanup is reserved for
+    ``cmd_stop`` after a complete identity check of the requested PID.
+    """
+    keep = (keep_task_id or "").strip()
+    workspace = str(Path(keep_workspace).resolve()) if keep_workspace else ""
+    me = os.getpid()
+    foreign: list[int] = []
+    for pid, tid, daemon_workspace, daemon_title in iter_self_wake_daemons():
+        if pid == me:
+            continue
+        if (
+            keep
+            and tid == keep
+            and (not workspace or daemon_workspace == workspace)
+            and (not keep_title or daemon_title == keep_title)
+        ):
+            continue
+        foreign.append(pid)
+        log(
+            f"foreign_daemon_detected pid={pid} task-id={tid or '-'} "
+            f"workspace={daemon_workspace or '-'} title={daemon_title or '-'}; no signal sent"
+        )
+    return foreign
+
+
 def require_task_id(args: argparse.Namespace) -> str:
     """Current conversation id only. Never a hardcoded sibling id."""
     tid = (getattr(args, "task_id", None) or "").strip()
@@ -213,6 +324,46 @@ def require_task_id(args: argparse.Namespace) -> str:
         )
         return ""
     return tid
+
+
+def proc_session_info(pid: int) -> tuple[int, int, int, int] | None:
+    """Return PPID, process group, session, and start ticks for a live PID."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+        closing = stat.rfind(")")
+        fields = stat[closing + 2 :].split()
+        return int(fields[1]), int(fields[2]), int(fields[3]), int(fields[19])
+    except (FileNotFoundError, OSError, ValueError, IndexError):
+        return None
+
+
+def daemon_identity(pid: int, task_id: str, workspace: str = "") -> tuple[bool, str]:
+    """Prove that PID is this skill's detached daemon before allowing TERM."""
+    raw = read_cmdline(pid)
+    parts = raw.split()
+    script = str(Path(__file__).resolve())
+    normalized_workspace = str(Path(workspace).resolve()) if workspace else ""
+    info = proc_session_info(pid)
+    reasons: list[str] = []
+    if not raw or script not in parts:
+        reasons.append("script")
+    if "daemon" not in parts:
+        reasons.append("daemon")
+    if cmdline_task_id(raw) != task_id:
+        reasons.append("task-id")
+    if not normalized_workspace or cmdline_workspace(raw) != normalized_workspace:
+        reasons.append("workspace")
+    if info is None:
+        reasons.append("proc-stat")
+    else:
+        ppid, pgrp, session, _ = info
+        if ppid <= 1:
+            reasons.append(f"ppid={ppid}")
+        if pgrp != pid:
+            reasons.append(f"pgrp={pgrp}")
+        if session != pid:
+            reasons.append(f"sid={session}")
+    return not reasons, ",".join(reasons) or "matched"
 
 
 def read_pid(task_id: str = "") -> int | None:
@@ -233,7 +384,7 @@ def read_pid(task_id: str = "") -> int | None:
     if raw and "self_wake.py" not in raw:
         return None
     bound = cmdline_task_id(raw)
-    if task_id and bound and bound != task_id:
+    if task_id and bound != task_id:
         return None
     return pid
 
@@ -244,10 +395,13 @@ def write_pid(pid: int, task_id: str = "") -> None:
 
 
 def list_codium_windows() -> list[WindowInfo]:
-    proc = run(["xdotool", "search", "--class", "VSCodium"])
-    wids = [w.strip() for w in proc.stdout.splitlines() if w.strip()]
+    """Enumerate visible windows for both Codium class spellings."""
+    wids: list[str] = []
+    for class_name in ("VSCodium", "codium"):
+        proc = run(["xdotool", "search", "--class", class_name])
+        wids.extend(w.strip() for w in proc.stdout.splitlines() if w.strip())
     out: list[WindowInfo] = []
-    for wid in wids:
+    for wid in dict.fromkeys(wids):
         title = run(["xdotool", "getwindowname", wid]).stdout.strip()
         geom = run(["xdotool", "getwindowgeometry", "--shell", wid]).stdout
         info = WindowInfo(wid=wid, title=title)
@@ -263,21 +417,31 @@ def list_codium_windows() -> list[WindowInfo]:
                 info.w = int(v)
             elif k == "HEIGHT":
                 info.h = int(v)
+        if not is_real_editor_window(info):
+            continue
         out.append(info)
     return out
 
 
 def codium_running() -> bool:
-    proc = run(["pgrep", "-u", str(os.getuid()), "-f", "/usr/share/codium/codium"])
+    """Return whether a VSCodium GUI process exists for the current user."""
+    proc = run(["pgrep", "-u", str(os.getuid()), "-x", "codium"])
     return proc.returncode == 0 and bool(proc.stdout.strip())
 
 
 def vscodium_is_open() -> bool:
-    return codium_running() or bool(list_codium_windows())
+    """Return whether a visible top-level VSCodium window exists.
+
+    A hidden singleton process can remain after its window closes. Treating that
+    process as an open window blocks recovery forever and can leave a stale lock.
+    The process is retained for diagnostics; this predicate is deliberately
+    window-only and never authorizes killing the process.
+    """
+    return bool(list_codium_windows())
 
 
-def wait_until_all_vscodium_closed(poll_s: float = 1.0, stable_s: float = 2.0) -> None:
-    """Block until every VSCodium window/process is gone, then debounce."""
+def wait_until_all_vscodium_closed(poll_s: float = 0.1, stable_s: float = 0.2) -> None:
+    """Block until every visible VSCodium window is gone, then debounce."""
     last_log = 0.0
     log("wait until all VSCodium windows are closed")
     while True:
@@ -288,7 +452,7 @@ def wait_until_all_vscodium_closed(poll_s: float = 1.0, stable_s: float = 2.0) -
                 last_log = now
             time.sleep(poll_s)
             continue
-        time.sleep(max(stable_s, 0.5))
+        time.sleep(max(stable_s, 0.0))
         if not vscodium_is_open():
             log("all VSCodium windows closed (stable)")
             return
@@ -318,9 +482,19 @@ def pick_target(windows: list[WindowInfo], workspace_hint: str) -> WindowInfo | 
     return scored[0][1]
 
 
-def activate_window(win: WindowInfo) -> None:
-    run(["xdotool", "windowactivate", "--sync", win.wid], timeout=8)
+def activate_window(win: WindowInfo) -> tuple[bool, str]:
+    """Activate a target window without blocking on a WM sync condition."""
+    try:
+        focused = run(["xdotool", "getwindowfocus"], timeout=2)
+        if focused.returncode == 0 and focused.stdout.strip() == win.wid:
+            return True, "already focused"
+        proc = run(["xdotool", "windowactivate", win.wid], timeout=3)
+    except Exception as exc:  # noqa: BLE001
+        return False, f"{type(exc).__name__}: {exc}"
+    if proc.returncode != 0:
+        return False, (proc.stderr or proc.stdout or "xdotool failed").strip()
     time.sleep(0.25)
+    return True, ""
 
 
 def screenshot_window(win: WindowInfo) -> Path:
@@ -427,7 +601,24 @@ def open_deeptask_sidebar(attempt: int = 0) -> str:
     socket land in the title-bar search and never stop typing. Skip the
     CLI when no socket exists.
     """
+    del attempt
     command = OPEN_SIDEBAR_COMMAND
+    if not cli_ready():
+        log("skip_codium_command_no_ipc")
+        return f"skip_no_ipc:{command}"
+    run(
+        [CODIUM_BIN, "--reuse-window", "--command", command],
+        timeout=15,
+    )
+    return command
+
+
+def open_activity_bar_container() -> str:
+    """Create the DeepTask activity-bar container once.
+
+    A second call toggles an opening/open panel closed. Callers must gate.
+    """
+    command = ACTIVITY_BAR_COMMAND
     if not cli_ready():
         log("skip_codium_command_no_ipc")
         return f"skip_no_ipc:{command}"
@@ -448,16 +639,16 @@ def open_deeptask_via_palette(workspace_hint: str = "", title_substr: str = "") 
     command = OPEN_SIDEBAR_COMMANDS[0]
     dismiss_command_ui()
     hotkey("ctrl+shift+p")
-    time.sleep(0.5)
+    time.sleep(0.1)
     state = inspect(workspace_hint, title_substr)
     if not command_palette_open(state):
         dismiss_command_ui()
         log("skip_palette_not_open")
         return "skip_titlebar"
     paste_text(command)
-    time.sleep(0.3)
+    time.sleep(0.1)
     run(["xdotool", "key", "--clearmodifiers", "Return"])
-    time.sleep(0.45)
+    time.sleep(0.1)
     dismiss_command_ui()
     return command
 
@@ -483,7 +674,7 @@ def click_deeptask_activity_icon(state: UiState, attempt: int) -> str:
 
 def hotkey(combo: str) -> None:
     run(["xdotool", "key", "--clearmodifiers", combo])
-    time.sleep(0.4)
+    time.sleep(0.1)
 
 
 def clipboard_get() -> str:
@@ -540,106 +731,239 @@ def focus_deeptask() -> None:
     """
     dismiss_command_ui()
     hotkey(FOCUS_KEY)
-    time.sleep(0.45)
+    time.sleep(0.1)
 
 
 def select_conversation(task_id: str) -> str:
-    """Switch the left-rail chat by the daemon-bound id. Never OCR-click.
+    """Switch the left-rail chat by command + clipboard. Never OCR, never URI.
 
-    Folder-name clicks start a new conversation. Cold-start --open-url
-    without CLI IPC lands in the title-bar search. Wait for the socket,
-    then open the URI once. Never steal another conversation's bind.
+    Folder-name clicks start a new conversation. vscode:// URIs land in the
+    title-bar search. Put the daemon-bound id on the clipboard, then run
+    deeptask.selectConversation with no CLI args so the command reads it.
     """
     if not task_id:
         return "skip_empty"
     if not wait_cli_ipc(8.0):
         log("skip_select_no_ipc")
         return "skip_no_ipc"
-    uri = f"{SELECT_URI}?id={task_id}"
     log(f"select conversation id={task_id}")
+    clipboard_set(task_id)
+    time.sleep(0.1)
     run(
-        [CODIUM_BIN, "--reuse-window", "--open-url", uri],
+        [CODIUM_BIN, "--reuse-window", "--command", "deeptask.selectConversation"],
         timeout=15,
     )
-    time.sleep(0.8)
-    return "uri"
+    time.sleep(0.1)
+    return "command"
 
 
-def send_conversation_message(task_id: str, message: str) -> str:
-    """Send the wake phrase via sendConversationMessage URI, never clipboard."""
-    from urllib.parse import quote
+def send_payload_path() -> Path:
+    return CACHE / "send-payload.json"
 
+
+def send_ack_path(token: str) -> Path:
+    safe_token = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in token)
+    return CACHE / f"send-ack-{safe_token}.json"
+
+
+def write_send_payload(task_id: str, message: str) -> tuple[Path, str]:
+    """Write a tokenized payload; success requires the extension's matching ack."""
+    ensure_dirs()
+    payload_path = send_payload_path()
+    token = f"{os.getpid()}-{time.time_ns()}"
+    send_ack_path(token).unlink(missing_ok=True)
+    payload_path.write_text(
+        json.dumps({"id": task_id, "text": message, "token": token}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    log(f"send payload path={payload_path} id={task_id} token={token}")
+    return payload_path, token
+
+
+def wait_payload_ack(token: str, timeout_s: float = 8.0) -> bool:
+    deadline = time.time() + timeout_s
+    ack_path = send_ack_path(token)
+    while time.time() < deadline:
+        try:
+            ack = json.loads(ack_path.read_text(encoding="utf-8"))
+            if ack.get("token") == token:
+                log(f"payload ack token={token} id={ack.get('id', '')}")
+                return True
+        except (OSError, json.JSONDecodeError):
+            pass
+        time.sleep(0.25)
+    return False
+
+
+def nudge_send_command(task_id: str, payload_path: Path) -> None:
+    """Send the current payload through the explicit extension URI contract."""
+    uri = (
+        "vscode://deeptask.deeptask/sendConversationMessage?"
+        f"id={quote(task_id, safe='')}&file={quote(str(payload_path), safe='')}"
+    )
+    run([CODIUM_BIN, "--reuse-window", "--open-url", uri], timeout=15)
+
+
+def send_wake_phrase(task_id: str, message: str, token: str) -> str:
+    """Trigger send as soon as CLI is ready, then require this round's ack."""
     if not task_id or not message:
         return "skip_empty"
-    if not cli_ready():
-        log("skip_send_no_ipc")
-        return "skip_no_ipc"
-    uri = f"{SEND_URI}?id={quote(task_id, safe='')}&text={quote(message, safe='')}"
-    log(f"sendConversationMessage id={task_id}")
-    run(
-        [CODIUM_BIN, "--reuse-window", "--open-url", uri],
-        timeout=15,
-    )
-    time.sleep(0.8)
-    return "uri"
+    payload_path = send_payload_path()
+    if payload_path.exists() and wait_cli_ipc(8.0):
+        nudge_send_command(task_id, payload_path)
+    if wait_payload_ack(token, 8.0):
+        return "acknowledged"
+    log(f"payload_unconfirmed token={token}")
+    return "payload_unconfirmed"
 
 
 def close_extra_welcome_windows() -> list[str]:
-    """One-shot: if a restored workspace window exists, close leftover 欢迎 windows.
+    """Keep every user opened VSCodium window alive.
 
-    Never loop in the background. Manual VSCodium open must keep restored windows.
+    Welcome page cleanup was unsafe because a manually opened window can also
+    have a welcome title while it is restoring a workspace. Automatic wake
+    flows must never close user windows.
     """
-    windows = list_codium_windows()
-    restored = [w for w in windows if "欢迎" not in (w.title or "")]
-    welcomes = [w for w in windows if "欢迎" in (w.title or "")]
-    if not restored or not welcomes:
-        return []
-    closed: list[str] = []
-    env = display_env()
-    for win in welcomes:
-        log(f"close extra welcome window {win.wid} {win.title}")
-        subprocess.run(
-            ["xdotool", "windowclose", str(win.wid)],
-            capture_output=True,
-            text=True,
-            env=env,
-            timeout=5,
-        )
-        closed.append(win.title)
-    return closed
+    return []
 
 
-def launch_codium(workspace: str) -> None:
-    """Restore the last VSCodium session. Do not pass a folder path.
+_CODIUM_HELPER_MARKERS = (
+    "--type=",
+    "tsserver.js",
+    "typingsInstaller.js",
+    "serverWorkerMain",
+    "extensionHost",
+    "fileWatcher",
+    "jsonServerMain",
+    "htmlServerMain",
+    "cssServerMain",
+    "eslintServer",
+    "markdown-language-features",
+)
 
-    `codium <workspace>` opens that folder as an extra window and can cover
-    the restored session with an empty 欢迎 window. Bare `codium` uses
-    window.restoreWindows=all, which is also what a manual icon click does.
+
+def is_codium_gui_main(raw: str) -> bool:
+    """True for the Electron GUI main, never renderer/zygote/utility/helpers."""
+    parts = raw.split()
+    if not parts:
+        return False
+    if Path(parts[0]).name not in {"codium", "code"}:
+        return False
+    blob = " ".join(parts)
+    return not any(marker in blob for marker in _CODIUM_HELPER_MARKERS)
+
+
+def iter_codium_gui_mains() -> list[int]:
+    """Current-user VSCodium GUI main PIDs from /proc, excluding helpers."""
+    found: list[int] = []
+    proc = Path("/proc")
+    if not proc.is_dir():
+        return found
+    uid = os.getuid()
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            status = (entry / "status").read_text(encoding="utf-8")
+        except OSError:
+            continue
+        uid_line = next((ln for ln in status.splitlines() if ln.startswith("Uid:")), "")
+        fields = uid_line.split()
+        if len(fields) < 2 or fields[1] != str(uid):
+            continue
+        raw = read_cmdline(int(entry.name))
+        if is_codium_gui_main(raw):
+            found.append(int(entry.name))
+    return found
+
+
+def term_leftover_gui_mains_if_headless() -> list[int]:
+    """TERM leftover GUI mains only when no real editor window remains.
+
+    Window close does not exit the singleton. A leftover main holding the
+    instance lock makes pathless --reuse-window attach and open a welcome window.
     """
-    del workspace  # restore last session; folder path would spawn 欢迎
-    existing = list_codium_windows()
-    if existing:
+    workspace_wins = list_workspace_windows()
+    if workspace_wins:
         log(
-            "skip launch; windows already open: "
-            + " | ".join(w.title for w in existing)
+            "skip leftover TERM; workspace window still open: "
+            + " | ".join(w.title for w in workspace_wins)
         )
-        close_extra_welcome_windows()
-        return
-    log("launch codium restore last session (no folder arg)")
-    merged = display_env()
-    subprocess.Popen(
-        [CODIUM_BIN],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        env=merged,
-        start_new_session=True,
-    )
-    for _ in range(40):
-        time.sleep(0.25)
-        if list_codium_windows():
+        return []
+    mains = iter_codium_gui_mains()
+    terminated: list[int] = []
+    for pid in mains:
+        raw = read_cmdline(pid)
+        info = proc_session_info(pid)
+        try:
+            cwd = os.readlink(f"/proc/{pid}/cwd")
+        except OSError:
+            cwd = "?"
+        log(
+            "leftover_gui_main "
+            f"pid={pid} argv={raw!r} cwd={cwd} "
+            f"ppid={info[0] if info else '-'} pgrp={info[1] if info else '-'} "
+            f"sid={info[2] if info else '-'}"
+        )
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError as exc:
+            log(f"WARN leftover TERM failed pid={pid} err={exc}")
+            continue
+        terminated.append(pid)
+        for _ in range(40):
+            time.sleep(0.25)
+            if not Path(f"/proc/{pid}").exists():
+                log(f"leftover_gui_main exited pid={pid}")
+                break
+        else:
+            log(f"WARN leftover_gui_main still alive after TERM pid={pid}")
+    still = iter_codium_gui_mains()
+    if still:
+        log(f"WARN leftover GUI mains remain after TERM pids={still}")
+    return terminated
+
+
+def launch_codium(workspace: str) -> bool:
+    """Attach with pathless --reuse-window so restoreWindows=all is not overridden."""
+    import fcntl
+
+    ensure_dirs()
+    lock_path = CACHE / "launch.lock"
+    with lock_path.open("w", encoding="utf-8") as lock_file:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        existing = list_workspace_windows()
+        if existing:
+            log(
+                "skip launch; workspace windows already open: "
+                + " | ".join(w.title for w in existing)
+            )
             close_extra_welcome_windows()
-            return
-    log("WARN codium window not seen after launch")
+            return True
+        term_leftover_gui_mains_if_headless()
+        workspace_hint = str(Path(workspace).expanduser().resolve()) if workspace else ""
+        log(
+            "launch codium mode=--reuse-window (no path; restoreWindows=all)"
+            + (f" workspace_hint={workspace_hint}" if workspace_hint else "")
+        )
+        merged = display_env()
+        proc = subprocess.Popen(
+            [CODIUM_BIN, "--reuse-window"],
+            stdout=subprocess.DEVNULL,
+            stderr=LOG_FILE.open("a", encoding="utf-8"),
+            env=merged,
+            start_new_session=True,
+        )
+        log(f"launch cli pid={proc.pid} pgid={os.getpgid(proc.pid)} sid={os.getsid(proc.pid)}")
+        for _ in range(40):
+            time.sleep(0.25)
+            if list_codium_windows():
+                owner = ", ".join(f"wid={w.wid} title={w.title}" for w in list_codium_windows())
+                log(f"launch window owner={owner}")
+                close_extra_welcome_windows()
+                return True
+        log(f"WARN codium window not seen after --reuse-window pid={proc.pid} rc={proc.poll()}")
+        return False
 
 
 def inspect(workspace_hint: str, title_substr: str) -> UiState:
@@ -658,18 +982,8 @@ def inspect(workspace_hint: str, title_substr: str) -> UiState:
     state.words = words
     state.ocr_empty = len(text.strip()) == 0
     blob = text + " " + (state.target.title or "")
-    deeptask_ui = any(s in blob for s in DEEPTASK_MARKERS) or any(
-        s in blob
-        for s in (
-            "输入消息",
-            "添加上下文",
-            "DeepTask 说",
-            "Deeptask 说",
-            "新对话",
-            "后台命令",
-            "自动批准",
-        )
-    )
+    # Icon/title OCR of "DeepTask" is not the sidebar. Require panel copy.
+    deeptask_ui = any(s in blob for s in SIDEBAR_PANEL_MARKERS)
     # Co-installed Kilo shares glyphs. DeepTask UI wins; do not veto the sidebar.
     state.kilo_open = (not deeptask_ui) and any(s in blob for s in KILO_MARKERS)
     state.sidebar_open = deeptask_ui
@@ -744,38 +1058,8 @@ def clear_composer() -> None:
 
 
 def send_in_composer(state: UiState, message: str, task_id: str) -> bool:
-    """Focus #deeptask-chat-input, paste, submit only if OCR shows the phrase.
-
-    Clicking 「输入消息」hits the title-bar search. Use deeptask.focusChatInput
-    then, on miss, click the lower-right sidebar input. Never URI.
-    Failed paste must be cleared so URI send does not leave text in the box.
-    """
-    del task_id
-    if not state.target or not message:
-        return False
-    dismiss_command_ui()
-    activate_window(state.target)
-    attempts = ["focus", "sidebar_click"]
-    for kind in attempts:
-        if kind == "focus":
-            focus_deeptask()
-            state.actions.append("focus_deeptask_chat_input")
-        else:
-            clicked = click_composer(state)
-            state.actions.append(f"click_composer:{clicked}")
-        time.sleep(0.15)
-        paste_text(message)
-        state.actions.append(f"paste_composer:{kind}")
-        time.sleep(0.45)
-        check = inspect("", "")
-        if ocr_contains_message(check.ocr_text, message):
-            run(["xdotool", "key", "--clearmodifiers", "Return"])
-            state.actions.append("submit_composer")
-            dismiss_command_ui()
-            return True
-        state.actions.append(f"paste_not_in_ocr:{kind}")
-        clear_composer()
-        state.actions.append(f"clear_composer:{kind}")
+    """Unused. Wake send is send_wake_phrase (clipboard + Return), never OCR."""
+    del state, message, task_id
     return False
 
 
@@ -868,7 +1152,7 @@ def wait_cli_ipc(timeout_s: float = 25.0) -> bool:
     while time.time() < deadline:
         if cli_ready():
             return True
-        time.sleep(0.5)
+        time.sleep(0.1)
     return False
 
 
@@ -880,14 +1164,15 @@ def ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
 
 def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
     result: dict[str, Any] = {"ts": utc_now(), "ok": False, "skipped": [], "actions": []}
-    if not codium_running() and not list_codium_windows():
-        launch_codium(args.workspace)
+    payload_path, payload_token = write_send_payload(args.task_id, args.message)
+    result["actions"].append("write_send_payload")
+    if not list_workspace_windows():
+        launched = launch_codium(args.workspace)
         result["actions"].append("launch_codium")
-        for _ in range(16):
-            if list_codium_windows():
-                break
-            time.sleep(0.25)
-        close_extra_welcome_windows()
+        if not launched:
+            result["error"] = "launch_failed_no_window"
+            STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
+            return result
     else:
         result["skipped"].append("codium_already_running")
 
@@ -898,130 +1183,38 @@ def _ensure_and_send(args: argparse.Namespace) -> dict[str, Any]:
             state.target = pick_target(wins, args.workspace_hint)
             result["actions"].append("reuse_existing_window")
         else:
-            launch_codium(args.workspace)
-            result["actions"].append("launch_codium_no_window")
-            for _ in range(16):
-                if list_codium_windows():
-                    break
-                time.sleep(0.25)
-            close_extra_welcome_windows()
-            state = inspect(args.workspace_hint, args.title_substr)
+            result["error"] = "no_vscodium_window_after_launch"
+            STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
+            return result
     if state.target is None:
         result["error"] = "no_vscodium_window"
         STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
         return result
 
-    activate_window(state.target)
+    activated, activation_error = activate_window(state.target)
+    if not activated:
+        result["error"] = "window_activation_failed"
+        result["activationError"] = activation_error
+        STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
+        log("result " + json.dumps(result, ensure_ascii=False))
+        return result
     result["actions"].append(f"activate:{state.target.title}")
-    # Never send workbench.view.extension.deeptask-ActivityBar: it toggles
-    # an open panel closed. Click the OCR-hit activity-bar icon first, then
-    # SidebarProvider.focus only.
-    ipc_ok = wait_cli_ipc(25.0)
+    # Trigger the command immediately once the CLI is reachable. The payload
+    # may already have been claimed by the sidebar, so the token ack is the
+    # only success criterion.
+    ipc_ok = wait_cli_ipc(8.0)
     result["actions"].append(f"wait_cli_ipc:{ipc_ok}")
-    for wait_i in range(10):
-        state = inspect(args.workspace_hint, args.title_substr)
-        if state.sidebar_open:
-            break
-        if search_ui_open(state):
-            dismiss_command_ui()
-            result["actions"].append(f"search_ui_esc:{wait_i}")
-            time.sleep(0.4)
-            continue
-        icon = click_deeptask_activity_icon(state, wait_i)
-        result["actions"].append(f"click_icon:{icon}:{wait_i}")
-        if icon == "ocr":
-            time.sleep(0.4)
-            continue
-        if not ipc_ok:
-            break
-        command = open_deeptask_sidebar(wait_i)
-        result["actions"].append(f"wait_extension:{command}:{wait_i}")
-        time.sleep(0.4)
-    if not state.sidebar_open:
-        pal = open_deeptask_via_palette(args.workspace_hint, args.title_substr)
-        result["actions"].append(f"palette_open_once:{pal}")
-        time.sleep(0.8)
-        state = inspect(args.workspace_hint, args.title_substr)
+    if ipc_ok and payload_path.exists():
         dismiss_command_ui()
-
-    if state.welcome_only:
-        if click_first(state, args.workspace_hint, (0.05, 0.45, 0.45, 0.85)):
-            result["actions"].append("click_welcome_recent_workspace")
-            time.sleep(0.5)
-            state = inspect(args.workspace_hint, args.title_substr)
-        else:
-            result["error"] = "workspace_window_already_open"
-            result["actions"].append("abort_welcome_no_second_window")
-            STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
-            log("result " + json.dumps(result, ensure_ascii=False))
-            return result
-
-    if search_ui_open(state) and not state.sidebar_open:
-        dismiss_command_ui()
-        result["actions"].append("search_ui_stop")
-        state = inspect(args.workspace_hint, args.title_substr)
-    if state.sidebar_open:
-        result["actions"].append("sidebar_open")
-    if not state.sidebar_open:
-        # OCR often misses the already-open panel. Keep going: select + send
-        # still work once focusPanel has revealed the webview.
-        result["actions"].append("ocr_sidebar_unconfirmed")
-
-    selected = select_conversation(args.task_id)
-    result["actions"].append(f"selectConversation:{args.task_id}:{selected}")
-    time.sleep(0.6)
-    # OCR after select is noisy (kilo/DeepTask share glyphs). Re-open the
-    # activity-bar view instead of aborting before sendConversationMessage.
-    state = inspect(args.workspace_hint, args.title_substr)
-    if not state.sidebar_open:
-        result["actions"].append("reopen_after_select")
-        open_deeptask_sidebar(0)
-        time.sleep(1.2)
-        state = inspect(args.workspace_hint, args.title_substr)
-
-    sent_ok = False
-    for send_i in range(4):
-        if not state.sidebar_open:
-            result["actions"].append(f"wait_sidebar_before_send:{send_i}")
-            open_deeptask_sidebar(send_i)
-            time.sleep(1.2)
-            state = inspect(args.workspace_hint, args.title_substr)
-            if not state.sidebar_open:
-                result["actions"].append(f"sidebar_still_closed:{send_i}")
-                continue
-        pasted = send_in_composer(state, args.message, args.task_id)
-        result["actions"].append(f"send_in_composer:{send_i}:{pasted}")
-        if pasted:
-            time.sleep(1.0)
-            verify = inspect(args.workspace_hint, args.title_substr)
-            result["verify_sidebar"] = verify.sidebar_open
-            result["verify_focused"] = verify.conversation_focused
-            result["shot"] = verify.shot
-            state = verify
-            if verify.sidebar_open:
-                sent_ok = True
-                result["actions"].append("composer_confirmed")
-                break
-            result["actions"].append(f"composer_unconfirmed:{send_i}")
-            continue
-        sent_uri = send_conversation_message(args.task_id, args.message)
-        result["actions"].append(f"sendConversationMessage:{send_i}:{sent_uri}")
-        clear_composer()
-        result["actions"].append(f"clear_composer_after_uri:{send_i}")
-        time.sleep(1.0)
-        verify = inspect(args.workspace_hint, args.title_substr)
-        result["verify_sidebar"] = verify.sidebar_open
-        result["verify_focused"] = verify.conversation_focused
-        result["shot"] = verify.shot
-        if verify.conversation_focused and verify.sidebar_open:
-            sent_ok = True
-            state = verify
-            break
-        result["actions"].append(f"send_unconfirmed:{send_i}")
-        state = verify
-    result["ok"] = bool(sent_ok)
-    if not sent_ok:
-        result["error"] = "send_unconfirmed" if state.sidebar_open else "sidebar_not_open"
+        nudge_send_command(args.task_id, payload_path)
+        result["actions"].append("nudge_send_command")
+    if wait_payload_ack(payload_token, 8.0):
+        result["actions"].append("send_wake_phrase:acknowledged")
+        result["ok"] = True
+        STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
+        log("result " + json.dumps(result, ensure_ascii=False))
+        return result
+    result["error"] = "send_unconfirmed"
     STATE_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=2))
     log("result " + json.dumps(result, ensure_ascii=False))
     return result
@@ -1043,8 +1236,13 @@ def cmd_status(args: argparse.Namespace | None = None) -> int:
 
 def cmd_stop(args: argparse.Namespace | None = None) -> int:
     tid = ""
+    workspace = ""
     if args is not None:
         tid = (getattr(args, "task_id", None) or "").strip()
+        workspace = str(getattr(args, "workspace", "") or "")
+    if not workspace or not Path(workspace).is_absolute():
+        print("refusing to stop without an absolute --workspace", file=sys.stderr)
+        return 2
     path = pid_path(tid)
     pid = read_pid(tid)
     if not pid:
@@ -1052,15 +1250,26 @@ def cmd_stop(args: argparse.Namespace | None = None) -> int:
         if path.exists():
             path.unlink()
         return 0
+    matched, reason = daemon_identity(pid, tid, workspace)
+    info = proc_session_info(pid)
+    log(
+        f"stop_identity pid={pid} task-id={tid or '-'} matched={matched} reason={reason} "
+        f"ppid={info[0] if info else '-'} pgrp={info[1] if info else '-'} "
+        f"sid={info[2] if info else '-'} start_ticks={info[3] if info else '-'}"
+    )
+    if not matched:
+        print(f"refusing to stop pid={pid}: identity mismatch ({reason})", file=sys.stderr)
+        return 2
     os.kill(pid, signal.SIGTERM)
-    for _ in range(20):
+    for _ in range(2):
         time.sleep(0.1)
         try:
             os.kill(pid, 0)
         except OSError:
             break
     else:
-        os.kill(pid, signal.SIGKILL)
+        print(f"refusing SIGKILL for verified daemon pid={pid}; leaving process for inspection", file=sys.stderr)
+        return 2
     if path.exists():
         path.unlink()
     log(f"stopped pid={pid} task-id={tid or '-'}")
@@ -1072,7 +1281,16 @@ def cmd_start(args: argparse.Namespace) -> int:
     tid = require_task_id(args)
     if not tid:
         return 2
+    err = refuse_close_window_service(args)
+    if err:
+        print(err, file=sys.stderr)
+        return 2
     args.task_id = tid
+    workspace = str(Path(getattr(args, "workspace", "") or "").resolve()) if getattr(args, "workspace", "") else ""
+    title = str(getattr(args, "title_substr", "") or "")
+    detected = stop_foreign_daemons(tid, workspace, title)
+    if detected:
+        log(f"start left foreign daemons untouched task_id={tid} pids={detected}")
     existing = read_pid(tid)
     if existing:
         bound = cmdline_task_id(read_cmdline(existing))
@@ -1122,88 +1340,111 @@ def cmd_start(args: argparse.Namespace) -> int:
 
 
 def cmd_daemon(args: argparse.Namespace) -> int:
-    write_pid(os.getpid(), getattr(args, "task_id", "") or "")
-    trigger = getattr(args, "on", TRIGGER_ALL_CLOSED) or TRIGGER_ALL_CLOSED
+    task_id = getattr(args, "task_id", "") or ""
+    workspace = str(Path(getattr(args, "workspace", "") or "").resolve()) if getattr(args, "workspace", "") else ""
+    title = str(getattr(args, "title_substr", "") or "")
+    detected = stop_foreign_daemons(task_id, workspace, title)
+    if detected:
+        log(f"daemon left foreign daemons untouched task_id={task_id} pids={detected}")
+    write_pid(os.getpid(), task_id)
+    trigger = getattr(args, "on", TRIGGER_TIMER) or TRIGGER_TIMER
+    err = refuse_close_window_service(args)
+    if err:
+        log(err)
+        print(err, file=sys.stderr)
+        return 2
     log(
         f"daemon begin trigger={trigger} delay={args.delay} every={args.every or 0} "
         f"message={args.message!r} task_id={args.task_id!r}"
     )
     try:
         while True:
-            if trigger == TRIGGER_ALL_CLOSED:
-                wait_until_all_vscodium_closed(stable_s=float(args.delay or 2))
-            elif args.delay > 0:
+            if args.delay > 0:
                 log(f"sleep {args.delay}")
                 time.sleep(args.delay)
             try:
                 ensure_and_send(args)
             except Exception as exc:  # noqa: BLE001
                 log(f"ERROR {type(exc).__name__}: {exc}")
-            if trigger == TRIGGER_ALL_CLOSED:
-                cooldown = args.every or 5
-                log(f"close-trigger cooldown {cooldown}s then wait for next all-closed")
-                time.sleep(cooldown)
-                continue
             if not args.every:
                 break
             log(f"sleep every {args.every}")
             time.sleep(args.every)
     finally:
-        tid = getattr(args, "task_id", "") or ""
+        tid = task_id
         if read_pid(tid) == os.getpid() and pid_path(tid).exists():
             pid_path(tid).unlink()
         log("daemon exit")
     return 0
 
 
+def refuse_close_window_service(args: argparse.Namespace) -> str:
+    """start/daemon may open+send; they must not wait for close or loop reuse-window."""
+    if getattr(args, "on", "") == TRIGGER_ALL_CLOSED:
+        return (
+            "error: start/daemon cannot wait for window close; "
+            "close is one-shot foreground only"
+        )
+    if getattr(args, "every", 0):
+        return (
+            "error: --every cooldown loops that re-call codium --reuse-window "
+            "are forbidden"
+        )
+    return ""
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="DeepTask GUI self-wake daemon")
+    p = argparse.ArgumentParser(description="DeepTask detached open-window self-wake")
     sub = p.add_subparsers(dest="cmd", required=True)
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument(
-        "--on",
-        choices=(TRIGGER_ALL_CLOSED, TRIGGER_TIMER),
-        default=TRIGGER_ALL_CLOSED,
-        help="all-windows-closed: fire after every VSCodium window is gone. timer: fire after --in seconds.",
-    )
-    common.add_argument("--in", dest="delay", type=int, default=2)
-    common.add_argument("--every", type=int, default=0)
     common.add_argument("--message", default=DEFAULT_MESSAGE)
-    common.add_argument(
-        "--task-id",
-        default=DEFAULT_TASK_ID,
-        help="Current conversation id. Required. Never hardcode a sibling id.",
-    )
+    common.add_argument("--task-id", default="", help="Current conversation id. Required.")
     common.add_argument("--title-substr", default=DEFAULT_TITLE)
     common.add_argument("--workspace", default=DEFAULT_WORKSPACE)
     common.add_argument("--workspace-hint", default=DEFAULT_WORKSPACE_HINT)
+    common.add_argument(
+        "--on",
+        default=TRIGGER_TIMER,
+        choices=(TRIGGER_TIMER, TRIGGER_ALL_CLOSED),
+        help="timer: delay then open+send. all-windows-closed is refused for start/daemon.",
+    )
+    common.add_argument("--in", dest="delay", type=float, default=0)
+    common.add_argument(
+        "--every",
+        type=float,
+        default=0,
+        help="Must stay 0. A cooldown loop that keeps calling codium --reuse-window is forbidden.",
+    )
+    sub.add_parser("once", parents=[common])
     sub.add_parser("start", parents=[common])
+    sub.add_parser("daemon", parents=[common])
     sub.add_parser("stop", parents=[common])
     sub.add_parser("status", parents=[common])
-    sub.add_parser("once", parents=[common])
-    sub.add_parser("daemon", parents=[common])
     return p
 
 
 def main() -> int:
     args = build_parser().parse_args()
-    if args.cmd == "start":
-        return cmd_start(args)
-    if args.cmd == "stop":
-        return cmd_stop(args)
     if args.cmd == "status":
         return cmd_status(args)
+    if args.cmd == "stop":
+        return cmd_stop(args)
+    if not require_task_id(args):
+        return 2
     if args.cmd == "once":
-        if not require_task_id(args):
-            return 2
-        args.delay = 0
+        args.delay = getattr(args, "delay", 0) or 0
         args.every = 0
-        ensure_and_send(args)
-        return 0
-    if args.cmd == "daemon":
-        if not require_task_id(args):
+        result = ensure_and_send(args)
+        return 0 if result.get("ok") else 1
+    if args.cmd in ("start", "daemon"):
+        err = refuse_close_window_service(args)
+        if err:
+            print(err, file=sys.stderr)
             return 2
+        if args.cmd == "start":
+            return cmd_start(args)
         return cmd_daemon(args)
+    print(f"error: unknown cmd {args.cmd}", file=sys.stderr)
     return 2
 
 

@@ -1,90 +1,83 @@
 ---
 name: deeptask-self-wake
 description: |-
-  DeepTask GUI 自唤醒：关全部 VSCodium 后拉起工作区、开 DeepTask 侧栏、切到
-  --task-id 对话、向 #deeptask-chat-input 发激活词。其他对话复制本 skill，
-  只改 --task-id / --workspace。Use this when 用户说「自唤醒」「关窗后打开
-  对话」「给指定对话发激活词」「做成 agent 自启动入口」。
+    在真实关闭 VSCodium 窗口后恢复指定 DeepTask 对话，并可向该对话发送一条激活消息。
+    开窗进插件发提示词用独立后台 start/daemon（setsid/fork，左栏 execute_command 入轨）。
+    关窗只能一次性前台。已有单实例时禁止 --new-window（会打出幽灵窗口），用一次 --reuse-window 附着。
 ---
 
-# DeepTask 自唤醒
+# DeepTask 指定对话自唤醒
 
-没有给已有对话塞字的 CLI。`deeptask.newTask` 会开新任务。
+本 skill 通过本目录的 `scripts/self_wake.py` 操作 VSCodium。脚本的成功状态是
+`~/.cache/deeptask-self-wake/state.json` 中 `ok: true`，且日志含本轮 token 对应的
+`payload ack`。CLI 进程启动、窗口出现、侧栏可见、payload 文件消失都不能单独证明消息已发送。
 
-## 其他对话怎么进插件
+## 先确认目标
 
-复制本目录为 `~/.deeptask/skills/<new-name>/`，frontmatter `name` 与目录同名。
-只改 `--task-id`、`--workspace`、`--workspace-hint`、`--message`。开栏/选对话/发激活词
-必须走下面同一条路径，禁止另写 URI 或 ActivityBar toggle。
+- 目标必须是已存在的 DeepTask 对话 ID；使用当前对话时取当前 task-id，不得猜测或复用旧 ID。
+- `--workspace` 必须是目标对话的工作区路径；`--workspace-hint` 和 `--title-substr`
+  用于识别正确窗口/对话。无法确认目标身份时停止，不向可能错误的对话发送内容。
+- 每次只保留当前目标的一份 daemon。启动前用 `status --task-id <id>` 检查；结束或切换目标时，
+  用同一 ID 执行 `stop`。不要用不带 ID 的状态或停止命令。
 
-```bash
-python3 ~/.deeptask/skills/deeptask-self-wake/scripts/self_wake.py start \
-  --on all-windows-closed --task-id <那条对话的 id> \
-  --workspace /path/to/workspace --workspace-hint RSI
-```
+## 开窗进插件发提示词（独立后台服务）
 
-pid 是 `~/.cache/deeptask-self-wake/daemon-<task-id>.pid`。
-关窗的就是**当前这条对话自己**：每个对话挂自己的 `all-windows-closed`，
-只 `selectConversation` 自己的 `--task-id` 再发激活词。禁止把发送让给
-sibling，也禁止用「全机一个所有者」挡住本对话挂守护。
-`status` / `stop` 也要带同一个 `--task-id`。
+`start` / `daemon` 只做开窗 + 发送，必须 `setsid`/`fork` 脱离 PTY，由左栏 `execute_command`
+入轨。禁止把开窗发送做成关窗服务：`--on all-windows-closed` 与 `--every` cooldown 循环会被拒绝。
 
-## 唯一开栏路径（已实测）
-
-1. 无窗口：`codium <workspace>` 恢复上次会话。禁止 `--new-window`。已有窗口则跳过启动。
-2. 等 CLI IPC socket。socket 不等于命令已注册。
-3. 开栏只发 `codium --reuse-window --command deeptask.focusPanel`。
-   插件里是 `WebviewView.show(false)`，**不会**把已开侧栏关掉。
-4. 切对话：`deeptask.selectConversation`（侧栏 webview 挂上之后）。
-5. 聚焦：`deeptask.focusChatInput`（独占键 `ctrl+alt+shift+d`）。
-6. 剪贴板粘贴激活词 + Return。默认词：`你已被自动程序激活`。
-
-`#deeptask-chat-input` 在侧栏 webview 挂载前不存在。冷启动立刻发
-`vscode://` URI 会进标题栏搜索。`verify_sent_unconfirmed` /
-`sidebar_not_open` **不是成功**。
-
-## 禁止
-
-- `workbench.view.extension.deeptask-ActivityBar`（已开则关掉侧栏）
-- 侧栏已开再点 Activity Bar 图标
-- `vscode://deeptask.deeptask/...` 作为开栏或发激活词的主路径
-- `deeptask.sendConversationMessage` URI
-- `deeptask.open`（新标签）
-- `Ctrl+Shift+A`（kilo-code 抢走）
-- 侧栏未开时剪贴板粘贴 / `xdotool type`
-- 改输入法引擎（`fcitx-remote -s` / `ibus engine`）
-- CDP / Playwright 操作 webview
-- OCR 空结果就判定失败并 abort（OCR 经常漏检已开侧栏；继续 select + send）
-- 把关窗发送让给 sibling / `refuse_steal_close_owner`（本对话关窗就收不到激活词）
-
-## 关窗冷启动硬门
-
-`status` 的 `last_state` 可能是旧值。关窗前硬检查活守护
-`/proc/<pid>/cmdline`：必须含 `--task-id <本对话 id>`。不含则带该 id
-`stop` 再 `start`，禁止关窗。Reload Window 不算活验证。
-
-`wmctrl -c VSCodium` 关不干净。正确关窗：
+将 `<id>`、工作区路径和提示词替换为已核实的值：
 
 ```bash
-wmctrl -lx | awk 'tolower($3) ~ /codium/ {print $1}' | while read -r wid; do
-  wmctrl -ic "$wid" || true
-done
-for pid in $(pgrep -f '/usr/share/codium/codium' || true); do
-  cmd=$(tr '\0' ' ' < /proc/$pid/cmdline 2>/dev/null || true)
-  echo "$cmd" | grep -q self_wake && continue
-  kill "$pid" 2>/dev/null || true
-done
+python3 /path/to/deeptask-self-wake/scripts/self_wake.py start \
+  --task-id <id> \
+  --workspace /absolute/path/to/workspace \
+  --workspace-hint <workspace-name> \
+  --message '简短激活提示'
 ```
 
-## 启停
+无窗或仅有隐藏单实例时，脚本用一次无路径 `codium --reuse-window` 附着，让
+`restoreWindows=all` 恢复原工作区。路径参数会盖住该恢复并打出空欢迎窗。
+已有单实例时 `--new-window` 会打出幽灵窗口，禁止使用。不得让后台 daemon 以 cooldown
+循环持续调用 `codium --reuse-window`。
 
-- `start --on all-windows-closed --task-id <id>`：关窗触发
-- `start --on timer --in 60 --task-id <id>`：sleep 后发一次
-- `stop --task-id <id>` / `status --task-id <id>`
-- `once --task-id <id>`：立即一轮，不挂后台（调试）
+恢复后核验窗口 owner、实际工作区和单窗口状态，再检查目标 task-id 的新 token ack。
 
-脚本：[`scripts/self_wake.py`](scripts/self_wake.py)
-包装：[`scripts/self_wake.sh`](scripts/self_wake.sh)
+脚本会恢复/复用窗口，等待 VSCodium CLI IPC 可用后，通过扩展的
+`sendConversationMessage` URI 投递 token 化 payload。扩展成功完成目标对话发送调用后写入同 token ack。
+若日志或状态为 `send_unconfirmed`、`payload_unconfirmed`、无 ack、目标 ID 不匹配，结果就是失败；
+不得报告成功，也不得无条件重复发送。先检查日志、状态和目标对话，再决定是否重试。
 
-改唤醒逻辑时同时改本目录与
-`src/defaults/skills/deeptask-self-wake/`。插件播种不覆盖已有用户文件。
+## 关窗只能一次性前台
+
+关窗前必须按目标工作区审计窗口 owner PID、完整 argv、cwd、PPID/进程树、PGID/SID 与启动参数；
+窗口消失不代表主进程退出。对已证明确属目标工作区且窗口关闭后仍占单实例锁的残留主进程，才可精确 TERM，
+并复核完整进程树退出；绝不单独杀 renderer/zygote/utility，也不用宽泛 pkill/killall。
+用户明确要求关窗时执行一次性前台关窗，不得以共享会话或会触及其他工作区为由停手。
+
+关窗不是 `start`/`daemon` 的职责。用户关窗后，用上面的独立后台 `start` 再开窗发送。
+
+## 单次发送与核验
+
+窗口已开且身份明确时，可执行 `once`（前台一次，不 fork）：
+
+```bash
+python3 /path/to/deeptask-self-wake/scripts/self_wake.py once \
+  --task-id <id> --workspace /absolute/path/to/workspace \
+  --workspace-hint <workspace-name> --message '简短激活提示'
+```
+
+`once` 和 `start` 最终都必须满足本轮 token ack。检查 `~/.cache/deeptask-self-wake/`
+下的运行日志和 `state.json`；只有状态 `ok: true` 且本轮日志有匹配 token ack 才算投递已确认。
+如果 CLI 尚未就绪、目标窗口无法识别或超时，保留失败证据并修复原因，不以 OCR、剪贴板回车、
+payload 文件消失或窗口出现代替 ack。
+
+## 运行管理
+
+```bash
+python3 /path/to/deeptask-self-wake/scripts/self_wake.py status --task-id <id>
+python3 /path/to/deeptask-self-wake/scripts/self_wake.py stop --task-id <id> --workspace /absolute/path/to/workspace
+```
+
+daemon PID 文件位于 `~/.cache/deeptask-self-wake/daemon-<task-id>.pid`。PID 文件只提供候选 PID，不能单独作为杀进程依据。`stop` 只有在 `/proc/<pid>/cmdline` 同时匹配本 skill 的绝对脚本路径、`daemon`、准确 task-id、工作区参数，且 `/proc/<pid>/stat` 证明该 PID 是独立 daemon 的 PPID/PGID/SID 后才发送 TERM；任一字段不匹配就拒绝操作并保留诊断日志。`start` 和 `daemon` 只记录 foreign daemon，不向其它后台服务发送 TERM/KILL，也不使用宽泛的 `pkill`/`killall`。
+
+安装版 skill 的脚本路径通常是 `~/.deeptask/skills/deeptask-self-wake/scripts/self_wake.py`；仓库内置版改动后需重新构建并安装扩展，用户目录已存在的 skill 不会被自动覆盖，应同步更新。

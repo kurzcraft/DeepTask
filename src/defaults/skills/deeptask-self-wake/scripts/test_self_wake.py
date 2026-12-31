@@ -1,0 +1,233 @@
+import importlib.util
+import sys
+import unittest
+from argparse import Namespace
+from pathlib import Path
+from unittest.mock import patch
+
+SCRIPT = Path(__file__).with_name("self_wake.py")
+SPEC = importlib.util.spec_from_file_location("self_wake_under_test", SCRIPT)
+self_wake = importlib.util.module_from_spec(SPEC)
+assert SPEC and SPEC.loader
+sys.modules[SPEC.name] = self_wake
+SPEC.loader.exec_module(self_wake)
+
+
+class WindowTriggerTests(unittest.TestCase):
+    def test_orphan_renderer_does_not_keep_window_trigger_open(self):
+        with patch.object(self_wake, "codium_running", return_value=True), patch.object(
+            self_wake, "list_codium_windows", return_value=[]
+        ):
+            self.assertFalse(self_wake.vscodium_is_open())
+
+    def test_visible_window_keeps_trigger_waiting(self):
+        with patch.object(self_wake, "codium_running", return_value=False), patch.object(
+            self_wake, "list_codium_windows", return_value=[object()]
+        ):
+            self.assertTrue(self_wake.vscodium_is_open())
+
+    def test_closed_window_is_debounced_and_returns(self):
+        with patch.object(self_wake, "list_codium_windows", return_value=[]), patch.object(
+            self_wake.time, "sleep"
+        ) as sleep:
+            self_wake.wait_until_all_vscodium_closed(stable_s=0)
+            sleep.assert_called_once()
+
+    def test_orphan_renderer_does_not_block_relaunch(self):
+        args = Namespace(
+            task_id="test-task",
+            message="wake",
+            workspace="/tmp/workspace",
+            workspace_hint="/tmp/workspace",
+            title_substr="",
+            on=self_wake.TRIGGER_ALL_CLOSED,
+        )
+        state = Namespace(target=self_wake.WindowInfo("1", "welcome"), windows=[])
+        with patch.object(
+            self_wake, "write_send_payload", return_value=(Path("/tmp/payload"), "tok")
+        ), patch.object(self_wake, "list_codium_windows", return_value=[]), patch.object(
+            self_wake, "codium_running", return_value=True
+        ), patch.object(self_wake, "launch_codium") as launch, patch.object(
+            self_wake, "close_extra_welcome_windows"
+        ), patch.object(
+            self_wake, "activate_window", return_value=(True, "")
+        ), patch.object(self_wake, "inspect", return_value=state), patch.object(
+            self_wake, "wait_payload_ack", return_value=True
+        ), patch.object(self_wake, "wait_cli_ipc", return_value=False):
+            result = self_wake._ensure_and_send(args)
+        launch.assert_called_once_with("/tmp/workspace")
+        self.assertIn("launch_codium", result["actions"])
+
+
+class OpenWindowServiceTests(unittest.TestCase):
+    def test_parser_exposes_start_daemon_stop_status(self):
+        parser = self_wake.build_parser()
+        start = parser.parse_args(["start", "--task-id", "tid"])
+        self.assertEqual(start.cmd, "start")
+        self.assertEqual(start.on, self_wake.TRIGGER_TIMER)
+        self.assertEqual(start.every, 0)
+        self.assertEqual(parser.parse_args(["daemon", "--task-id", "tid"]).cmd, "daemon")
+        self.assertEqual(parser.parse_args(["stop", "--task-id", "tid"]).cmd, "stop")
+        self.assertEqual(parser.parse_args(["status", "--task-id", "tid"]).cmd, "status")
+
+    def test_start_refuses_close_window_trigger(self):
+        args = Namespace(
+            task_id="tid",
+            on=self_wake.TRIGGER_ALL_CLOSED,
+            every=0,
+            delay=0,
+            message="wake",
+            workspace="/tmp/workspace",
+        )
+        self.assertIn("cannot wait for window close", self_wake.refuse_close_window_service(args))
+        self.assertEqual(self_wake.cmd_start(args), 2)
+
+    def test_start_refuses_reuse_window_cooldown_loop(self):
+        args = Namespace(
+            task_id="tid",
+            on=self_wake.TRIGGER_TIMER,
+            every=5,
+            delay=0,
+            message="wake",
+            workspace="/tmp/workspace",
+        )
+        self.assertIn("cooldown", self_wake.refuse_close_window_service(args))
+        self.assertEqual(self_wake.cmd_start(args), 2)
+
+    def test_launch_codium_uses_reuse_window_not_new_window(self):
+        captured = {}
+
+        class FakePopen:
+            def __init__(self, cmd, **kwargs):
+                captured["cmd"] = cmd
+                self.pid = 4242
+
+            def poll(self):
+                return None
+
+        with patch.object(self_wake, "list_codium_windows", return_value=[]), patch.object(
+            self_wake, "close_extra_welcome_windows"
+        ), patch.object(self_wake, "term_leftover_gui_mains_if_headless", return_value=[]), patch.object(
+            self_wake, "display_env", return_value={}
+        ), patch.object(self_wake.subprocess, "Popen", FakePopen), patch.object(
+            self_wake.os, "getpgid", return_value=1
+        ), patch.object(self_wake.os, "getsid", return_value=1), patch.object(
+            self_wake.time, "sleep"
+        ), patch.object(self_wake, "ensure_dirs"), patch("fcntl.flock"):
+            win = self_wake.WindowInfo("1", "workspace")
+            windows = iter([[], [win]])
+
+            def list_windows():
+                try:
+                    return next(windows)
+                except StopIteration:
+                    return [win]
+
+            with patch.object(self_wake, "list_codium_windows", side_effect=list_windows):
+                ok = self_wake.launch_codium("/tmp/workspace")
+        self.assertTrue(ok)
+        self.assertEqual(captured["cmd"], [self_wake.CODIUM_BIN, "--reuse-window"])
+        self.assertNotIn("--new-window", captured["cmd"])
+        self.assertNotIn("/tmp/workspace", captured["cmd"])
+
+    def test_hidden_singleton_surfaces_are_not_real_editor_windows(self):
+        hidden = self_wake.WindowInfo("1", "codium", w=20, h=20)
+        splash = self_wake.WindowInfo("2", "codium", w=400, h=400)
+        real = self_wake.WindowInfo("3", "RSI - VSCodium", w=3956, h=2506)
+        welcome = self_wake.WindowInfo("4", "欢迎 - VSCodium", w=3956, h=2506)
+        self.assertFalse(self_wake.is_real_editor_window(hidden))
+        self.assertFalse(self_wake.is_real_editor_window(splash))
+        self.assertTrue(self_wake.is_real_editor_window(real))
+        self.assertTrue(self_wake.is_real_editor_window(welcome))
+        self.assertTrue(self_wake.is_welcome_window(welcome))
+        self.assertFalse(self_wake.is_workspace_window(welcome))
+        self.assertTrue(self_wake.is_workspace_window(real))
+
+    def test_list_codium_windows_skips_hidden_singleton_surfaces(self):
+        def fake_run(cmd, **_kwargs):
+            if cmd[:3] == ["xdotool", "search", "--class"]:
+                stdout = "1\n2\n3\n" if cmd[3] == "VSCodium" else ""
+            elif cmd[:2] == ["xdotool", "getwindowname"]:
+                stdout = "codium" if cmd[2] in {"1", "2"} else "RSI - VSCodium"
+            elif cmd[:3] == ["xdotool", "getwindowgeometry", "--shell"]:
+                sizes = {
+                    "1": "WIDTH=20\nHEIGHT=20\n",
+                    "2": "WIDTH=400\nHEIGHT=400\n",
+                    "3": "WIDTH=3956\nHEIGHT=2506\n",
+                }
+                stdout = sizes[cmd[3]]
+            else:
+                stdout = ""
+
+            class Result:
+                def __init__(self, out: str):
+                    self.stdout = out
+                    self.returncode = 0
+
+            return Result(stdout)
+
+        with patch.object(self_wake, "run", side_effect=fake_run):
+            windows = self_wake.list_codium_windows()
+        self.assertEqual([(w.wid, w.w, w.h) for w in windows], [("3", 3956, 2506)])
+
+    def test_is_codium_gui_main_excludes_helpers(self):
+        self.assertTrue(self_wake.is_codium_gui_main("/usr/share/codium/codium --new-window"))
+        self.assertTrue(self_wake.is_codium_gui_main("/usr/share/codium/codium --reuse-window"))
+        self.assertFalse(
+            self_wake.is_codium_gui_main("/usr/share/codium/codium --type=zygote")
+        )
+        self.assertFalse(
+            self_wake.is_codium_gui_main(
+                "/usr/share/codium/codium /usr/share/codium/resources/app/extensions/node_modules/typescript/lib/tsserver.js"
+            )
+        )
+
+    def test_term_leftover_skips_when_real_window_open(self):
+        killed: list[int] = []
+        win = self_wake.WindowInfo("1", "RSI - VSCodium", w=3956, h=2506)
+        with patch.object(self_wake, "list_codium_windows", return_value=[win]), patch.object(
+            self_wake, "iter_codium_gui_mains", return_value=[925004]
+        ), patch.object(self_wake.os, "kill", side_effect=lambda pid, _sig: killed.append(pid)):
+            self.assertEqual(self_wake.term_leftover_gui_mains_if_headless(), [])
+        self.assertEqual(killed, [])
+
+    def test_term_leftover_terms_when_only_welcome_window(self):
+        killed: list[int] = []
+        welcome = self_wake.WindowInfo("1", "欢迎 - VSCodium", w=3956, h=2506)
+
+        def fake_kill(pid, sig):
+            killed.append((pid, sig))
+
+        with patch.object(self_wake, "list_codium_windows", return_value=[welcome]), patch.object(
+            self_wake, "iter_codium_gui_mains", side_effect=[[925004], []]
+        ), patch.object(
+            self_wake, "read_cmdline", return_value="/usr/share/codium/codium --new-window"
+        ), patch.object(self_wake, "proc_session_info", return_value=(1, 2, 3, 4)), patch.object(
+            self_wake.os, "kill", side_effect=fake_kill
+        ), patch.object(self_wake.os, "readlink", return_value="/home/kurz"), patch.object(
+            self_wake.time, "sleep"
+        ), patch.object(self_wake.Path, "exists", return_value=False):
+            self.assertEqual(self_wake.term_leftover_gui_mains_if_headless(), [925004])
+        self.assertEqual(killed, [(925004, self_wake.signal.SIGTERM)])
+
+    def test_term_leftover_terms_headless_gui_main(self):
+        killed: list[int] = []
+
+        def fake_kill(pid, sig):
+            killed.append((pid, sig))
+
+        with patch.object(self_wake, "list_codium_windows", return_value=[]), patch.object(
+            self_wake, "iter_codium_gui_mains", side_effect=[[925004], []]
+        ), patch.object(
+            self_wake, "read_cmdline", return_value="/usr/share/codium/codium --new-window"
+        ), patch.object(self_wake, "proc_session_info", return_value=(1, 2, 3, 4)), patch.object(
+            self_wake.os, "kill", side_effect=fake_kill
+        ), patch.object(self_wake.os, "readlink", return_value="/home/kurz"), patch.object(
+            self_wake.time, "sleep"
+        ), patch.object(self_wake.Path, "exists", return_value=False):
+            self.assertEqual(self_wake.term_leftover_gui_mains_if_headless(), [925004])
+        self.assertEqual(killed, [(925004, self_wake.signal.SIGTERM)])
+
+
+if __name__ == "__main__":
+    unittest.main()
