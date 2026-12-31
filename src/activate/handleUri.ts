@@ -21,9 +21,9 @@ export const handleUri = async (uri: vscode.Uri) => {
 	// a wake payload while its webview is not visible.
 	if (path === "/sendConversationMessage" || path === "/sendMessage") {
 		const id = query.get("id") ?? query.get("taskId") ?? query.get("conversationId") ?? ""
-		// Never treat file=/path as message text. A consumed payload path would
-		// otherwise land in the chat as a JSON filesystem string.
-		const text = query.get("text") ?? query.get("message") ?? ""
+		// file= is a payload path for sendConversationMessage to read. A missing
+		// file must not become chat text; readSendPayload already returns "".
+		const text = query.get("text") ?? query.get("message") ?? query.get("file") ?? query.get("path") ?? ""
 		await vscode.commands.executeCommand(`${Package.name}.SidebarProvider.focus`)
 		await ClineProvider.getInstance()
 		await vscode.commands.executeCommand(`${Package.name}.sendConversationMessage`, id, text)

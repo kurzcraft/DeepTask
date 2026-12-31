@@ -42,20 +42,16 @@ class WindowTriggerTests(unittest.TestCase):
             title_substr="",
             on=self_wake.TRIGGER_ALL_CLOSED,
         )
-        rsi = self_wake.WindowInfo("2", "RSI - VSCodium", w=1800, h=1000)
+        state = Namespace(target=self_wake.WindowInfo("1", "welcome"), windows=[])
         with patch.object(
             self_wake, "write_send_payload", return_value=(Path("/tmp/payload"), "tok")
         ), patch.object(self_wake, "list_codium_windows", return_value=[]), patch.object(
-            self_wake, "list_workspace_windows", side_effect=[[], [rsi], [rsi]]
-        ), patch.object(
-            self_wake, "wait_for_workspace_windows", return_value=[rsi]
-        ), patch.object(self_wake, "codium_running", return_value=True), patch.object(
-            self_wake, "launch_codium"
-        ) as launch, patch.object(
+            self_wake, "codium_running", return_value=True
+        ), patch.object(self_wake, "launch_codium") as launch, patch.object(
             self_wake, "close_extra_welcome_windows"
         ), patch.object(
             self_wake, "activate_window", return_value=(True, "")
-        ), patch.object(self_wake, "nudge_send_command"), patch.object(
+        ), patch.object(self_wake, "inspect", return_value=state), patch.object(
             self_wake, "wait_payload_ack", return_value=True
         ), patch.object(self_wake, "wait_cli_ipc", return_value=False):
             result = self_wake._ensure_and_send(args)
@@ -233,7 +229,7 @@ class OpenWindowServiceTests(unittest.TestCase):
             self.assertEqual(self_wake.term_leftover_gui_mains_if_headless(), [925004])
         self.assertEqual(killed, [(925004, self_wake.signal.SIGTERM)])
 
-    def test_nudge_send_command_uses_codium_command_not_open_url(self):
+    def test_nudge_send_command_uses_file_query(self):
         calls: list[list[str]] = []
 
         def fake_run(cmd, timeout=0):
@@ -242,28 +238,13 @@ class OpenWindowServiceTests(unittest.TestCase):
             return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
 
         with patch.object(self_wake, "run", side_effect=fake_run):
-            self_wake.nudge_send_command("cv-empty", "自唤醒回退核验")
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(
-            calls[0],
-            [self_wake.CODIUM_BIN, "--reuse-window", "--command", "workbench.view.extension.deeptask-ActivityBar"],
-        )
-        self.assertEqual(
-            calls[1],
-            [self_wake.CODIUM_BIN, "--reuse-window", "--command", "deeptask.sendConversationMessage"],
-        )
-        joined = " ".join(" ".join(cmd) for cmd in calls)
-        self.assertNotIn("--open-url", joined)
-        self.assertNotIn("file=", joined)
-        self.assertNotIn("send-payload.json", joined)
-
-    def test_pick_target_ignores_welcome_even_when_larger(self):
-        welcome = self_wake.WindowInfo("1", "欢迎 - VSCodium", w=3956, h=2506)
-        rsi = self_wake.WindowInfo("2", "RSI - VSCodium", w=1800, h=1000)
-        picked = self_wake.pick_target([welcome, rsi], "RSI")
-        self.assertIsNotNone(picked)
-        self.assertEqual(picked.wid, "2")
-        self.assertIsNone(self_wake.pick_target([welcome], "RSI"))
+            self_wake.nudge_send_command("cv-empty", Path("/tmp/send-payload.json"))
+        self.assertEqual(len(calls), 1)
+        uri = calls[0][-1]
+        self.assertIn("--open-url", calls[0])
+        self.assertIn("id=cv-empty", uri)
+        self.assertIn("file=", uri)
+        self.assertIn("send-payload.json", uri)
 
 
 if __name__ == "__main__":

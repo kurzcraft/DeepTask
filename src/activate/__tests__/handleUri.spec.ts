@@ -50,13 +50,13 @@ describe("handleUri", () => {
 		)
 	})
 
-	it("does not treat file= as the message body", async () => {
+	it("forwards file= as the payload path for sendConversationMessage to read", async () => {
 		const vscodeApi = await import("vscode")
 		await handleUri(uri("/sendConversationMessage", "id=cv-empty&file=/tmp/continue.txt"))
 		expect(vscodeApi.commands.executeCommand).toHaveBeenCalledWith(
 			"deeptask.sendConversationMessage",
 			"cv-empty",
-			"",
+			"/tmp/continue.txt",
 		)
 	})
 
