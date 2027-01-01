@@ -303,13 +303,13 @@ const OutputContainerInternal = ({ isExpanded, output }: { isExpanded: boolean; 
 		<div
 			data-independent-scroll
 			className="overflow-auto max-h-48 mt-1 pt-1 border-t border-border/25 independent-scroll">
-			{/* kilocode_change: pin a 12rem viewport so finishing output does not grow the chat list. */}
-			<CodeBlock
-				source={output}
-				language="log"
-				initialWindowShade={false}
-				className="overflow-auto max-h-48 independent-scroll"
-			/>
+			{/* kilocode_change: plain pre, not CodeBlock — skip-Shiki still remounts highlighted HTML and flashes. */}
+			<pre
+				data-testid="code-block"
+				data-language="log"
+				className="m-0 max-h-48 overflow-auto whitespace-pre-wrap break-words bg-transparent p-2 font-mono text-vscode-editor-foreground text-xs leading-snug">
+				{output}
+			</pre>
 		</div>
 	)
 }

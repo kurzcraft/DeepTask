@@ -2,7 +2,7 @@
 
 ## Command output
 
-Live command output no longer flashes blue or jumps the chat list near the end of a run. The command line stays `txt` (no Shiki language swap), finishing output is pinned to an independent 12rem scroller, and wheel events inside that scroller no longer release sticky follow.
+Live command output no longer flashes blue or jumps the chat list near the end of a run. Output is a plain `<pre>` (not CodeBlock/Shiki), pinned to an independent 12rem scroller, and wheel events inside that scroller no longer release sticky follow.
 
 ## Built-in Chrome skill
 
