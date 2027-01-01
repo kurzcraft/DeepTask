@@ -40,6 +40,7 @@ interface CodeBlockProps {
 	source?: string
 	rawSource?: string // Add rawSource prop for copying raw text
 	language: string
+	className?: string // kilocode_change
 	preStyle?: React.CSSProperties
 	initialWordWrap?: boolean
 	collapsedHeight?: number
@@ -207,6 +208,7 @@ const CodeBlock = memo(
 		source,
 		rawSource,
 		language,
+		className, // kilocode_change
 		preStyle,
 		initialWordWrap = true,
 		initialWindowShade = true,
@@ -441,8 +443,12 @@ const CodeBlock = memo(
 						wasScrolledUpRef.current = false
 					}
 
-					// Also scroll outer container if it was near bottom
-					if (outerContainerNearBottomRef.current) {
+					// kilocode_change start: skip outer list scroll when the block owns its scroller.
+					const hasIndependentScroll =
+						codeBlockRef.current?.classList.contains("independent-scroll") ||
+						codeBlockRef.current?.closest(".independent-scroll") !== null
+
+					if (outerContainerNearBottomRef.current && !hasIndependentScroll) {
 						const scrollContainer = document.querySelector('[data-virtuoso-scroller="true"]')
 						if (scrollContainer) {
 							scrollContainer.scrollTop = scrollContainer.scrollHeight
@@ -608,7 +614,11 @@ const CodeBlock = memo(
 		}
 
 		return (
-			<CodeBlockContainer ref={codeBlockRef} onMouseEnter={handleMouseEnter} onMouseLeave={handleMouseLeave}>
+			<CodeBlockContainer
+				ref={codeBlockRef}
+				className={className} // kilocode_change
+				onMouseEnter={handleMouseEnter}
+				onMouseLeave={handleMouseLeave}>
 				<MemoizedStyledPre
 					preRef={preRef}
 					preStyle={preStyle}
@@ -690,8 +700,17 @@ const CodeBlock = memo(
 										collapseTimeout1Ref.current = setTimeout(
 											() => {
 												if (codeBlock) {
-													// Check if codeBlock element still exists
-													codeBlock.scrollIntoView({ behavior: "smooth", block: "nearest" })
+													// kilocode_change start
+													const hasIndependentScroll =
+														codeBlock.classList.contains("independent-scroll") ||
+														codeBlock.closest(".independent-scroll") !== null
+													if (!hasIndependentScroll) {
+														codeBlock.scrollIntoView({
+															behavior: "smooth",
+															block: "nearest",
+														})
+													}
+													// kilocode_change end
 
 													// Wait for scroll to complete before updating button position
 													collapseTimeout2Ref.current = setTimeout(() => {

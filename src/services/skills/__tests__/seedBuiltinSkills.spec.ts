@@ -85,4 +85,17 @@ describe("seedBuiltinSkills", () => {
 			"packaged",
 		)
 	})
+
+	it("ships chrome-devtools-mcp-cli without machine-local paths", async () => {
+		const skillRoot = path.resolve(__dirname, "../../../defaults/skills/chrome-devtools-mcp-cli")
+		const forbidden = ["/home/kurz", "/media/kurz", "AgentMCPS", "kurz@", "chrome-takeover"]
+		const files = ["SKILL.md", "lib/chrome-mcp-client.mjs", "scripts/browser-agent.mjs"]
+
+		for (const rel of files) {
+			const body = await fs.readFile(path.join(skillRoot, rel), "utf8")
+			for (const needle of forbidden) {
+				expect(body.includes(needle), `${rel} leaked ${needle}`).toBe(false)
+			}
+		}
+	})
 })

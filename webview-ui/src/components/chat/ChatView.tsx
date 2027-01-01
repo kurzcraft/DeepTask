@@ -2854,7 +2854,16 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		// either direction, touch, keys) releases BOTH sticky-follow AND the
 		// pinned jump target, so the user can freely scroll away from a rail
 		// jump without being snapped back to the pinned message.
-		if (scrollContainerRef.current?.contains(target as Node)) {
+		const node = target as Node | null
+		// kilocode_change start: keep sticky follow when the wheel is inside command output.
+		if (
+			node instanceof Element &&
+			(node.closest(".independent-scroll") || node.closest("[data-independent-scroll]"))
+		) {
+			return
+		}
+		// kilocode_change end
+		if (scrollContainerRef.current?.contains(node)) {
 			stickyFollowRef.current = false
 			pinnedJumpTsRef.current = null
 			setShowScrollToBottom((prev) => prev || true)

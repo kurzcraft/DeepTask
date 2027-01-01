@@ -304,7 +304,7 @@ Suggested patterns: npm, npm install, npm run`
 		const codeBlocks = screen.getAllByTestId("code-block")
 		expect(codeBlocks).toHaveLength(2)
 		expect(codeBlocks[0]).toHaveTextContent("npm install")
-		expect(codeBlocks[0]).toHaveAttribute("data-language", "shell")
+		expect(codeBlocks[0]).toHaveAttribute("data-language", "txt")
 		expect(codeBlocks[1]).toHaveTextContent("Suggested patterns: npm, npm install, npm run")
 		expect(codeBlocks[1]).toHaveAttribute("data-language", "log")
 
@@ -369,7 +369,7 @@ Output here`
 		// Output should be visible when shell integration is disabled
 		const codeBlocks = screen.getAllByTestId("code-block")
 		expect(codeBlocks).toHaveLength(2) // Command and output blocks
-		expect(codeBlocks[0]).toHaveAttribute("data-language", "shell")
+		expect(codeBlocks[0]).toHaveAttribute("data-language", "txt")
 		expect(codeBlocks[1]).toHaveTextContent("Output here")
 		expect(codeBlocks[1]).toHaveAttribute("data-language", "log")
 	})
@@ -688,7 +688,7 @@ Output:
 			const codeBlocks = screen.getAllByTestId("code-block")
 			expect(codeBlocks).toHaveLength(2)
 			expect(codeBlocks[0]).toHaveTextContent("wc -l *.go *.java")
-			expect(codeBlocks[0]).toHaveAttribute("data-language", "shell")
+			expect(codeBlocks[0]).toHaveAttribute("data-language", "txt")
 			expect(codeBlocks[1].textContent).toContain("45 total")
 			expect(codeBlocks[1]).toHaveAttribute("data-language", "log")
 		})
@@ -732,7 +732,7 @@ Output:
 
 			const codeBlocks = screen.getAllByTestId("code-block")
 			expect(codeBlocks).toHaveLength(2)
-			expect(codeBlocks[0]).toHaveAttribute("data-language", "shell")
+			expect(codeBlocks[0]).toHaveAttribute("data-language", "txt")
 			expect(codeBlocks[1]).toHaveTextContent("0 total")
 			expect(codeBlocks[1]).toHaveAttribute("data-language", "log")
 		})
@@ -879,5 +879,36 @@ Output:
 		await waitFor(() => {
 			expect(document.querySelector(".bg-green-600")).toBeTruthy()
 		})
+	})
+
+	it("keeps command language and independent output scroll stable while finishing", async () => {
+		const { rerender } = render(
+			<ExtensionStateWrapper>
+				<CommandExecution executionId="finish-flash" text={"ls\nOutput:\nline-1"} isLast messageTs={101} />
+			</ExtensionStateWrapper>,
+		)
+
+		await waitFor(() => {
+			expect(screen.getAllByTestId("code-block")).toHaveLength(2)
+		})
+
+		expect(screen.getAllByTestId("code-block")[0]).toHaveAttribute("data-language", "txt")
+		expect(document.querySelector("[data-independent-scroll]")).toBeTruthy()
+		expect(document.querySelector(".independent-scroll")).toBeTruthy()
+
+		rerender(
+			<ExtensionStateWrapper>
+				<CommandExecution
+					executionId="finish-flash"
+					text={"ls\nOutput:\nline-1\nline-2\nEXIT=0"}
+					isLast
+					messageTs={101}
+				/>
+			</ExtensionStateWrapper>,
+		)
+
+		expect(screen.getAllByTestId("code-block")[0]).toHaveAttribute("data-language", "txt")
+		expect(document.querySelector("[data-independent-scroll]")).toBeTruthy()
+		expect(document.querySelector(".max-h-48.independent-scroll, .independent-scroll.max-h-48")).toBeTruthy()
 	})
 })

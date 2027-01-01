@@ -7,6 +7,8 @@
 - Folder-rail background rows use the same id + description tooltip as conversation rows, instead of the native square `title` bubble.
 - Cancel/pause no longer re-injects the last already-persisted user turn. Rehydration stays on `resume_task` instead of painting a duplicate user message and restarting inference.
 - Left-rail session and conversation titles only reserve button padding on hover, or when a cancelled row keeps Resume visible. Idle titles fill the row.
+- Command output no longer flashes or jumps at the end of a run: command language stays `txt`, and live output is pinned to an independent 12rem scroller.
+- Bundled `chrome-devtools-mcp-cli` skill ships without machine-local paths or private data.
 
 ## 9.6.0
 
