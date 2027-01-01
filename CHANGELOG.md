@@ -2,6 +2,7 @@
 
 ## 9.6.1
 
+- Switching live chats no longer drops Cancel when a transcript page and `currentTaskItem` arrive out of order. A mismatched page keeps Cancel only from its own live (`partial`) rows; an omitted transcript does not inherit the new shell's running flag. The API config selector stays locked while that stream is live.
 - Paperclip `@` menu now includes **Screenshot and comment**: capture a screen region, annotate it on a canvas overlay (pen, rectangle, ellipse, arrow, text box, move/resize), optionally type a prompt, and attach the edited image with **Add to chat**. The native InputBox comment prompt is no longer used.
 - Native `execute_command` now requires `purpose` as a JSON string (`cwd` stays `string | null`). Background commands still need a non-empty purpose before they can appear on the left rail.
 - Folder-rail background rows use the same id + description tooltip as conversation rows, instead of the native square `title` bubble.

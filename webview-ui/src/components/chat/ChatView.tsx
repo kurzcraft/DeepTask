@@ -214,6 +214,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		transcriptLength, // kilocode_change: stored length for rail placement
 		taskMessage, // kilocode_change: leading prompt, independent of the page window
 		currentTaskItem,
+		transcriptTaskInstance,
 		currentTaskTodos,
 		taskHistoryFullLength, // kilocode_change
 		taskHistoryVersion, // kilocode_change
@@ -452,8 +453,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// reset; otherwise the first switch looks frozen and only the second works.
 	const pendingLiveCommandEventsRef = useRef<CommandExecutionStatus[]>([])
 	const currentTaskItemIdRef = useRef(currentTaskItem?.id)
-	const lastMessageTsForOwnerRef = useRef<number | undefined>(undefined)
-	const transcriptOwnerTaskIdRef = useRef<string | undefined>(undefined)
 	currentTaskItemIdRef.current = currentTaskItem?.id
 	const focusedTaskTargetId = useCallback(
 		() => currentTaskItemIdRef.current ?? conversationIdRef.current ?? parallelActiveConversationId,
@@ -642,14 +641,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// would have to true again even if messages didn't change.
 	const lastMessage = useMemo(() => messages.at(-1), [messages])
 	const secondLastMessage = useMemo(() => messages.at(-2), [messages])
-	if (lastMessage?.ts !== lastMessageTsForOwnerRef.current) {
-		lastMessageTsForOwnerRef.current = lastMessage?.ts
-		transcriptOwnerTaskIdRef.current = currentTaskItem?.id
-	}
+	// Host stamps every transcript page with transcriptPageTaskId. Do not infer
+	// ownership from lastMessage.ts: a newer page can arrive before currentTaskItem
+	// updates, and that sticky stamp permanently hides Cancel after the switch.
+	const transcriptPageTaskId = transcriptTaskInstance?.taskId
 	const transcriptBelongsToFocusedTask =
-		!currentTaskItem?.id ||
-		transcriptOwnerTaskIdRef.current === undefined ||
-		transcriptOwnerTaskIdRef.current === currentTaskItem.id
+		!currentTaskItem?.id || !transcriptPageTaskId || transcriptPageTaskId === currentTaskItem.id
 
 	const volume = typeof soundVolume === "number" ? soundVolume : 0.5
 	const [playNotification] = useSound(`${audioBaseUri}/notification.wav`, { volume, soundEnabled })
@@ -1450,8 +1447,18 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		// last message is not an ask.
 
 		// kilocode_change start
+		// Two mismatch races share belongs=false + isActivelyRunning=true:
+		// 1. Page leads identity — new live rows, currentTaskItem still old.
+		//    Keep Cancel from THIS page's own live rows (partial), not the flag.
+		// 2. Identity leads page — currentTaskItem switched, transcript omitted.
+		//    Do not inherit the new shell's running flag onto a stale page
+		//    (unfinished api_req / leftover ask chrome).
+		// Idle / historical mismatch: hide leftover streaming entirely.
 		if (!transcriptBelongsToFocusedTask) {
-			return false
+			if (isActivelyRunning !== true) {
+				return false
+			}
+			return modifiedMessages.at(-1)?.partial === true
 		}
 		// After the user clicks Cancel, leftover partial / unfinished
 		// api_req_started / leftover shell IDs must not keep Cancel.
@@ -1532,8 +1539,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 		// Live focused loop: Cancel only. Do not wait for last-row shape.
 		// Leftover shell IDs after pause already returned above only when
-		// the host has not marked this conversation idle.
-		if (isActivelyRunning === true) {
+		// the host has not marked this conversation idle. A mismatched page
+		// must not inherit this shortcut — fall through to that page's rows.
+		if (transcriptBelongsToFocusedTask && isActivelyRunning === true) {
 			return true
 		}
 
@@ -3793,7 +3801,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					inputValue={inputValue}
 					setInputValue={setInputValue}
 					sendingDisabled={disableChatSubmit}
-					selectApiConfigDisabled={false}
+					selectApiConfigDisabled={isStreaming}
 					placeholderText={placeholderText}
 					selectedImages={selectedImages}
 					setSelectedImages={setSelectedImages}

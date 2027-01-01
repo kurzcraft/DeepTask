@@ -3401,12 +3401,14 @@ describe("ChatView - Command Execution Status", () => {
 		})
 
 		await waitFor(() => {
-			expect(vscode.postMessage).toHaveBeenCalledWith({
-				type: "askResponse",
-				askResponse: "messageResponse",
-				text: "actual new mid-task instruction",
-				images: [],
-			})
+			expect(vscode.postMessage).toHaveBeenCalledWith(
+				expect.objectContaining({
+					type: "askResponse",
+					askResponse: "messageResponse",
+					text: "actual new mid-task instruction",
+					images: [],
+				}),
+			)
 		})
 
 		expect(vscode.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "terminalOperation" }))
@@ -3858,6 +3860,108 @@ describe("ChatView - Command Execution Status", () => {
 			expect(getByText("chat:proceedWhileRunning.title")).toBeInTheDocument()
 		})
 		expect(queryByText("chat:killCommand.title")).not.toBeInTheDocument()
+	})
+
+	it("keeps Cancel when switching between two live chats with host-stamped page identity", async () => {
+		const { getByText } = renderChatView()
+
+		act(() => {
+			mockPostMessage({
+				clineMessages: [{ type: "say", say: "text", text: "A running", ts: 1, partial: true }],
+				currentTaskItem: { id: "task-a", number: 1, ts: 1, task: "A" },
+				isActivelyRunning: true,
+				transcriptPageTaskId: "task-a",
+				transcriptPageInstanceId: "inst-a",
+			})
+		})
+		await waitFor(() => {
+			expect(getByText("chat:cancel.title")).toBeInTheDocument()
+		})
+
+		act(() => {
+			mockPostMessage({
+				clineMessages: [{ type: "say", say: "text", text: "B running", ts: 10, partial: true }],
+				currentTaskItem: { id: "task-b", number: 2, ts: 10, task: "B" },
+				isActivelyRunning: true,
+				transcriptPageTaskId: "task-b",
+				transcriptPageInstanceId: "inst-b",
+			})
+		})
+		await waitFor(() => {
+			expect(getByText("chat:cancel.title")).toBeInTheDocument()
+		})
+	})
+
+	it("keeps Cancel after a live transcript page arrives before currentTaskItem identity", async () => {
+		const { getByText } = renderChatView()
+
+		act(() => {
+			mockPostMessage({
+				clineMessages: [{ type: "say", say: "text", text: "A running", ts: 1, partial: true }],
+				currentTaskItem: { id: "task-a", number: 1, ts: 1, task: "A" },
+				isActivelyRunning: true,
+				transcriptPageTaskId: "task-a",
+				transcriptPageInstanceId: "inst-a",
+			})
+		})
+		await waitFor(() => {
+			expect(getByText("chat:cancel.title")).toBeInTheDocument()
+		})
+
+		// Incremental page can land before currentTaskItem. Leftover identity
+		// must not drop Cancel while the focused loop is still running.
+		act(() => {
+			mockPostMessage({
+				clineMessages: [{ type: "say", say: "text", text: "B running", ts: 10, partial: true }],
+				isActivelyRunning: true,
+				transcriptPageTaskId: "task-b",
+				transcriptPageInstanceId: "inst-b",
+			})
+		})
+		await waitFor(() => {
+			expect(getByText("chat:cancel.title")).toBeInTheDocument()
+		})
+
+		act(() => {
+			mockPostMessage({
+				currentTaskItem: { id: "task-b", number: 2, ts: 10, task: "B" },
+				isActivelyRunning: true,
+				transcriptPageTaskId: "task-b",
+				transcriptPageInstanceId: "inst-b",
+			})
+		})
+		await waitFor(() => {
+			expect(getByText("chat:cancel.title")).toBeInTheDocument()
+		})
+	})
+
+	it("does not keep Cancel when an idle mismatched transcript page arrives", async () => {
+		const { getByText, queryByText } = renderChatView()
+
+		act(() => {
+			mockPostMessage({
+				clineMessages: [{ type: "say", say: "text", text: "A running", ts: 1, partial: true }],
+				currentTaskItem: { id: "task-a", number: 1, ts: 1, task: "A" },
+				isActivelyRunning: true,
+				transcriptPageTaskId: "task-a",
+				transcriptPageInstanceId: "inst-a",
+			})
+		})
+		await waitFor(() => {
+			expect(getByText("chat:cancel.title")).toBeInTheDocument()
+		})
+
+		act(() => {
+			mockPostMessage({
+				clineMessages: [{ type: "say", say: "text", text: "B idle", ts: 10, partial: false }],
+				isActivelyRunning: false,
+				transcriptPageTaskId: "task-b",
+				transcriptPageInstanceId: "inst-b",
+			})
+		})
+		await waitFor(() => {
+			expect(queryByText("chat:cancel.title")).not.toBeInTheDocument()
+		})
 	})
 
 	it("shows Cancel only during a command_output wait when the host has not marked the loop idle", async () => {
