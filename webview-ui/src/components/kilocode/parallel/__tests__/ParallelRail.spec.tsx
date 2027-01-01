@@ -1178,11 +1178,14 @@ describe("ParallelRail", () => {
 		)
 
 		const row = screen.getByTestId("parallel-active-command")
-		expect(row).toHaveTextContent("EXTRA/bash/keep_sleep.sh")
-		expect(row).toHaveTextContent("pid=4242")
-		expect(row).not.toHaveTextContent("Keep sleep on the rail")
+		expect(screen.getByTestId("parallel-command-script")).toHaveTextContent("EXTRA/bash/keep_sleep.sh")
+		expect(screen.getByTestId("parallel-command-script")).toHaveTextContent("pid=4242")
+		expect(screen.getByTestId("parallel-command-purpose")).toHaveTextContent("Keep sleep on the rail")
 		expect(row).not.toHaveTextContent("exec-1")
 		expect(row.querySelector("[title]")).toBeNull()
+		const commands = screen.getByTestId("parallel-background-commands")
+		const folderActions = screen.getByTestId("parallel-rail-folder-actions")
+		expect(commands.compareDocumentPosition(folderActions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 		fireEvent.click(screen.getByTestId("parallel-kill-command"))
 		expect(vscode.postMessage).toHaveBeenCalledWith({
 			type: "terminalOperation",
@@ -1213,11 +1216,62 @@ describe("ParallelRail", () => {
 			/>,
 		)
 
-		const row = screen.getByTestId("parallel-active-command")
-		expect(row).toHaveTextContent("~/.deeptask/skills/deeptask-self-wake/scripts/self_wake.py")
-		expect(row).toHaveTextContent("pid=3039825")
-		expect(row).not.toHaveTextContent("入轨开窗发送钩子")
-		expect(row.textContent).not.toBe("self_wake.py pid=3039825")
+		expect(screen.getByTestId("parallel-command-script")).toHaveTextContent(
+			"~/.deeptask/skills/deeptask-self-wake/scripts/self_wake.py",
+		)
+		expect(screen.getByTestId("parallel-command-script")).toHaveTextContent("pid=3039825")
+		expect(screen.getByTestId("parallel-command-purpose")).toHaveTextContent("入轨开窗发送钩子")
+		expect(screen.getByTestId("parallel-command-script").textContent).not.toBe("self_wake.py pid=3039825")
+	})
+
+	test("keeps original script path when live cmdline is a daemon child", () => {
+		render(
+			<ParallelRail
+				sessions={[]}
+				workspaces={[]}
+				folders={[makeFolder()]}
+				conversations={[]}
+				activeCommands={[
+					{
+						taskId: "task-wake",
+						executionId: "exec-wake",
+						command: "python3 /home/kurz/.deeptask/skills/deeptask-self-wake/scripts/self_wake.py start",
+						cmdline: "/usr/share/codium/codium --reuse-window",
+						purpose: "关窗冷启动钩子入轨",
+						pid: 3716929,
+					},
+				]}
+				onSelect={onSelect}
+			/>,
+		)
+
+		expect(screen.getByTestId("parallel-command-script")).toHaveTextContent(
+			"~/.deeptask/skills/deeptask-self-wake/scripts/self_wake.py",
+		)
+		expect(screen.getByTestId("parallel-command-script")).not.toHaveTextContent("--reuse-window")
+		expect(screen.getByTestId("parallel-command-purpose")).toHaveTextContent("关窗冷启动钩子入轨")
+	})
+
+	test("keeps conversation and folder titles on one truncated line", () => {
+		render(
+			<ParallelRail
+				sessions={[]}
+				workspaces={[]}
+				folders={[makeFolder({ name: "a-very-long-folder-name-that-must-ellipsis" })]}
+				conversations={[
+					makeConversation({
+						title: "核对取消停住、左栏 hover padding、相对路径加 pid 与 purpose 气泡",
+					}),
+				]}
+				onSelect={onSelect}
+			/>,
+		)
+
+		const title = screen.getByTestId("parallel-rail-conversation").querySelector("span.truncate")
+		expect(title).toHaveClass("truncate", "min-w-0", "flex-1", "whitespace-nowrap")
+		expect(screen.getByTestId("parallel-conversation-row")).toHaveClass("w-full", "min-w-0")
+		const folderTitle = screen.getByTestId("parallel-rail-folder-name").querySelector("span.truncate")
+		expect(folderTitle).toHaveClass("truncate", "min-w-0", "flex-1", "whitespace-nowrap")
 	})
 
 	test("keeps the background command heading visible when none are running", () => {

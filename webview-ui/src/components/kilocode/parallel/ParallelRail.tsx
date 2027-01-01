@@ -49,7 +49,7 @@ const workspaceStatusColor: Record<string, string> = {
 
 const itemClass = (active: boolean) =>
 	cn(
-		"w-full flex items-center gap-2 px-2 py-1.5 rounded text-xs cursor-pointer text-left min-w-0",
+		"flex flex-1 flex-nowrap items-center gap-2 px-2 py-1.5 rounded text-xs cursor-pointer text-left min-w-0 overflow-hidden",
 		active
 			? "bg-vscode-list-activeSelectionBackground text-vscode-list-activeSelectionForeground"
 			: "hover:bg-vscode-list-hoverBackground text-vscode-foreground",
@@ -82,21 +82,42 @@ export function relativeScriptPath(path: string): string {
 	return normalized.split("/").filter(Boolean).slice(-3).join("/") || normalized
 }
 
-/** List label: full relative script path in command/cmdline, not purpose or executionId. */
-export function commandScriptName(command: string, cmdline?: string): string {
-	const source = (cmdline || command || "").trim()
-	if (!source) {
-		return "command"
+const SCRIPT_PATH_EXT = /\.(sh|py|js|mjs|cjs|ts|bash)$/i
+
+function firstScriptPath(source: string): string | undefined {
+	if (!source.trim()) {
+		return undefined
 	}
 	const tokens = source.split(/\s+/)
 	for (let i = tokens.length - 1; i >= 0; i--) {
 		const tok = tokens[i].replace(/^['"]|['"]$/g, "")
-		if (tok && /\.(sh|py|js|mjs|cjs|ts|bash)$/i.test(tok)) {
+		if (tok && !tok.startsWith("-") && SCRIPT_PATH_EXT.test(tok)) {
 			return relativeScriptPath(tok)
 		}
 	}
-	const last = (tokens[tokens.length - 1] ?? "").replace(/^['"]|['"]$/g, "")
-	return relativeScriptPath(last) || source.slice(0, 80)
+	return undefined
+}
+
+/** List label: original command script path. Live cmdline of a daemon child (codium --reuse-window) is not the label. */
+export function commandScriptName(command: string, cmdline?: string): string {
+	const fromCommand = firstScriptPath(command)
+	if (fromCommand) {
+		return fromCommand
+	}
+	const fromCmdline = firstScriptPath(cmdline || "")
+	if (fromCmdline) {
+		return fromCmdline
+	}
+	const fallback = (command || cmdline || "").trim()
+	if (!fallback) {
+		return "command"
+	}
+	const tokens = fallback
+		.split(/\s+/)
+		.map((tok) => tok.replace(/^['"]|['"]$/g, ""))
+		.filter((tok) => tok && !tok.startsWith("-"))
+	const last = tokens[tokens.length - 1] ?? ""
+	return relativeScriptPath(last) || fallback.slice(0, 80)
 }
 
 const normalizePath = (value: string | undefined) => (value ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
@@ -626,7 +647,7 @@ export const ParallelRail = ({
 		return (
 			<div
 				key={session.sessionId}
-				className="group relative flex items-center"
+				className="group relative flex w-full items-center min-w-0"
 				data-testid="parallel-session-row">
 				<button
 					aria-label={label}
@@ -645,7 +666,7 @@ export const ParallelRail = ({
 					) : (
 						<span className="codicon codicon-comment-discussion shrink-0" />
 					)}
-					<span className="truncate flex-1">{label}</span>
+					<span className="truncate min-w-0 flex-1 whitespace-nowrap">{label}</span>
 					{session.status && session.status !== "running" && (
 						<span className={cn("w-1.5 h-1.5 rounded-full shrink-0", sessionStatusColor[session.status])} />
 					)}
@@ -682,7 +703,7 @@ export const ParallelRail = ({
 		return (
 			<div
 				key={conversation.id}
-				className="group relative flex items-center"
+				className="group relative flex w-full items-center min-w-0"
 				data-testid="parallel-conversation-row">
 				{renamingId === conversation.id ? (
 					<input
@@ -703,65 +724,68 @@ export const ParallelRail = ({
 					/>
 				) : (
 					<>
-						<StandardTooltip
-							content={
-								<div className="max-w-[300px] text-xs">
-									<div className="font-medium">{label}</div>
-									<div className="opacity-70 font-mono break-all">
-										{conversationWorkspacePath(conversation)}
+						<div className="min-w-0 flex-1 overflow-hidden">
+							<StandardTooltip
+								content={
+									<div className="max-w-[300px] text-xs">
+										<div className="font-medium">{label}</div>
+										<div className="opacity-70 font-mono break-all">
+											{conversationWorkspacePath(conversation)}
+										</div>
 									</div>
-								</div>
-							}>
-							<button
-								aria-label={label}
-								onClick={() => {
-									setUnreadConversationIds((prev) => {
-										if (!prev.has(conversation.id)) {
-											return prev
-										}
-										const next = new Set(prev)
-										next.delete(conversation.id)
-										return next
-									})
-									onSelect(conversationId)
-								}}
-								data-testid="parallel-rail-conversation"
-								data-conversation-id={conversation.id}
-								data-session-id={conversation.sessionId ?? ""}
-								data-active={conversationActive}
-								data-running={executingConversationIds.has(conversation.id) ? "true" : "false"}
-								data-waiting={waitingConversationIds.has(conversation.id) ? "true" : "false"}
-								data-cancelled={cancelled ? "true" : "false"}
-								data-unread={unreadConversationIds.has(conversation.id) ? "true" : "false"}
-								className={cn(
-									itemClass(conversationActive),
-									nestedClass,
-									cancelled ? "pr-14" : "group-hover:pr-14",
-								)}>
-								{waitingConversationIds.has(conversation.id) ? (
-									<WaitingRadialSpinner />
-								) : executingConversationIds.has(conversation.id) ? (
-									<RunningRadialSpinner />
-								) : (
-									<span className="codicon codicon-comment-discussion shrink-0" />
-								)}
-								<span className="truncate flex-1">{label}</span>
-								{cancelled && (
-									<span
-										className={cn(
-											"w-1.5 h-1.5 rounded-full shrink-0",
-											sessionStatusColor.cancelled,
-										)}
-									/>
-								)}
-								{unreadConversationIds.has(conversation.id) && (
-									<span
-										data-testid="parallel-conversation-unread"
-										className="w-1.5 h-1.5 rounded-full shrink-0 bg-vscode-charts-green"
-									/>
-								)}
-							</button>
-						</StandardTooltip>
+								}>
+								<button
+									aria-label={label}
+									onClick={() => {
+										setUnreadConversationIds((prev) => {
+											if (!prev.has(conversation.id)) {
+												return prev
+											}
+											const next = new Set(prev)
+											next.delete(conversation.id)
+											return next
+										})
+										onSelect(conversationId)
+									}}
+									data-testid="parallel-rail-conversation"
+									data-conversation-id={conversation.id}
+									data-session-id={conversation.sessionId ?? ""}
+									data-active={conversationActive}
+									data-running={executingConversationIds.has(conversation.id) ? "true" : "false"}
+									data-waiting={waitingConversationIds.has(conversation.id) ? "true" : "false"}
+									data-cancelled={cancelled ? "true" : "false"}
+									data-unread={unreadConversationIds.has(conversation.id) ? "true" : "false"}
+									className={cn(
+										itemClass(conversationActive),
+										"w-full",
+										nestedClass,
+										cancelled ? "pr-14" : "group-hover:pr-14",
+									)}>
+									{waitingConversationIds.has(conversation.id) ? (
+										<WaitingRadialSpinner />
+									) : executingConversationIds.has(conversation.id) ? (
+										<RunningRadialSpinner />
+									) : (
+										<span className="codicon codicon-comment-discussion shrink-0" />
+									)}
+									<span className="truncate min-w-0 flex-1 whitespace-nowrap">{label}</span>
+									{cancelled && (
+										<span
+											className={cn(
+												"w-1.5 h-1.5 rounded-full shrink-0",
+												sessionStatusColor.cancelled,
+											)}
+										/>
+									)}
+									{unreadConversationIds.has(conversation.id) && (
+										<span
+											data-testid="parallel-conversation-unread"
+											className="w-1.5 h-1.5 rounded-full shrink-0 bg-vscode-charts-green"
+										/>
+									)}
+								</button>
+							</StandardTooltip>
+						</div>
 						<div
 							className={cn(
 								"absolute right-1 items-center gap-0.5 rounded bg-vscode-sideBar-background px-0.5",
@@ -842,7 +866,7 @@ export const ParallelRail = ({
 				className="flex flex-col gap-0.5"
 				data-testid="parallel-workspace-row"
 				data-workspace-path={workspacePath}>
-				<div className="group relative flex items-center pl-3">
+				<div className="group relative flex w-full items-center min-w-0 pl-3">
 					<button
 						aria-label={t("chat:parallel.toggleWorkspace")}
 						aria-expanded={!collapsed}
@@ -854,38 +878,40 @@ export const ParallelRail = ({
 						}}>
 						<span className={cn("codicon", collapsed ? "codicon-chevron-right" : "codicon-chevron-down")} />
 					</button>
-					<StandardTooltip
-						content={
-							<div className="max-w-[320px] text-xs">
-								<div className="font-medium">
-									{isMain ? t("chat:parallel.mainWorkspace") : workspaceName}
-								</div>
-								<div className="font-mono opacity-70 break-all">{workspacePath}</div>
-								{status && (
-									<div className="opacity-70">{t(`chat:parallel.workspaceStatus.${status}`)}</div>
-								)}
-							</div>
-						}>
-						<button
-							aria-label={isMain ? t("chat:parallel.mainWorkspace") : workspaceName}
-							onClick={() => openWorkspaceOrExisting(folder.path, workspacePath, nestedConversations)}
-							data-testid="parallel-rail-workspace"
-							data-workspace={workspaceName}
-							className={cn(itemClass(workspaceActive), "pl-1 pr-14 flex-1")}>
-							<span className="codicon codicon-repo shrink-0" />
-							<span className="truncate flex-1">
-								{isMain ? t("chat:parallel.mainWorkspace") : workspaceName}
-							</span>
-							{status && (
-								<span
-									className={cn(
-										"w-1.5 h-1.5 rounded-full shrink-0",
-										workspaceStatusColor[status] ?? "bg-vscode-descriptionForeground/50",
+					<div className="min-w-0 flex-1 overflow-hidden">
+						<StandardTooltip
+							content={
+								<div className="max-w-[320px] text-xs">
+									<div className="font-medium">
+										{isMain ? t("chat:parallel.mainWorkspace") : workspaceName}
+									</div>
+									<div className="font-mono opacity-70 break-all">{workspacePath}</div>
+									{status && (
+										<div className="opacity-70">{t(`chat:parallel.workspaceStatus.${status}`)}</div>
 									)}
-								/>
-							)}
-						</button>
-					</StandardTooltip>
+								</div>
+							}>
+							<button
+								aria-label={isMain ? t("chat:parallel.mainWorkspace") : workspaceName}
+								onClick={() => openWorkspaceOrExisting(folder.path, workspacePath, nestedConversations)}
+								data-testid="parallel-rail-workspace"
+								data-workspace={workspaceName}
+								className={cn(itemClass(workspaceActive), "w-full pl-1 group-hover:pr-14")}>
+								<span className="codicon codicon-repo shrink-0" />
+								<span className="truncate min-w-0 flex-1 whitespace-nowrap">
+									{isMain ? t("chat:parallel.mainWorkspace") : workspaceName}
+								</span>
+								{status && (
+									<span
+										className={cn(
+											"w-1.5 h-1.5 rounded-full shrink-0",
+											workspaceStatusColor[status] ?? "bg-vscode-descriptionForeground/50",
+										)}
+									/>
+								)}
+							</button>
+						</StandardTooltip>
+					</div>
 					<div className="absolute right-1 z-20 flex items-center gap-0.5 rounded bg-vscode-sideBar-background px-0.5 pointer-events-auto">
 						<RowAction
 							icon="codicon-gist-fork"
@@ -943,30 +969,8 @@ export const ParallelRail = ({
 			data-testid="parallel-rail"
 			style={{ width: railWidth }}
 			className="relative shrink-0 flex flex-col border-r border-vscode-panel-border bg-vscode-sideBar-background overflow-y-auto">
-			<div className="flex items-center gap-1 px-2 pt-2 pb-1">
-				<span className="flex-1 text-[11px] font-semibold uppercase tracking-wide text-vscode-descriptionForeground">
-					{t("chat:parallel.appTitle")}
-				</span>
-				<StandardTooltip content={t("chat:parallel.newConversation")}>
-					<button
-						aria-label={t("chat:parallel.newConversation")}
-						className="codicon codicon-add p-1 rounded hover:bg-vscode-list-hoverBackground"
-						data-testid="parallel-new-conversation"
-						onClick={() => vscode.postMessage({ type: "parallel.newConversation" })}
-					/>
-				</StandardTooltip>
-				<StandardTooltip content={t("chat:parallel.openFolder")}>
-					<button
-						aria-label={t("chat:parallel.openFolder")}
-						className="codicon codicon-new-folder p-1 rounded hover:bg-vscode-list-hoverBackground"
-						data-testid="parallel-open-folder"
-						onClick={() => vscode.postMessage({ type: "parallel.openFolder" })}
-					/>
-				</StandardTooltip>
-			</div>
-
 			<div
-				className="px-1 pt-1 pb-1 flex flex-col gap-0.5 border-b border-vscode-panel-border"
+				className="px-1 pt-2 pb-1 flex flex-col gap-0.5 border-b border-vscode-panel-border"
 				data-testid="parallel-background-commands">
 				<span className="px-2 text-[11px] font-semibold uppercase tracking-wide text-vscode-descriptionForeground">
 					{t("chat:parallel.activeCommands")}
@@ -981,25 +985,23 @@ export const ParallelRail = ({
 					activeCommands.map((cmd) => (
 						<div
 							key={`${cmd.taskId}:${cmd.executionId}`}
-							className="flex items-center gap-1 px-1 min-w-0"
+							className="flex items-start gap-1 px-1 min-w-0"
 							data-testid="parallel-active-command">
-							<StandardTooltip
-								side="right"
-								align="start"
-								sideOffset={8}
-								content={
-									<div className="max-w-[300px] text-xs">
-										<div className="break-all">{cmd.purpose || cmd.command}</div>
-										{typeof cmd.pid === "number" ? (
-											<div className="opacity-70 font-mono">pid={cmd.pid}</div>
-										) : null}
-									</div>
-								}>
-								<span className="flex-1 min-w-0 truncate font-mono text-[11px] text-vscode-foreground">
+							<div className="flex-1 min-w-0 flex flex-col">
+								<span
+									className="truncate font-mono text-[11px] leading-4 text-vscode-foreground"
+									data-testid="parallel-command-script">
 									{commandScriptName(cmd.command, cmd.cmdline)}
 									{typeof cmd.pid === "number" ? ` pid=${cmd.pid}` : ""}
 								</span>
-							</StandardTooltip>
+								{cmd.purpose ? (
+									<span
+										className="truncate text-[10px] leading-4 text-vscode-descriptionForeground"
+										data-testid="parallel-command-purpose">
+										{cmd.purpose}
+									</span>
+								) : null}
+							</div>
 							<StandardTooltip content={t("chat:parallel.killCommand")}>
 								<button
 									aria-label={t("chat:parallel.killCommand")}
@@ -1022,6 +1024,28 @@ export const ParallelRail = ({
 				)}
 			</div>
 
+			<div className="flex items-center gap-1 px-2 pt-1 pb-1" data-testid="parallel-rail-folder-actions">
+				<span className="flex-1 text-[11px] font-semibold uppercase tracking-wide text-vscode-descriptionForeground">
+					{t("chat:parallel.appTitle")}
+				</span>
+				<StandardTooltip content={t("chat:parallel.newConversation")}>
+					<button
+						aria-label={t("chat:parallel.newConversation")}
+						className="codicon codicon-add p-1 rounded hover:bg-vscode-list-hoverBackground"
+						data-testid="parallel-new-conversation"
+						onClick={() => vscode.postMessage({ type: "parallel.newConversation" })}
+					/>
+				</StandardTooltip>
+				<StandardTooltip content={t("chat:parallel.openFolder")}>
+					<button
+						aria-label={t("chat:parallel.openFolder")}
+						className="codicon codicon-new-folder p-1 rounded hover:bg-vscode-list-hoverBackground"
+						data-testid="parallel-open-folder"
+						onClick={() => vscode.postMessage({ type: "parallel.openFolder" })}
+					/>
+				</StandardTooltip>
+			</div>
+
 			<div className="px-1 pt-1 flex flex-col gap-0.5 pb-2">
 				{activeFolders.map((folder) => {
 					const folderWorkspaces = workspaces.filter((workspace) =>
@@ -1038,7 +1062,7 @@ export const ParallelRail = ({
 					const htmlAppsCollapsed = collapsedHtmlApps.has(folder.path)
 					return (
 						<div key={folder.path} className="flex flex-col gap-0.5">
-							<div className="group relative flex items-center">
+							<div className="group relative flex w-full items-center min-w-0">
 								<button
 									aria-label={t("chat:parallel.toggleFolder")}
 									aria-expanded={!folderCollapsed}
@@ -1057,23 +1081,27 @@ export const ParallelRail = ({
 										)}
 									/>
 								</button>
-								<StandardTooltip
-									content={
-										<div className="max-w-[320px] text-xs">
-											<div className="font-medium">{folder.name}</div>
-											<div className="font-mono opacity-70 break-all">{folder.path}</div>
-										</div>
-									}>
-									<button
-										aria-label={folder.name}
-										onClick={() => openNewConversation(folder.path, folder.path)}
-										data-testid="parallel-rail-folder-name"
-										data-folder-path={folder.path}
-										className={cn(itemClass(false), "pl-1 pr-14 flex-1")}>
-										<span className="codicon codicon-folder shrink-0" />
-										<span className="truncate flex-1">{folder.name}</span>
-									</button>
-								</StandardTooltip>
+								<div className="min-w-0 flex-1 overflow-hidden">
+									<StandardTooltip
+										content={
+											<div className="max-w-[320px] text-xs">
+												<div className="font-medium">{folder.name}</div>
+												<div className="font-mono opacity-70 break-all">{folder.path}</div>
+											</div>
+										}>
+										<button
+											aria-label={folder.name}
+											onClick={() => openNewConversation(folder.path, folder.path)}
+											data-testid="parallel-rail-folder-name"
+											data-folder-path={folder.path}
+											className={cn(itemClass(false), "w-full pl-1 group-hover:pr-14")}>
+											<span className="codicon codicon-folder shrink-0" />
+											<span className="truncate min-w-0 flex-1 whitespace-nowrap">
+												{folder.name}
+											</span>
+										</button>
+									</StandardTooltip>
+								</div>
 								<div className="absolute right-1 hidden group-hover:flex items-center gap-0.5 rounded bg-vscode-sideBar-background px-0.5">
 									<RowAction
 										icon="codicon-gist-new"
@@ -1136,7 +1164,7 @@ export const ParallelRail = ({
 										className="flex flex-col gap-0.5"
 										data-testid="parallel-rail-html-apps"
 										data-folder-path={folder.path}>
-										<div className="group relative flex items-center pl-3">
+										<div className="group relative flex w-full items-center min-w-0 pl-3">
 											<button
 												aria-label={t("chat:parallel.toggleHtmlApps")}
 												aria-expanded={!htmlAppsCollapsed}
@@ -1157,7 +1185,7 @@ export const ParallelRail = ({
 											</button>
 											<span
 												data-testid="parallel-rail-html-apps-name"
-												className="flex-1 truncate px-1 py-1.5 text-xs text-vscode-foreground">
+												className="min-w-0 flex-1 truncate whitespace-nowrap px-1 py-1.5 text-xs text-vscode-foreground">
 												{t("chat:parallel.htmlApps")}
 											</span>
 										</div>
@@ -1173,7 +1201,9 @@ export const ParallelRail = ({
 														vscode.postMessage({ type: "openHtmlApp", text: app.path })
 													}>
 													<span className="codicon codicon-globe shrink-0" />
-													<span className="truncate">{app.name}</span>
+													<span className="truncate min-w-0 flex-1 whitespace-nowrap">
+														{app.name}
+													</span>
 												</button>
 											))}
 									</div>
@@ -1203,12 +1233,12 @@ export const ParallelRail = ({
 					{showArchived && (
 						<>
 							{archivedFolders.map((folder) => (
-								<div key={folder.path} className="group relative flex items-center">
+								<div key={folder.path} className="group relative flex w-full items-center min-w-0">
 									<button
 										data-testid="parallel-archived-folder"
 										className={cn(itemClass(false), "pr-8 opacity-70")}>
 										<span className="codicon codicon-folder shrink-0" />
-										<span className="truncate flex-1">{folder.name}</span>
+										<span className="truncate min-w-0 flex-1 whitespace-nowrap">{folder.name}</span>
 									</button>
 									<div className="absolute right-1 hidden group-hover:flex items-center gap-0.5 rounded bg-vscode-sideBar-background px-0.5">
 										<RowAction
@@ -1227,12 +1257,12 @@ export const ParallelRail = ({
 								</div>
 							))}
 							{archivedConversations.map((conversation) => (
-								<div key={conversation.id} className="group relative flex items-center">
+								<div key={conversation.id} className="group relative flex w-full items-center min-w-0">
 									<button
 										data-testid="parallel-archived-conversation"
 										className={cn(itemClass(false), "pr-8 opacity-70")}>
 										<span className="codicon codicon-comment-discussion shrink-0" />
-										<span className="truncate flex-1">
+										<span className="truncate min-w-0 flex-1 whitespace-nowrap">
 											{conversation.title || t("chat:parallel.newChat")}
 										</span>
 									</button>
