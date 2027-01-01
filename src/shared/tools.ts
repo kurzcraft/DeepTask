@@ -61,6 +61,7 @@ export const toolParamNames = [
 	"mode",
 	"message",
 	"cwd",
+	"purpose", // kilocode_change: execute_command left-rail / wait-vs-background
 	"follow_up",
 	"task",
 	"size",
@@ -134,7 +135,7 @@ export type NativeToolArgs = {
 	access_mcp_resource: { server_name: string; uri: string }
 	read_file: { files: FileEntry[] }
 	attempt_completion: { result: string }
-	execute_command: { command: string; cwd?: string }
+	execute_command: { command: string; cwd?: string; purpose?: string }
 	apply_diff: { path: string; diff: string }
 	search_and_replace: { path: string; operations: Array<{ search: string; replace: string }> }
 	search_replace: { file_path: string; old_string: string; new_string: string }
@@ -203,7 +204,13 @@ export type NativeToolArgs = {
 	}
 	workspace_status: Record<string, never>
 	workspace_create: { name?: string; task_description?: string }
-	workspace_merge: { name: string; delete_after?: boolean; switch_to?: string; undo?: boolean; paths?: string[] | null }
+	workspace_merge: {
+		name: string
+		delete_after?: boolean
+		switch_to?: string
+		undo?: boolean
+		paths?: string[] | null
+	}
 	// kilocode_change end
 	// Add more tools as they are migrated to native protocol
 }

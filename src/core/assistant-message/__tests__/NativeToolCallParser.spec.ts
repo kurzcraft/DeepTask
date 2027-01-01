@@ -194,6 +194,30 @@ describe("NativeToolCallParser", () => {
 				}
 			})
 		})
+
+		describe("execute_command tool", () => {
+			it("preserves command, cwd, and purpose", () => {
+				const result = NativeToolCallParser.parseToolCall({
+					id: "toolu_execute_command",
+					name: "execute_command",
+					arguments: JSON.stringify({
+						command: "bash EXTRA/bash/run_build.sh",
+						cwd: "/tmp/workspace",
+						purpose: "Run the prepared build script",
+					}),
+				})
+
+				expect(result).not.toBeNull()
+				expect(result?.type).toBe("tool_use")
+				if (result?.type === "tool_use") {
+					expect(result.nativeArgs).toEqual({
+						command: "bash EXTRA/bash/run_build.sh",
+						cwd: "/tmp/workspace",
+						purpose: "Run the prepared build script",
+					})
+				}
+			})
+		})
 	})
 
 	describe("processStreamingChunk", () => {
@@ -227,6 +251,28 @@ describe("NativeToolCallParser", () => {
 				])
 			})
 		})
+
+		describe("execute_command tool", () => {
+			it("preserves purpose during streaming", () => {
+				const id = "toolu_streaming_execute"
+				NativeToolCallParser.startStreamingToolCall(id, "execute_command")
+
+				const result = NativeToolCallParser.processStreamingChunk(
+					id,
+					JSON.stringify({
+						command: "ls",
+						purpose: "List files",
+					}),
+				)
+
+				expect(result).not.toBeNull()
+				expect(result?.nativeArgs).toEqual({
+					command: "ls",
+					cwd: undefined,
+					purpose: "List files",
+				})
+			})
+		})
 	})
 
 	describe("finalizeStreamingToolCall", () => {
@@ -258,6 +304,32 @@ describe("NativeToolCallParser", () => {
 					}
 					expect(nativeArgs.files[0].path).toBe("finalized.ts")
 					expect(nativeArgs.files[0].lineRanges).toEqual([{ start: 500, end: 600 }])
+				}
+			})
+		})
+
+		describe("execute_command tool", () => {
+			it("preserves purpose on finalize", () => {
+				const id = "toolu_finalize_execute"
+				NativeToolCallParser.startStreamingToolCall(id, "execute_command")
+				NativeToolCallParser.processStreamingChunk(
+					id,
+					JSON.stringify({
+						command: "ls",
+						purpose: "List files",
+					}),
+				)
+
+				const result = NativeToolCallParser.finalizeStreamingToolCall(id)
+
+				expect(result).not.toBeNull()
+				expect(result?.type).toBe("tool_use")
+				if (result?.type === "tool_use") {
+					expect(result.nativeArgs).toEqual({
+						command: "ls",
+						cwd: undefined,
+						purpose: "List files",
+					})
 				}
 			})
 		})

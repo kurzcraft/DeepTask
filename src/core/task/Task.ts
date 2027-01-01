@@ -4130,7 +4130,19 @@ ${protocolHint}
 		// continueTaskFromUserMessage() concurrently on the new Task. The previous
 		// race persisted user_feedback -> resume_task -> api_req_started and left a
 		// blocking resume ask alive after the continuation loop had started.
-		const isInjectedContinuation = pendingContinuation !== undefined
+		//
+		// Explicit cancel/pause also parks the last already-persisted user turn.
+		// Re-injecting that text auto-answers resume_task, paints a duplicate
+		// user_feedback row, and restarts inference — the chat never actually pauses.
+		const lastUserFeedback = [...this.clineMessages]
+			.reverse()
+			.find((message) => message.type === "say" && message.say === "user_feedback")
+		const continuationMatchesLastUser =
+			pendingContinuation !== undefined &&
+			pendingContinuation.options?.kind !== "edited_resend" &&
+			lastUserFeedback !== undefined &&
+			lastUserFeedback.text === pendingContinuation.text
+		const isInjectedContinuation = pendingContinuation !== undefined && !continuationMatchesLastUser
 		const isEditedResend = pendingContinuation?.options?.kind === "edited_resend"
 		const resumeResponse = isInjectedContinuation
 			? {
@@ -4451,6 +4463,13 @@ ${protocolHint}
 	 * This immediately aborts the underlying stream rather than waiting for the next chunk.
 	 */
 	public cancelCurrentRequest(): void {
+		// kilocode_change start: mark user cancel BEFORE aborting HTTP.
+		// Pause/cancel used to abort the controller first; the stream catch
+		// then saw AbortError with this.abort still false and retried as
+		// streaming_failed, so the model kept reasoning after Pause.
+		this.abort = true
+		this.abortReason = this.abortReason ?? "user_cancelled"
+		// kilocode_change end
 		if (this.currentRequestAbortController) {
 			console.log(`[Task#${this.taskId}.${this.instanceId}] Aborting current HTTP request`)
 			this.currentRequestAbortController.abort()

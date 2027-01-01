@@ -196,24 +196,28 @@ const ModesView = ({ hideHeader = false }: { hideHeader?: boolean }) => {
 	useEffect(() => {
 		customModePromptsRef.current = customModePrompts
 	}, [customModePrompts])
+	const findModeBySlug = useCallback(
+		(searchSlug: string, modes: readonly ModeConfig[] | undefined): ModeConfig | undefined => {
+			return findCustomModeBySlug(searchSlug, modes)
+		},
+		[],
+	)
 	// Draft-aware value: while a draft exists for this slug+field it is the sole
 	// display source; the backend value only seeds fields never edited here.
 	const modeTextFieldValue = useCallback(
 		(slug: string, field: ModeTextField) => {
-			const customMode = customModesRef.current
-				? findModeBySlug(slug, customModesRef.current)
-				: undefined
+			const customMode = customModesRef.current ? findModeBySlug(slug, customModesRef.current) : undefined
 			const prompt = customModePromptsRef.current?.[slug] as PromptComponent | undefined
 			const backendValue =
 				field === "roleDefinition"
-					? customMode?.roleDefinition ?? prompt?.roleDefinition ?? getRoleDefinition(slug as Mode)
+					? (customMode?.roleDefinition ?? prompt?.roleDefinition ?? getRoleDefinition(slug as Mode))
 					: field === "description"
-						? customMode?.description ?? prompt?.description ?? getDescription(slug as Mode)
-						: customMode?.whenToUse ?? prompt?.whenToUse ?? getWhenToUse(slug as Mode)
+						? (customMode?.description ?? prompt?.description ?? getDescription(slug as Mode))
+						: (customMode?.whenToUse ?? prompt?.whenToUse ?? getWhenToUse(slug as Mode))
 			const draft = modeDrafts[slug]?.[field]
 			return draft !== undefined ? draft : (backendValue ?? "")
 		},
-		[modeDrafts],
+		[modeDrafts, findModeBySlug],
 	)
 	// Direct update functions
 	const updateAgentPrompt = useCallback(
@@ -286,17 +290,11 @@ const ModesView = ({ hideHeader = false }: { hideHeader?: boolean }) => {
 				}
 			})
 		},
-		[scheduleModeDraftPush],
+		[scheduleModeDraftPush, findModeBySlug],
 	)
 	// kilocode_change end
 
 	// Helper function to find a mode by slug
-	const findModeBySlug = useCallback(
-		(searchSlug: string, modes: readonly ModeConfig[] | undefined): ModeConfig | undefined => {
-			return findCustomModeBySlug(searchSlug, modes)
-		},
-		[],
-	)
 
 	const switchMode = useCallback((slug: string) => {
 		vscode.postMessage({
@@ -1114,16 +1112,16 @@ const ModesView = ({ hideHeader = false }: { hideHeader?: boolean }) => {
 					<div className="text-sm text-vscode-descriptionForeground mb-2">
 						{t("prompts:roleDefinition.description")}
 					</div>
-			<NativeTextarea
-				value={modeTextFieldValue(visualMode, "roleDefinition")}
-				onChange={(e) => {
-					modeTextFieldChange(visualMode, "roleDefinition")(e.target.value)
-				}}
-				onBlur={() => flushModeDraftPush(visualMode)}
-				className="w-full font-mono text-xs resize-y"
-				rows={5}
-				data-testid={`${getCurrentMode()?.slug || "code"}-prompt-textarea`}
-			/>
+					<NativeTextarea
+						value={modeTextFieldValue(visualMode, "roleDefinition")}
+						onChange={(e) => {
+							modeTextFieldChange(visualMode, "roleDefinition")(e.target.value)
+						}}
+						onBlur={() => flushModeDraftPush(visualMode)}
+						className="w-full font-mono text-xs resize-y"
+						rows={5}
+						data-testid={`${getCurrentMode()?.slug || "code"}-prompt-textarea`}
+					/>
 				</div>
 
 				{/* Description section */}
@@ -1150,16 +1148,16 @@ const ModesView = ({ hideHeader = false }: { hideHeader?: boolean }) => {
 					<div className="text-sm text-vscode-descriptionForeground mb-2">
 						{t("prompts:description.description")}
 					</div>
-			<NativeInput
-				type="text"
-				value={modeTextFieldValue(visualMode, "description")}
-				onChange={(e) => {
-					modeTextFieldChange(visualMode, "description")(e.target.value)
-				}}
-				onBlur={() => flushModeDraftPush(visualMode)}
-				className="w-full"
-				data-testid={`${getCurrentMode()?.slug || "code"}-description-textfield`}
-			/>
+					<NativeInput
+						type="text"
+						value={modeTextFieldValue(visualMode, "description")}
+						onChange={(e) => {
+							modeTextFieldChange(visualMode, "description")(e.target.value)
+						}}
+						onBlur={() => flushModeDraftPush(visualMode)}
+						className="w-full"
+						data-testid={`${getCurrentMode()?.slug || "code"}-description-textfield`}
+					/>
 				</div>
 
 				{/* When to Use section */}
@@ -1186,16 +1184,16 @@ const ModesView = ({ hideHeader = false }: { hideHeader?: boolean }) => {
 					<div className="text-sm text-vscode-descriptionForeground mb-2">
 						{t("prompts:whenToUse.description")}
 					</div>
-			<NativeTextarea
-				value={modeTextFieldValue(visualMode, "whenToUse")}
-				onChange={(e) => {
-					modeTextFieldChange(visualMode, "whenToUse")(e.target.value)
-				}}
-				onBlur={() => flushModeDraftPush(visualMode)}
-				className="w-full font-mono text-xs resize-y"
-				rows={4}
-				data-testid={`${getCurrentMode()?.slug || "code"}-when-to-use-textarea`}
-			/>
+					<NativeTextarea
+						value={modeTextFieldValue(visualMode, "whenToUse")}
+						onChange={(e) => {
+							modeTextFieldChange(visualMode, "whenToUse")(e.target.value)
+						}}
+						onBlur={() => flushModeDraftPush(visualMode)}
+						className="w-full font-mono text-xs resize-y"
+						rows={4}
+						data-testid={`${getCurrentMode()?.slug || "code"}-when-to-use-textarea`}
+					/>
 				</div>
 
 				{/* Mode settings */}
@@ -1313,35 +1311,35 @@ const ModesView = ({ hideHeader = false }: { hideHeader?: boolean }) => {
 							modeName: getCurrentMode()?.name || "Code",
 						})}
 					</div>
-				<NativeTextarea
-					value={(() => {
-						const customMode = findModeBySlug(visualMode, customModes)
-						const prompt = customModePrompts?.[visualMode] as PromptComponent
-						return (
-							customMode?.customInstructions ??
-							prompt?.customInstructions ??
-							getCustomInstructions(visualMode, customModes)
-						)
-					})()}
-					onChange={(e) => {
-						const value = e.target.value
-						const customMode = findModeBySlug(visualMode, customModes)
-						if (customMode) {
-							// For custom modes, update the JSON file
-							updateCustomMode(visualMode, {
-								...customMode,
-								// Preserve empty string; only treat null/undefined as unset
-								customInstructions: value ?? undefined,
-								source: customMode.source || "global",
-							})
-						} else {
-							// For built-in modes, update the prompts
-							const existingPrompt = customModePrompts?.[visualMode] as PromptComponent
-							updateAgentPrompt(visualMode, {
-								...existingPrompt,
-								customInstructions: value.trim() || undefined,
-							})
-						}
+					<NativeTextarea
+						value={(() => {
+							const customMode = findModeBySlug(visualMode, customModes)
+							const prompt = customModePrompts?.[visualMode] as PromptComponent
+							return (
+								customMode?.customInstructions ??
+								prompt?.customInstructions ??
+								getCustomInstructions(visualMode, customModes)
+							)
+						})()}
+						onChange={(e) => {
+							const value = e.target.value
+							const customMode = findModeBySlug(visualMode, customModes)
+							if (customMode) {
+								// For custom modes, update the JSON file
+								updateCustomMode(visualMode, {
+									...customMode,
+									// Preserve empty string; only treat null/undefined as unset
+									customInstructions: value ?? undefined,
+									source: customMode.source || "global",
+								})
+							} else {
+								// For built-in modes, update the prompts
+								const existingPrompt = customModePrompts?.[visualMode] as PromptComponent
+								updateAgentPrompt(visualMode, {
+									...existingPrompt,
+									customInstructions: value.trim() || undefined,
+								})
+							}
 						}}
 						rows={10}
 						className="w-full"
@@ -1500,20 +1498,20 @@ const ModesView = ({ hideHeader = false }: { hideHeader?: boolean }) => {
 								aria-label="Learn more about global custom instructions"></VSCodeLink>
 						</Trans>
 					</div>
-				<NativeTextarea
-					value={customInstructions || ""}
-					onChange={(e) => {
-						const value = e.target.value
-						setCustomInstructions(value ?? undefined)
-						vscode.postMessage({
-							type: "customInstructions",
-							text: value ?? undefined,
-						})
-					}}
-					rows={4}
-					className="w-full resize-y"
-					data-testid="global-custom-instructions-textarea"
-				/>
+					<NativeTextarea
+						value={customInstructions || ""}
+						onChange={(e) => {
+							const value = e.target.value
+							setCustomInstructions(value ?? undefined)
+							vscode.postMessage({
+								type: "customInstructions",
+								text: value ?? undefined,
+							})
+						}}
+						rows={4}
+						className="w-full resize-y"
+						data-testid="global-custom-instructions-textarea"
+					/>
 					<div className="text-xs text-vscode-descriptionForeground mt-1.5">
 						<Trans
 							i18nKey="prompts:globalCustomInstructions.loadFromFile"

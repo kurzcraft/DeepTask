@@ -12,14 +12,13 @@ const execFileAsync = promisify(execFile)
 const CAPTURE_TIMEOUT_MS = 120_000
 
 export type CaptureOutcome =
-	| { status: "ok"; image: string; comment?: string }
+	| { status: "ok"; image: string }
 	| { status: "cancelled" }
 	| { status: "unavailable" }
 	| { status: "failed"; error: string }
 
 export interface CaptureScreenshotDeps {
 	execFile: typeof execFileAsync
-	showInputBox: typeof vscode.window.showInputBox
 	showWarningMessage: typeof vscode.window.showWarningMessage
 	withProgress: typeof vscode.window.withProgress
 	platform: NodeJS.Platform
@@ -127,7 +126,6 @@ async function runCapture(
 function defaultDeps(): CaptureScreenshotDeps {
 	return {
 		execFile: execFileAsync,
-		showInputBox: vscode.window.showInputBox.bind(vscode.window),
 		showWarningMessage: vscode.window.showWarningMessage.bind(vscode.window),
 		withProgress: vscode.window.withProgress.bind(vscode.window),
 		platform: process.platform,
@@ -170,16 +168,12 @@ export async function captureScreenshotWithComment(
 	try {
 		const buffer = await deps.readFile(outFile)
 		const image = encodeImageBuffer(Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer), ".png")
-		const comment = await deps.showInputBox({
-			title: t("common:screenshot.commentTitle"),
-			prompt: t("common:screenshot.commentPrompt"),
-			placeHolder: t("common:screenshot.commentPlaceholder"),
-			ignoreFocusOut: true,
-		})
+		// Return the image before any comment UI. A native showInputBox here
+		// blocked selectedImages, so a comment box without focus made the
+		// screenshot look like it vanished.
 		return {
 			status: "ok",
 			image,
-			comment: comment?.trim() ? comment.trim() : undefined,
 		}
 	} catch (error) {
 		await deps.showWarningMessage(t("common:screenshot.failed"))
@@ -187,4 +181,17 @@ export async function captureScreenshotWithComment(
 	} finally {
 		await deps.unlink(outFile).catch(() => undefined)
 	}
+}
+
+export async function promptScreenshotComment(
+	showInputBox: typeof vscode.window.showInputBox = vscode.window.showInputBox.bind(vscode.window),
+): Promise<string | undefined> {
+	const comment = await showInputBox({
+		title: t("common:screenshot.commentTitle"),
+		prompt: t("common:screenshot.commentPrompt"),
+		placeHolder: t("common:screenshot.commentPlaceholder"),
+		ignoreFocusOut: true,
+	})
+	const trimmed = comment?.trim()
+	return trimmed ? trimmed : undefined
 }

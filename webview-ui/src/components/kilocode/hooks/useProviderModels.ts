@@ -376,7 +376,7 @@ export const useProviderModels = (apiConfiguration?: ProviderSettings) => {
 						values: {
 							baseUrl: apiConfiguration.openAiBaseUrl,
 							apiKey: apiConfiguration.openAiApiKey,
-							openAiHeaders: apiConfiguration.openAiHeaders ?? {},
+							openAiHeaders: JSON.parse(openAiHeadersKey),
 						},
 					})
 				}

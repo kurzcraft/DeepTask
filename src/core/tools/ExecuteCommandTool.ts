@@ -29,6 +29,7 @@ import {
 import { getCommandInputError, getCommandSyntaxError } from "./helpers/commandPreflight"
 import { getShell } from "../../utils/shell"
 import { parseDetachedPid } from "./parseDetachedPid"
+import { stripShellControlCodes } from "../kilocode/agent-manager/ShellOutput"
 // kilocode_change end
 
 const COMMAND_OUTPUT_PERSISTENCE_TIMEOUT_MS = 2_000 // kilocode_change
@@ -38,7 +39,7 @@ class ShellIntegrationError extends Error {}
 interface ExecuteCommandParams {
 	command: string
 	cwd?: string
-	purpose?: string | null
+	purpose?: string
 }
 
 export class ExecuteCommandTool extends BaseTool<"execute_command"> {
@@ -47,8 +48,8 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 	parseLegacy(params: Partial<Record<string, string>>): ExecuteCommandParams {
 		return {
 			command: params.command || "",
-			cwd: params.cwd,
-			purpose: params.purpose,
+			...(params.cwd !== undefined ? { cwd: params.cwd } : {}),
+			...(params.purpose !== undefined ? { purpose: params.purpose } : {}),
 		}
 	}
 
@@ -302,22 +303,15 @@ function looksLikePossibleBackgroundPrefix(command: string): boolean {
 	return /^(?:setsid|nohup)(?:\s|$)/.test(trimmed)
 }
 
-async function commandImpliesBackgroundWithoutPurpose(
-	command: string,
-	workingDir: string,
-): Promise<boolean> {
+async function commandImpliesBackgroundWithoutPurpose(command: string, workingDir: string): Promise<boolean> {
 	if (looksLikeBackgroundIntent(command)) {
 		return true
 	}
-	const scriptMatch = command.match(
-		/(?:^|[;&|]\s*)(?:bash|sh|dash|zsh|ksh)\s+((?:\.\/)?\S+\.sh)\b/,
-	)
+	const scriptMatch = command.match(/(?:^|[;&|]\s*)(?:bash|sh|dash|zsh|ksh)\s+((?:\.\/)?\S+\.sh)\b/)
 	if (!scriptMatch?.[1]) {
 		return false
 	}
-	const scriptPath = path.isAbsolute(scriptMatch[1])
-		? scriptMatch[1]
-		: path.resolve(workingDir, scriptMatch[1])
+	const scriptPath = path.isAbsolute(scriptMatch[1]) ? scriptMatch[1] : path.resolve(workingDir, scriptMatch[1])
 	try {
 		const body = await fs.readFile(scriptPath, "utf8")
 		return looksLikeBackgroundIntent(body.slice(0, 32_768))
@@ -558,9 +552,7 @@ export async function executeCommandInTerminal(
 			// text posts exited and drops the rail before the child is tracked.
 			const pidOnlyCompletedOutput = Boolean(
 				output &&
-					output
-						.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "")
-						.replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, "")
+					stripShellControlCodes(output)
 						.split(/\r?\n/)
 						.every(
 							(line) =>

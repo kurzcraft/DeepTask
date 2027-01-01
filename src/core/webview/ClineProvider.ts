@@ -4351,7 +4351,7 @@ export class ClineProvider
 				await getKilocodeDefaultModel(apiConfiguration.kilocodeToken, apiConfiguration.kilocodeOrganizationId)
 			).defaultModel,
 			currentTaskItem: this.pendingNewConversation
-				? null
+				? undefined
 				: (taskHistory || []).find(
 						(item: HistoryItem) =>
 							item.id === (this.getFocusedChatTask()?.taskId ?? this.focusedSessionId()),

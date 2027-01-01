@@ -395,6 +395,7 @@ export class NativeToolCallParser {
 					nativeArgs = {
 						command: partialArgs.command,
 						cwd: partialArgs.cwd,
+						purpose: partialArgs.purpose, // kilocode_change
 					}
 				}
 				break
@@ -719,6 +720,7 @@ export class NativeToolCallParser {
 						nativeArgs = {
 							command: args.command,
 							cwd: args.cwd,
+							purpose: args.purpose, // kilocode_change
 						} as NativeArgsFor<TName>
 					}
 					break

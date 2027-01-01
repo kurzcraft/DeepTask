@@ -2180,10 +2180,11 @@ describe("Cline", () => {
 				// Call cancelCurrentRequest
 				task.cancelCurrentRequest()
 
-				// Verify abort was called on the controller
+				// Pause/cancel must mark user_cancelled before aborting HTTP,
+				// otherwise the stream catch retries as streaming_failed.
+				expect(task.abort).toBe(true)
+				expect(task.abortReason).toBe("user_cancelled")
 				expect(abortSpy).toHaveBeenCalled()
-
-				// Verify the controller was cleared
 				expect(task.currentRequestAbortController).toBeUndefined()
 
 				// Verify logging
@@ -2303,11 +2304,11 @@ describe("Cline", () => {
 					context: mockExtensionContext, // kilocode_change
 				})
 
-				// Ensure no controller exists
 				task.currentRequestAbortController = undefined
 
-				// Should not throw when called with no controller
 				expect(() => task.cancelCurrentRequest()).not.toThrow()
+				expect(task.abort).toBe(true)
+				expect(task.abortReason).toBe("user_cancelled")
 			})
 
 			it("should be called during dispose", () => {
@@ -3850,32 +3851,7 @@ describe("Queued message processing after condense", () => {
 		expect(task.todoList).toEqual([])
 	})
 
-	it("does not duplicate an already painted user_feedback on pause restoration", async () => {
-		const provider = createProvider()
-		const task = new Task({
-			provider,
-			apiConfiguration: apiConfig,
-			task: "initial task",
-			startTask: false,
-			context: provider.context,
-		})
-		;(task as any).clineMessages = [
-			{ type: "say", say: "user_feedback", text: "pause with this", ts: 9, partial: false },
-		]
-		;(task as any).apiConversationHistory = [
-			{ role: "user", content: [{ type: "text", text: "original task" }], ts: 1 },
-		]
-		vi.spyOn(task as any, "getSavedClineMessages").mockResolvedValue((task as any).clineMessages)
-		vi.spyOn(task as any, "getSavedApiConversationHistory").mockResolvedValue((task as any).apiConversationHistory)
-		const saySpy = vi.spyOn(task as any, "say").mockResolvedValue(undefined)
-		vi.spyOn(task as any, "initiateTaskLoop").mockResolvedValue(undefined)
-
-		await task.resumeTaskFromHistory({ text: "pause with this", images: [] })
-
-		expect(saySpy).not.toHaveBeenCalledWith("user_feedback", "pause with this", [])
-	})
-
-	it("does not resend the previous user prompt on pause continuation", async () => {
+	it("does not auto-continue a parked last user turn on pause restoration", async () => {
 		const provider = createProvider()
 		const task = new Task({
 			provider,
@@ -3894,15 +3870,19 @@ describe("Queued message processing after condense", () => {
 		]
 		vi.spyOn(task as any, "getSavedClineMessages").mockResolvedValue((task as any).clineMessages)
 		vi.spyOn(task as any, "getSavedApiConversationHistory").mockResolvedValue((task as any).apiConversationHistory)
-		vi.spyOn(task as any, "say").mockResolvedValue(undefined)
+		vi.spyOn(task as any, "overwriteClineMessages").mockResolvedValue(undefined)
+		vi.spyOn(provider, "postStateToWebview").mockResolvedValue(undefined)
+		const askSpy = vi.spyOn(task as any, "ask").mockReturnValue(new Promise(() => {}))
+		const saySpy = vi.spyOn(task as any, "say").mockResolvedValue(undefined)
 		const initiateSpy = vi.spyOn(task as any, "initiateTaskLoop").mockResolvedValue(undefined)
 
-		await task.resumeTaskFromHistory({ text: "pause with this", images: [] })
+		void task.resumeTaskFromHistory({ text: "pause with this", images: [] })
+		await vi.waitFor(() => {
+			expect(askSpy).toHaveBeenCalled()
+		})
 
-		const continuationBlocks = initiateSpy.mock.calls[0]?.[0] as Array<{ type?: string; text?: string }>
-		const continuationContent = continuationBlocks.map((block) => block.text ?? "").join("\n")
-		expect(continuationContent).toContain("<latest_human_message>\npause with this\n</latest_human_message>")
-		expect(continuationContent).not.toContain("original task")
+		expect(saySpy).not.toHaveBeenCalledWith("user_feedback", "pause with this", [])
+		expect(initiateSpy).not.toHaveBeenCalled()
 	})
 
 	it("preserves edited resend semantics in an atomically injected restoration", async () => {

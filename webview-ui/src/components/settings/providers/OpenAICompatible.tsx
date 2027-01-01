@@ -142,7 +142,7 @@ export const OpenAICompatible = ({
 				values: {
 					baseUrl: openAiBaseUrl,
 					apiKey: openAiApiKey,
-					openAiHeaders: openAiHeaders || {},
+					openAiHeaders: JSON.parse(openAiHeadersKey),
 				},
 			})
 		}, 250)

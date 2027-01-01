@@ -82,7 +82,7 @@ function sanitizeOutput(raw: string): string {
 }
 
 export const CommandExecutionBlock = memo(
-	({ text, isRunning = false, isLast = false, exitCode, terminalStatus }: CommandExecutionBlockProps) => {
+	({ text, isRunning = false, isLast: _isLast = false, exitCode, terminalStatus }: CommandExecutionBlockProps) => {
 		const { t } = useTranslation("agentManager")
 		const { command, output: rawOutput } = useMemo(() => parseCommandAndOutput(text), [text])
 		const [isExpanded, setIsExpanded] = useState(true)
@@ -114,7 +114,7 @@ export const CommandExecutionBlock = memo(
 			}
 			// Pending: waiting for approval/execution
 			return "pending"
-		}, [isCompleted, isRunning, hasOutputMarker, isLast, hasOutput, terminalStatus, resolvedExitCode])
+		}, [isCompleted, isRunning, hasOutputMarker, hasOutput, terminalStatus, resolvedExitCode])
 
 		const isError = status === "error"
 

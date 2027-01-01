@@ -567,5 +567,20 @@
 		"deleteWorkspace": "Delete workspace",
 		"deleteWorkspaceConfirm": "Delete workspace {{name}}? Conversations move back to main.",
 		"archived": "Archived"
+	},
+	"screenshotAnnotate": {
+		"tools": {
+			"select": "Select, move, and resize",
+			"pen": "Pen",
+			"rect": "Rectangle",
+			"ellipse": "Ellipse",
+			"arrow": "Arrow",
+			"text": "Text box"
+		},
+		"undo": "Undo",
+		"cancel": "Cancel",
+		"textPlaceholder": "Enter annotation text",
+		"promptPlaceholder": "Enter a prompt (optional)",
+		"addToChat": "Add to chat"
 	}
 }

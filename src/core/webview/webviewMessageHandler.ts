@@ -2055,16 +2055,17 @@ export const webviewMessageHandler = async (
 			if (capture.status !== "ok") {
 				break
 			}
-			await provider.postMessageToWebview({
-				type: "selectedImages",
-				images: [capture.image],
-			})
-			if (capture.comment) {
-				await provider.postMessageToWebview({
-					type: "insertTextToChatArea",
-					text: capture.comment,
-				})
+			// Open the overlay editor instead of a native InputBox. The
+			// annotated image is ingested only after the user confirms.
+			try {
+				await vscode.commands.executeCommand(getCommand("focusPanel"))
+			} catch (error) {
+				console.error("Failed to focus panel after screenshot", error)
 			}
+			await provider.postMessageToWebview({
+				type: "openScreenshotAnnotate",
+				image: capture.image,
+			})
 			break
 		}
 		case "exportCurrentTask":

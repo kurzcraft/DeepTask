@@ -141,6 +141,7 @@ export interface ExtensionMessage {
 		| "action"
 		| "state"
 		| "selectedImages"
+		| "openScreenshotAnnotate" // kilocode_change: screenshot overlay annotation editor
 		| "theme"
 		| "workspaceUpdated"
 		| "invoke"
@@ -311,6 +312,7 @@ export interface ExtensionMessage {
 	invoke?: "newChat" | "sendMessage" | "primaryButtonClick" | "secondaryButtonClick" | "setChatBoxMessage"
 	state?: ExtensionState
 	images?: string[]
+	image?: string // kilocode_change: screenshot overlay payload
 	filePaths?: string[]
 	openedTabs?: Array<{
 		label: string

@@ -11,7 +11,7 @@ import {
 	HelpCircle,
 	Network,
 	FolderGit2,
-	Infinity,
+	Infinity as InfinityIcon,
 } from "lucide-react"
 import type { GlobalSettings } from "@roo-code/types"
 
@@ -124,7 +124,7 @@ export const autoApproveSettingsConfig: Record<AutoApproveSetting, AutoApproveCo
 		key: "forceContinueEnabled",
 		labelKey: "settings:autoApprove.forceContinue.label",
 		descriptionKey: "settings:autoApprove.forceContinue.description",
-		icon: Infinity,
+		icon: InfinityIcon,
 		testId: "force-continue-toggle",
 	},
 	// kilocode_change end

@@ -162,6 +162,15 @@ export abstract class BaseTerminalProcess extends EventEmitter<RooTerminalProces
 	abstract getUnretrievedOutput(): string
 
 	/**
+	 * Returns the full accumulated command output, including bytes already
+	 * retrieved. Used to detect a late `pid=` line after an empty first
+	 * `completed` event.
+	 */
+	public getFullOutput(): string {
+		return this.fullOutput
+	}
+
+	/**
 	 * Clears the internal output buffer when all content has been retrieved.
 	 *
 	 * This prevents unbounded memory growth when processing large

@@ -2,8 +2,8 @@ import type { ParallelConversation, ParallelSession } from "@roo-code/types"
 
 export function resolveParallelSelectTarget(
 	id: string,
-	conversations: ParallelConversation[],
-	sessions: ParallelSession[],
+	_conversations: ParallelConversation[],
+	_sessions: ParallelSession[],
 ): { kind: "session" | "conversation" | "other"; targetId: string } {
 	if (id.startsWith("cv:")) {
 		// Live subagents use the same main chat as the parent conversation.

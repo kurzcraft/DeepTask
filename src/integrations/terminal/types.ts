@@ -40,6 +40,7 @@ export interface RooTerminalProcess extends EventEmitter<RooTerminalProcessEvent
 	abort: () => void
 	hasUnretrievedOutput: () => boolean
 	getUnretrievedOutput: () => string
+	getFullOutput: () => string
 	trimRetrievedOutput: () => void
 }
 

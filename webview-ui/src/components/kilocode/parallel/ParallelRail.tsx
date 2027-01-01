@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useCallback, useMemo, useRef, useState } from "react"
 import type {
 	ActiveCommandExecution,
 	ParallelConversation,
@@ -54,6 +54,50 @@ const itemClass = (active: boolean) =>
 			? "bg-vscode-list-activeSelectionBackground text-vscode-list-activeSelectionForeground"
 			: "hover:bg-vscode-list-hoverBackground text-vscode-foreground",
 	)
+
+/** Keep a workspace-relative script path; never collapse to basename. */
+export function relativeScriptPath(path: string): string {
+	const normalized = path.replace(/\\/g, "/").replace(/^['"]|['"]$/g, "")
+	if (!normalized) {
+		return normalized
+	}
+	if (!normalized.startsWith("/")) {
+		return normalized
+	}
+	const markers = ["/EXTRA/", "/webview-ui/"]
+	for (const marker of markers) {
+		const idx = normalized.indexOf(marker)
+		if (idx >= 0) {
+			return normalized.slice(idx + 1)
+		}
+	}
+	const srcIdx = normalized.indexOf("/src/")
+	if (srcIdx >= 0 && !normalized.includes("/node_modules/")) {
+		return normalized.slice(srcIdx + 1)
+	}
+	const homeMatch = normalized.match(/^\/home\/[^/]+\/(.*)$/)
+	if (homeMatch?.[1]) {
+		return `~/${homeMatch[1]}`
+	}
+	return normalized.split("/").filter(Boolean).slice(-3).join("/") || normalized
+}
+
+/** List label: full relative script path in command/cmdline, not purpose or executionId. */
+export function commandScriptName(command: string, cmdline?: string): string {
+	const source = (cmdline || command || "").trim()
+	if (!source) {
+		return "command"
+	}
+	const tokens = source.split(/\s+/)
+	for (let i = tokens.length - 1; i >= 0; i--) {
+		const tok = tokens[i].replace(/^['"]|['"]$/g, "")
+		if (tok && /\.(sh|py|js|mjs|cjs|ts|bash)$/i.test(tok)) {
+			return relativeScriptPath(tok)
+		}
+	}
+	const last = (tokens[tokens.length - 1] ?? "").replace(/^['"]|['"]$/g, "")
+	return relativeScriptPath(last) || source.slice(0, 80)
+}
 
 const normalizePath = (value: string | undefined) => (value ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
 
@@ -120,7 +164,7 @@ const sessionWorkspacePath = (
 	return undefined
 }
 
-const parentFolderForSession = (
+const _parentFolderForSession = (
 	session: ParallelSession,
 	folders: ParallelFolder[],
 	workspaces: ParallelWorkspace[] = [],
@@ -237,22 +281,22 @@ export const ParallelRail = ({
 	const railWidthRef = useRef(railWidth)
 	railWidthRef.current = railWidth
 
-	const sessionMatchesConversation = (
-		session: { sessionId?: string; taskId?: string },
-		conversation: ParallelConversation,
-	) =>
-		session.sessionId === conversation.sessionId ||
-		session.taskId === conversation.sessionId ||
-		session.sessionId === conversation.id ||
-		session.taskId === conversation.id
+	const sessionMatchesConversation = useCallback(
+		(session: { sessionId?: string; taskId?: string }, conversation: ParallelConversation) =>
+			session.sessionId === conversation.sessionId ||
+			session.taskId === conversation.sessionId ||
+			session.sessionId === conversation.id ||
+			session.taskId === conversation.id,
+		[],
+	)
 
-	const isLegacyRootSession = (
-		session: { sessionId?: string; taskId?: string; parentTaskId?: string },
-		conversation: ParallelConversation,
-	) =>
-		session.parentTaskId === conversation.id &&
-		session.taskId === session.sessionId &&
-		!sessionMatchesConversation(session, conversation)
+	const isLegacyRootSession = useCallback(
+		(session: { sessionId?: string; taskId?: string; parentTaskId?: string }, conversation: ParallelConversation) =>
+			session.parentTaskId === conversation.id &&
+			session.taskId === session.sessionId &&
+			!sessionMatchesConversation(session, conversation),
+		[sessionMatchesConversation],
+	)
 
 	const runningConversationIds = useMemo(() => {
 		const ids = new Set<string>()
@@ -276,7 +320,7 @@ export const ParallelRail = ({
 			}
 		}
 		return ids
-	}, [conversations, sessions])
+	}, [conversations, sessions, isLegacyRootSession, sessionMatchesConversation])
 	const cancelledConversationIds = useMemo(() => {
 		const ids = new Set<string>()
 		for (const conversation of conversations) {
@@ -289,7 +333,7 @@ export const ParallelRail = ({
 			}
 		}
 		return ids
-	}, [conversations, sessions])
+	}, [conversations, sessions, sessionMatchesConversation])
 	const waitingConversationIds = useMemo(() => {
 		const ids = new Set<string>()
 		for (const conversation of conversations) {
@@ -305,7 +349,7 @@ export const ParallelRail = ({
 			}
 		}
 		return ids
-	}, [conversations, sessions])
+	}, [conversations, sessions, isLegacyRootSession, sessionMatchesConversation])
 	const executingConversationIds = useMemo(() => {
 		const ids = new Set(runningConversationIds)
 		for (const id of waitingConversationIds) {
@@ -391,7 +435,7 @@ export const ParallelRail = ({
 			}
 			return next
 		})
-	}, [conversations, runningConversationKey])
+	}, [conversations, runningConversationKey, executingConversationIds, waitingConversationIds])
 
 	// kilocode_change start: auto-reveal the focused conversation
 	// Opening a task from history focuses its conversation, but the startup
@@ -473,7 +517,7 @@ export const ParallelRail = ({
 			}
 			return next
 		})
-	}, [activeConversationId, conversations, runningConversationKey])
+	}, [activeConversationId, conversations, runningConversationKey, runningConversationIds])
 
 	useEffect(() => {
 		const onMove = (event: MouseEvent) => {
@@ -591,7 +635,11 @@ export const ParallelRail = ({
 					data-session-id={session.sessionId}
 					data-running={session.status === "running" ? "true" : "false"}
 					data-cancelled={cancelled ? "true" : "false"}
-					className={cn(itemClass(selectedId === session.sessionId), nestedClass, "pr-14")}>
+					className={cn(
+						itemClass(selectedId === session.sessionId),
+						nestedClass,
+						running || cancelled ? "pr-14" : "group-hover:pr-14",
+					)}>
 					{running ? (
 						<RunningRadialSpinner testId="parallel-session-running" />
 					) : (
@@ -685,7 +733,11 @@ export const ParallelRail = ({
 								data-waiting={waitingConversationIds.has(conversation.id) ? "true" : "false"}
 								data-cancelled={cancelled ? "true" : "false"}
 								data-unread={unreadConversationIds.has(conversation.id) ? "true" : "false"}
-								className={cn(itemClass(conversationActive), nestedClass, "pr-14")}>
+								className={cn(
+									itemClass(conversationActive),
+									nestedClass,
+									cancelled ? "pr-14" : "group-hover:pr-14",
+								)}>
 								{waitingConversationIds.has(conversation.id) ? (
 									<WaitingRadialSpinner />
 								) : executingConversationIds.has(conversation.id) ? (
@@ -931,11 +983,23 @@ export const ParallelRail = ({
 							key={`${cmd.taskId}:${cmd.executionId}`}
 							className="flex items-center gap-1 px-1 min-w-0"
 							data-testid="parallel-active-command">
-							<span
-								className="flex-1 min-w-0 truncate font-mono text-[11px] text-vscode-foreground"
-								title={cmd.command}>
-								{cmd.command || cmd.executionId}
-							</span>
+							<StandardTooltip
+								side="right"
+								align="start"
+								sideOffset={8}
+								content={
+									<div className="max-w-[300px] text-xs">
+										<div className="break-all">{cmd.purpose || cmd.command}</div>
+										{typeof cmd.pid === "number" ? (
+											<div className="opacity-70 font-mono">pid={cmd.pid}</div>
+										) : null}
+									</div>
+								}>
+								<span className="flex-1 min-w-0 truncate font-mono text-[11px] text-vscode-foreground">
+									{commandScriptName(cmd.command, cmd.cmdline)}
+									{typeof cmd.pid === "number" ? ` pid=${cmd.pid}` : ""}
+								</span>
+							</StandardTooltip>
 							<StandardTooltip content={t("chat:parallel.killCommand")}>
 								<button
 									aria-label={t("chat:parallel.killCommand")}

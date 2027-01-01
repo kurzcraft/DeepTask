@@ -46,7 +46,6 @@ const PopoverRoot: React.FC<
 				return !!trigger && (trigger === node || trigger.contains(node))
 			},
 		}),
-		// eslint-disable-next-line react-hooks/exhaustive-deps
 		[isControlled, onOpenChange],
 	)
 
@@ -68,23 +67,24 @@ const PopoverRoot: React.FC<
 
 const Popover = PopoverRoot
 
-const PopoverTrigger = React.forwardRef<React.ElementRef<typeof PopoverPrimitive.Trigger>, React.ComponentPropsWithoutRef<typeof PopoverPrimitive.Trigger>>(
-	({ ...props }, ref) => {
-		const controller = React.useContext(PopoverControllerContext)
-		const setRefs = React.useCallback(
-			(node: HTMLButtonElement | null) => {
-				controller?.registerTrigger(node)
-				if (typeof ref === "function") {
-					ref(node)
-				} else if (ref) {
-					;(ref as React.MutableRefObject<HTMLButtonElement | null>).current = node
-				}
-			},
-			[controller, ref],
-		)
-		return <PopoverPrimitive.Trigger ref={setRefs} {...props} />
-	},
-)
+const PopoverTrigger = React.forwardRef<
+	React.ElementRef<typeof PopoverPrimitive.Trigger>,
+	React.ComponentPropsWithoutRef<typeof PopoverPrimitive.Trigger>
+>(({ ...props }, ref) => {
+	const controller = React.useContext(PopoverControllerContext)
+	const setRefs = React.useCallback(
+		(node: HTMLButtonElement | null) => {
+			controller?.registerTrigger(node)
+			if (typeof ref === "function") {
+				ref(node)
+			} else if (ref) {
+				;(ref as React.MutableRefObject<HTMLButtonElement | null>).current = node
+			}
+		},
+		[controller, ref],
+	)
+	return <PopoverPrimitive.Trigger ref={setRefs} {...props} />
+})
 PopoverTrigger.displayName = PopoverPrimitive.Trigger.displayName
 
 const PopoverAnchor = PopoverPrimitive.Anchor
@@ -92,83 +92,97 @@ const PopoverAnchor = PopoverPrimitive.Anchor
 const PopoverContent = React.forwardRef<
 	React.ElementRef<typeof PopoverPrimitive.Content>,
 	React.ComponentPropsWithoutRef<typeof PopoverPrimitive.Content> & Pick<PortalProps, "container">
->(({ className, align = "center", sideOffset = 4, container, onPointerDownOutside, onFocusOutside, onInteractOutside, ...props }, ref) => {
-	const controller = React.useContext(PopoverControllerContext)
-	const contentRef = React.useRef<HTMLDivElement | null>(null)
-
-	const setRefs = React.useCallback(
-		(node: HTMLDivElement | null) => {
-			contentRef.current = node
-			if (typeof ref === "function") {
-				ref(node)
-			} else if (ref) {
-				;(ref as React.MutableRefObject<HTMLDivElement | null>).current = node
-			}
+>(
+	(
+		{
+			className,
+			align = "center",
+			sideOffset = 4,
+			container,
+			onPointerDownOutside,
+			onFocusOutside,
+			onInteractOutside,
+			...props
 		},
-		[ref],
-	)
+		ref,
+	) => {
+		const controller = React.useContext(PopoverControllerContext)
+		const contentRef = React.useRef<HTMLDivElement | null>(null)
 
-	React.useEffect(() => {
-		if (!controller) return
-		const doc = contentRef.current?.ownerDocument ?? document
-		const onPointerDown = (event: PointerEvent) => {
-			const target = event.target
-			const node = target instanceof Node ? target : null
-			if (!node) return
-			// Inside the content (including the popper positioning wrapper).
-			let cursor: Node | null = node
-			while (cursor) {
-				if (cursor === contentRef.current) return
-				if (cursor instanceof HTMLElement && cursor.hasAttribute("data-radix-popper-content-wrapper")) {
-					return
+		const setRefs = React.useCallback(
+			(node: HTMLDivElement | null) => {
+				contentRef.current = node
+				if (typeof ref === "function") {
+					ref(node)
+				} else if (ref) {
+					;(ref as React.MutableRefObject<HTMLDivElement | null>).current = node
 				}
-				cursor = cursor.parentNode
-			}
-			// Clicks on the trigger itself keep Radix's built-in toggle behavior.
-			if (controller.isTriggerNode(node)) return
-			controller.close()
-		}
-		doc.addEventListener("pointerdown", onPointerDown, true)
-		return () => {
-			doc.removeEventListener("pointerdown", onPointerDown, true)
-		}
-	}, [controller])
+			},
+			[ref],
+		)
 
-	return (
-		<PopoverPrimitive.Portal container={container}>
-			<PopoverPrimitive.Content
-				ref={setRefs}
-				align={align}
-				sideOffset={sideOffset}
-				className={cn(
-					"z-50 w-72 rounded-xs p-4 shadow-xs outline-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2",
-					"bg-popover",
-					"border border-vscode-focusBorder",
-					"text-popover-foreground",
-					className,
-				)}
-				// Radix dismissableLayer channels are fully disabled: streaming
-				// re-renders fire synthetic focus/interact events that either
-				// wrongly dismiss the popover or, once gated, wrongly block real
-				// clicks. Outside-close is handled natively by the document
-				// pointerdown listener above (right-corner design).
-				onPointerDownOutside={(event) => {
-					onPointerDownOutside?.(event)
-					event.preventDefault()
-				}}
-				onFocusOutside={(event) => {
-					onFocusOutside?.(event)
-					event.preventDefault()
-				}}
-				onInteractOutside={(event) => {
-					onInteractOutside?.(event)
-					event.preventDefault()
-				}}
-				{...props}
-			/>
-		</PopoverPrimitive.Portal>
-	)
-})
+		React.useEffect(() => {
+			if (!controller) return
+			const doc = contentRef.current?.ownerDocument ?? document
+			const onPointerDown = (event: PointerEvent) => {
+				const target = event.target
+				const node = target instanceof Node ? target : null
+				if (!node) return
+				// Inside the content (including the popper positioning wrapper).
+				let cursor: Node | null = node
+				while (cursor) {
+					if (cursor === contentRef.current) return
+					if (cursor instanceof HTMLElement && cursor.hasAttribute("data-radix-popper-content-wrapper")) {
+						return
+					}
+					cursor = cursor.parentNode
+				}
+				// Clicks on the trigger itself keep Radix's built-in toggle behavior.
+				if (controller.isTriggerNode(node)) return
+				controller.close()
+			}
+			doc.addEventListener("pointerdown", onPointerDown, true)
+			return () => {
+				doc.removeEventListener("pointerdown", onPointerDown, true)
+			}
+		}, [controller])
+
+		return (
+			<PopoverPrimitive.Portal container={container}>
+				<PopoverPrimitive.Content
+					ref={setRefs}
+					align={align}
+					sideOffset={sideOffset}
+					className={cn(
+						"z-50 w-72 rounded-xs p-4 shadow-xs outline-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2",
+						"bg-popover",
+						"border border-vscode-focusBorder",
+						"text-popover-foreground",
+						className,
+					)}
+					// Radix dismissableLayer channels are fully disabled: streaming
+					// re-renders fire synthetic focus/interact events that either
+					// wrongly dismiss the popover or, once gated, wrongly block real
+					// clicks. Outside-close is handled natively by the document
+					// pointerdown listener above (right-corner design).
+					onPointerDownOutside={(event) => {
+						onPointerDownOutside?.(event)
+						event.preventDefault()
+					}}
+					onFocusOutside={(event) => {
+						onFocusOutside?.(event)
+						event.preventDefault()
+					}}
+					onInteractOutside={(event) => {
+						onInteractOutside?.(event)
+						event.preventDefault()
+					}}
+					{...props}
+				/>
+			</PopoverPrimitive.Portal>
+		)
+	},
+)
 PopoverContent.displayName = PopoverPrimitive.Content.displayName
 // kilocode_change end
 

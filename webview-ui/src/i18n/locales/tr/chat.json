@@ -513,5 +513,20 @@
 		"updated": "Yapılacaklar listesi güncellendi",
 		"completed": "Tamamlandı",
 		"started": "Başladı"
+	},
+	"screenshotAnnotate": {
+		"tools": {
+			"select": "Select, move, and resize",
+			"pen": "Pen",
+			"rect": "Rectangle",
+			"ellipse": "Ellipse",
+			"arrow": "Arrow",
+			"text": "Text box"
+		},
+		"undo": "Undo",
+		"cancel": "Cancel",
+		"textPlaceholder": "Enter annotation text",
+		"promptPlaceholder": "Enter a prompt (optional)",
+		"addToChat": "Add to chat"
 	}
 }

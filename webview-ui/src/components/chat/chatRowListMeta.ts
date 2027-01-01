@@ -9,7 +9,7 @@ export type ChatRowListMeta = {
 	nextBrowserActionResultByActionTs: Map<number, ClineMessage>
 }
 
-function isBrowserOrCheckpointMessage(message: ClineMessage | undefined): boolean {
+function _isBrowserOrCheckpointMessage(message: ClineMessage | undefined): boolean {
 	return (
 		message?.say === "checkpoint_saved" ||
 		message?.say === "browser_action" ||
@@ -17,7 +17,7 @@ function isBrowserOrCheckpointMessage(message: ClineMessage | undefined): boolea
 	)
 }
 
-function findCommonPrefixLength(current: readonly ClineMessage[], previous: readonly ClineMessage[]): number {
+function _findCommonPrefixLength(current: readonly ClineMessage[], previous: readonly ClineMessage[]): number {
 	const limit = Math.min(current.length, previous.length)
 	let index = 0
 	while (index < limit && current[index] === previous[index]) {

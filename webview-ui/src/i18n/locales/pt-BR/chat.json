@@ -512,5 +512,20 @@
 		"updated": "A lista de tarefas foi atualizada",
 		"completed": "Concluído",
 		"started": "Iniciado"
+	},
+	"screenshotAnnotate": {
+		"tools": {
+			"select": "Select, move, and resize",
+			"pen": "Pen",
+			"rect": "Rectangle",
+			"ellipse": "Ellipse",
+			"arrow": "Arrow",
+			"text": "Text box"
+		},
+		"undo": "Undo",
+		"cancel": "Cancel",
+		"textPlaceholder": "Enter annotation text",
+		"promptPlaceholder": "Enter a prompt (optional)",
+		"addToChat": "Add to chat"
 	}
 }

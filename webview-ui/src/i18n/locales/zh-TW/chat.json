@@ -561,5 +561,20 @@
 		"deleteWorkspace": "刪除工作區",
 		"deleteWorkspaceConfirm": "刪除工作區 {{name}}？其中的對話會移回 main。",
 		"archived": "已歸檔"
+	},
+	"screenshotAnnotate": {
+		"tools": {
+			"select": "選擇並移動縮放",
+			"pen": "畫筆",
+			"rect": "矩形",
+			"ellipse": "橢圓",
+			"arrow": "箭頭",
+			"text": "文字框"
+		},
+		"undo": "復原",
+		"cancel": "取消",
+		"textPlaceholder": "輸入註解文字",
+		"promptPlaceholder": "輸入提示詞（可選）",
+		"addToChat": "新增到對話"
 	}
 }

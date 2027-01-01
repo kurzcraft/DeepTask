@@ -27,7 +27,7 @@ import { SuggestionItem } from "@roo-code/types"
 import { combineApiRequests } from "@roo/combineApiRequests"
 import { foldCommandsForDisplay } from "@roo/combineCommandSequences"
 import { getApiMetricsIncremental, type TokenUsageIncrementalCache } from "@roo/getApiMetrics"
-import { filterVisibleMessages, filterVisibleMessagesIncremental } from "./visibleMessages"
+import { filterVisibleMessagesIncremental } from "./visibleMessages"
 import { getAllModes } from "@roo/modes"
 import { ProfileValidator } from "@roo/ProfileValidator"
 import { getPreferredTodos } from "@roo/todo"
@@ -57,6 +57,7 @@ import BrowserSessionStatusRow from "./BrowserSessionStatusRow"
 import ChatRow from "./ChatRow"
 import { buildChatRowListMeta, buildPreviousTodosByTs } from "./chatRowListMeta"
 import { ChatTextArea } from "./ChatTextArea"
+import { ScreenshotAnnotateOverlay } from "./ScreenshotAnnotateOverlay" // kilocode_change
 // import TaskHeader from "./TaskHeader"// kilocode_change
 import KiloTaskHeader from "../kilocode/KiloTaskHeader" // kilocode_change
 import AutoApproveMenu from "./AutoApproveMenu"
@@ -147,7 +148,7 @@ function apiReqStartedHasError(message: ClineMessage | undefined): boolean {
 	}
 }
 
-function shouldUnlockApiConfig(clineAsk: string | undefined, messages: ClineMessage[]): boolean {
+function _shouldUnlockApiConfig(clineAsk: string | undefined, messages: ClineMessage[]): boolean {
 	if (clineAsk === "api_req_failed") {
 		return true
 	}
@@ -209,7 +210,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		transcriptWindowStartIndex,
 		transcriptHasPreviousPage,
 		transcriptHasNextPage,
-		transcriptTaskInstance,
 		userMessageRail, // kilocode_change: full-history light index
 		transcriptLength, // kilocode_change: stored length for rail placement
 		taskMessage, // kilocode_change: leading prompt, independent of the page window
@@ -426,6 +426,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	>(undefined)
 	const [isCondensing, setIsCondensing] = useState<boolean>(false)
 	const [showAnnouncementModal, setShowAnnouncementModal] = useState(false)
+	const [screenshotAnnotateImage, setScreenshotAnnotateImage] = useState<string | null>(null) // kilocode_change
 	const everVisibleMessagesTsRef = useRef<LRUCache<number, boolean>>(
 		new LRUCache({
 			max: 100,
@@ -454,46 +455,51 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	const lastMessageTsForOwnerRef = useRef<number | undefined>(undefined)
 	const transcriptOwnerTaskIdRef = useRef<string | undefined>(undefined)
 	currentTaskItemIdRef.current = currentTaskItem?.id
-	const focusedTaskTargetId = () =>
-		currentTaskItemIdRef.current ?? conversationIdRef.current ?? parallelActiveConversationId
-	const applyCommandExecutionStatus = (event: CommandExecutionStatus) => {
-		const { executionId, status } = event
-		if (status === "started") {
-			if (settledCommandExecutionIdsRef.current.has(executionId)) {
+	const focusedTaskTargetId = useCallback(
+		() => currentTaskItemIdRef.current ?? conversationIdRef.current ?? parallelActiveConversationId,
+		[parallelActiveConversationId],
+	)
+	const applyCommandExecutionStatus = useCallback(
+		(event: CommandExecutionStatus) => {
+			const { executionId, status } = event
+			if (status === "started") {
+				if (settledCommandExecutionIdsRef.current.has(executionId)) {
+					return
+				}
+				commandExitBarrierRef.current = false
+				activeCommandExecutionIdsRef.current.add(executionId)
+				setActiveCommandCount(activeCommandExecutionIdsRef.current.size)
+				setSendingDisabled(false)
+				const latest = messagesRef.current
+				const lastCommandAsk = findLast(latest, (message) => message.ask === "command")
+				if (lastCommandAsk && !hasApiStartedAfterLastCommandAsk(latest)) {
+					setClineAsk("command")
+					setEnableButtons(true)
+					setPrimaryButtonText(t("chat:proceedWhileRunning.title"))
+					setSecondaryButtonText(undefined)
+				}
 				return
 			}
-			commandExitBarrierRef.current = false
-			activeCommandExecutionIdsRef.current.add(executionId)
-			setActiveCommandCount(activeCommandExecutionIdsRef.current.size)
-			setSendingDisabled(false)
-			const latest = messagesRef.current
-			const lastCommandAsk = findLast(latest, (message) => message.ask === "command")
-			if (lastCommandAsk && !hasApiStartedAfterLastCommandAsk(latest)) {
-				setClineAsk("command")
-				setEnableButtons(true)
-				setPrimaryButtonText(t("chat:proceedWhileRunning.title"))
-				setSecondaryButtonText(undefined)
-			}
-			return
-		}
-		if (status === "output") {
-			if (commandExitBarrierRef.current || settledCommandExecutionIdsRef.current.has(executionId)) {
+			if (status === "output") {
+				if (commandExitBarrierRef.current || settledCommandExecutionIdsRef.current.has(executionId)) {
+					return
+				}
+				activeCommandExecutionIdsRef.current.add(executionId)
+				setActiveCommandCount(activeCommandExecutionIdsRef.current.size)
+				setSendingDisabled(false)
 				return
 			}
-			activeCommandExecutionIdsRef.current.add(executionId)
-			setActiveCommandCount(activeCommandExecutionIdsRef.current.size)
-			setSendingDisabled(false)
-			return
-		}
-		commandExitBarrierRef.current = true
-		settledCommandExecutionIdsRef.current.add(executionId)
-		activeCommandExecutionIdsRef.current.clear()
-		setActiveCommandCount(0)
-		setClineAsk(undefined)
-		setEnableButtons(false)
-		setPrimaryButtonText(undefined)
-		setSecondaryButtonText(undefined)
-	}
+			commandExitBarrierRef.current = true
+			settledCommandExecutionIdsRef.current.add(executionId)
+			activeCommandExecutionIdsRef.current.clear()
+			setActiveCommandCount(0)
+			setClineAsk(undefined)
+			setEnableButtons(false)
+			setPrimaryButtonText(undefined)
+			setSecondaryButtonText(undefined)
+		},
+		[t],
+	)
 	const stashCommandExecutionStatus = (event: CommandExecutionStatus) => {
 		const pending = pendingLiveCommandEventsRef.current
 		// Match by executionId only. Host exit/fallback/timeout can omit taskId
@@ -513,7 +519,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			pending.splice(0, pending.length - 32)
 		}
 	}
-	const drainPendingLiveCommandsForFocusedTask = () => {
+	const drainPendingLiveCommandsForFocusedTask = useCallback(() => {
 		const focusedId = currentTaskItemIdRef.current
 		if (!focusedId) {
 			return
@@ -530,7 +536,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		if (messagesRef.current.length > 0) {
 			pendingLiveCommandEventsRef.current = pending.filter((event) => event.taskId !== focusedId)
 		}
-	}
+	}, [applyCommandExecutionStatus])
 	// kilocode_change end
 	const currentAskTsRef = useRef<number | undefined>(undefined) // kilocode_change
 	const [currentFollowUpTs, setCurrentFollowUpTs] = useState<number | null>(null)
@@ -732,7 +738,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		// currentTaskItem.id is part of the switch key: an identity-changing
 		// empty snapshot can keep task.ts undefined, so ts alone would skip drain.
 		drainPendingLiveCommandsForFocusedTask()
-	}, [task?.ts, currentTaskItem?.id])
+	}, [task?.ts, currentTaskItem?.id, drainPendingLiveCommandsForFocusedTask])
 	// kilocode_change end
 
 	useDeepCompareEffect(() => {
@@ -1211,7 +1217,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				drainPendingLiveCommandsForFocusedTask()
 			}
 		}
-	}, [messages.length])
+	}, [messages.length, drainPendingLiveCommandsForFocusedTask])
 
 	useEffect(() => {
 		// Reset UI states only when task changes
@@ -1584,6 +1590,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		activeCommandCount,
 		isActivelyRunning,
 		didClickCancel,
+		t,
 	])
 
 	const markFollowUpAsAnswered = useCallback(() => {
@@ -1889,8 +1896,8 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			sendingDisabled,
 			isStreaming,
 			primaryButtonText,
-			taskMessage,
 			isActivelyRunning,
+			focusedTaskTargetId,
 		],
 	)
 
@@ -2132,6 +2139,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			armDeadLetterWatchdog,
 			primaryButtonText,
 			t,
+			focusedTaskTargetId,
 		], // kilocode_change: add lastMessage?.text + dead-letter watchdog + live-shell proceed
 	)
 
@@ -2224,6 +2232,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			activeCommandCount,
 			didClickCancel,
 			armDeadLetterWatchdog,
+			focusedTaskTargetId,
 		],
 	)
 
@@ -2246,7 +2255,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		// swallowed (host fully dead), the fallback row must stay rendered so
 		// the user can keep retrying or recover another way.
 		armDeadLetterWatchdog(true)
-	}, [armDeadLetterWatchdog])
+	}, [armDeadLetterWatchdog, focusedTaskTargetId])
 	// kilocode_change end
 
 	const { info: model } = useSelectedModel(apiConfiguration)
@@ -2279,6 +2288,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						setSelectedImages((prevImages: string[]) =>
 							appendImages(prevImages, message.images, MAX_IMAGES_PER_MESSAGE),
 						)
+					}
+					break
+				case "openScreenshotAnnotate": // kilocode_change
+					if (message.image) {
+						setScreenshotAnnotateImage(message.image)
 					}
 					break
 				case "invoke":
@@ -2431,18 +2445,17 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		[
 			currentTaskItem?.id, // kilocode_change: keep cross-conversation event guards current.
 			parallelActiveConversationId,
-			task?.ts,
 			isCondensing,
 			isHidden,
 			sendingDisabled,
 			enableButtons,
+			applyCommandExecutionStatus,
 			handleChatReset,
 			handleSendMessage,
 			handleSetChatBoxMessage,
 			handlePrimaryButtonClick,
 			handleSecondaryButtonClick,
 			setCheckpointWarning,
-			t,
 			playSound,
 		],
 	)
@@ -2962,15 +2975,18 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		[handleSendMessage, setInputValue, clineAsk, markFollowUpAsAnswered],
 	)
 
-	const handleBatchFileResponse = useCallback((response: { [key: string]: boolean }) => {
-		// Handle batch file response, e.g., for file uploads
-		vscode.postMessage({
-			type: "askResponse",
-			askResponse: "objectResponse",
-			text: JSON.stringify(response),
-			targetSessionId: focusedTaskTargetId(),
-		})
-	}, [])
+	const handleBatchFileResponse = useCallback(
+		(response: { [key: string]: boolean }) => {
+			// Handle batch file response, e.g., for file uploads
+			vscode.postMessage({
+				type: "askResponse",
+				askResponse: "objectResponse",
+				text: JSON.stringify(response),
+				targetSessionId: focusedTaskTargetId(),
+			})
+		},
+		[focusedTaskTargetId],
+	)
 
 	const itemContent = useCallback(
 		(index: number, messageOrGroup: ClineMessage) => {
@@ -3810,6 +3826,22 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				open={showReviewScopeSelector}
 				onOpenChange={setShowReviewScopeSelector}
 				scopeInfo={reviewScopeInfo}
+			/>
+			{/* kilocode_change: screenshot overlay annotation editor */}
+			<ScreenshotAnnotateOverlay
+				image={screenshotAnnotateImage}
+				onClose={() => setScreenshotAnnotateImage(null)}
+				onAddToChat={({ image, prompt }) => {
+					setSelectedImages((prevImages: string[]) =>
+						appendImages(prevImages, [image], MAX_IMAGES_PER_MESSAGE),
+					)
+					if (prompt) {
+						const next = inputValueRef.current ? `${inputValueRef.current}\n${prompt}` : prompt
+						inputValueRef.current = next
+						setInputValue(next)
+					}
+					setScreenshotAnnotateImage(null)
+				}}
 			/>
 		</div>
 	)

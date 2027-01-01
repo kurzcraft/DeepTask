@@ -335,6 +335,33 @@ describe("ParallelRail", () => {
 		expect(vscode.postMessage).toHaveBeenCalledWith({ type: "parallelSession.resume", text: "sa-paused" })
 	})
 
+	test("reserves title padding only when hover or cancelled buttons occupy the row", () => {
+		const idle = render(
+			<ParallelRail
+				sessions={[]}
+				workspaces={[]}
+				folders={[makeFolder()]}
+				conversations={[makeConversation({ title: "idle chat that should fill the row" })]}
+				onSelect={onSelect}
+			/>,
+		)
+		const idleRow = screen.getByTestId("parallel-rail-conversation")
+		expect(idleRow.className.split(/\s+/)).toContain("group-hover:pr-14")
+		expect(idleRow.className.split(/\s+/)).not.toContain("pr-14")
+		idle.unmount()
+
+		render(
+			<ParallelRail
+				sessions={[makeSession({ sessionId: "sa-paused", taskId: "sa-paused", status: "cancelled" })]}
+				workspaces={[]}
+				folders={[makeFolder()]}
+				conversations={[makeConversation({ id: "cv-paused", sessionId: "sa-paused", title: "paused child" })]}
+				onSelect={onSelect}
+			/>,
+		)
+		expect(screen.getByTestId("parallel-rail-conversation").className.split(/\s+/)).toContain("pr-14")
+	})
+
 	test("shows a running icon when the live session matches conversation.id without sessionId", () => {
 		render(
 			<ParallelRail
@@ -1136,12 +1163,26 @@ describe("ParallelRail", () => {
 				workspaces={[]}
 				folders={[makeFolder()]}
 				conversations={[]}
-				activeCommands={[{ taskId: "task-bg", executionId: "exec-1", command: "sleep 30" }]}
+				activeCommands={[
+					{
+						taskId: "task-bg",
+						executionId: "exec-1",
+						command: "bash EXTRA/bash/keep_sleep.sh",
+						cmdline: "bash EXTRA/bash/keep_sleep.sh",
+						purpose: "Keep sleep on the rail",
+						pid: 4242,
+					},
+				]}
 				onSelect={onSelect}
 			/>,
 		)
 
-		expect(screen.getByTestId("parallel-active-command")).toHaveTextContent("sleep 30")
+		const row = screen.getByTestId("parallel-active-command")
+		expect(row).toHaveTextContent("EXTRA/bash/keep_sleep.sh")
+		expect(row).toHaveTextContent("pid=4242")
+		expect(row).not.toHaveTextContent("Keep sleep on the rail")
+		expect(row).not.toHaveTextContent("exec-1")
+		expect(row.querySelector("[title]")).toBeNull()
 		fireEvent.click(screen.getByTestId("parallel-kill-command"))
 		expect(vscode.postMessage).toHaveBeenCalledWith({
 			type: "terminalOperation",
@@ -1149,6 +1190,34 @@ describe("ParallelRail", () => {
 			taskId: "task-bg",
 			executionId: "exec-1",
 		})
+	})
+
+	test("shows home-skill scripts as ~ relative paths with pid", () => {
+		render(
+			<ParallelRail
+				sessions={[]}
+				workspaces={[]}
+				folders={[makeFolder()]}
+				conversations={[]}
+				activeCommands={[
+					{
+						taskId: "task-wake",
+						executionId: "exec-wake",
+						command: "python3 /home/kurz/.deeptask/skills/deeptask-self-wake/scripts/self_wake.py start",
+						cmdline: "python3 /home/kurz/.deeptask/skills/deeptask-self-wake/scripts/self_wake.py start",
+						purpose: "入轨开窗发送钩子",
+						pid: 3039825,
+					},
+				]}
+				onSelect={onSelect}
+			/>,
+		)
+
+		const row = screen.getByTestId("parallel-active-command")
+		expect(row).toHaveTextContent("~/.deeptask/skills/deeptask-self-wake/scripts/self_wake.py")
+		expect(row).toHaveTextContent("pid=3039825")
+		expect(row).not.toHaveTextContent("入轨开窗发送钩子")
+		expect(row.textContent).not.toBe("self_wake.py pid=3039825")
 	})
 
 	test("keeps the background command heading visible when none are running", () => {

@@ -50,6 +50,8 @@ export const commandExecutionStatusSchema = z.discriminatedUnion("status", [
 		// blocks inference. The folder rail lists only these rows.
 		taskId: z.string().optional(),
 		command: z.string().optional(),
+		// kilocode_change: required JSON purpose for background commands on the rail.
+		purpose: z.string().optional(),
 	}),
 ])
 
@@ -60,4 +62,8 @@ export type ActiveCommandExecution = {
 	taskId: string
 	executionId: string
 	command: string
+	pid?: number
+	cmdline?: string
+	// kilocode_change: JSON purpose shown as the rail description bubble.
+	purpose?: string
 }

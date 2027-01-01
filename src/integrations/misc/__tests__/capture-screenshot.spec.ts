@@ -7,6 +7,7 @@ import {
 	darwinCaptureCommand,
 	encodeImageBuffer,
 	linuxCaptureCandidates,
+	promptScreenshotComment,
 	windowsCaptureCommand,
 	type CaptureScreenshotDeps,
 } from "../capture-screenshot"
@@ -29,7 +30,6 @@ vi.mock("../../../i18n", () => ({
 function createDeps(overrides: Partial<CaptureScreenshotDeps> = {}): CaptureScreenshotDeps {
 	return {
 		execFile: vi.fn(),
-		showInputBox: vi.fn().mockResolvedValue(undefined),
 		showWarningMessage: vi.fn(),
 		withProgress: vi.fn(async (_opts, task) => task({ report() {} } as never)),
 		platform: "linux",
@@ -66,12 +66,11 @@ describe("captureScreenshotWithComment", () => {
 		vi.clearAllMocks()
 	})
 
-	it("attaches the captured image and optional comment", async () => {
+	it("returns the captured image before any comment UI", async () => {
 		const deps = createDeps({
 			execFile: vi.fn().mockResolvedValue({ stdout: "", stderr: "" }),
 			stat: vi.fn().mockResolvedValue({ isFile: () => true, size: 12 }),
 			readFile: vi.fn().mockResolvedValue(Buffer.from("png-bytes")),
-			showInputBox: vi.fn().mockResolvedValue("  focus the red button  "),
 		})
 
 		const result = await captureScreenshotWithComment(deps)
@@ -79,7 +78,6 @@ describe("captureScreenshotWithComment", () => {
 		expect(result).toEqual({
 			status: "ok",
 			image: encodeImageBuffer(Buffer.from("png-bytes")),
-			comment: "focus the red button",
 		})
 		expect(deps.execFile).toHaveBeenCalledWith(
 			"gnome-screenshot",
@@ -87,30 +85,13 @@ describe("captureScreenshotWithComment", () => {
 			expect.objectContaining({ timeout: expect.any(Number) }),
 		)
 		expect(deps.unlink).toHaveBeenCalledWith("/tmp/deeptask-screenshot-123.png")
+		expect(vscode.window.showInputBox).not.toHaveBeenCalled()
 		expect(vscode.window.showWarningMessage).not.toHaveBeenCalled()
-	})
-
-	it("keeps the screenshot when the comment is skipped", async () => {
-		const deps = createDeps({
-			execFile: vi.fn().mockResolvedValue({ stdout: "", stderr: "" }),
-			stat: vi.fn().mockResolvedValue({ isFile: () => true, size: 4 }),
-			readFile: vi.fn().mockResolvedValue(Buffer.from("img")),
-			showInputBox: vi.fn().mockResolvedValue("   "),
-		})
-
-		await expect(captureScreenshotWithComment(deps)).resolves.toEqual({
-			status: "ok",
-			image: encodeImageBuffer(Buffer.from("img")),
-			comment: undefined,
-		})
 	})
 
 	it("falls back to import when gnome-screenshot is missing", async () => {
 		const missing = Object.assign(new Error("missing"), { code: "ENOENT" })
-		const execFile = vi
-			.fn()
-			.mockRejectedValueOnce(missing)
-			.mockResolvedValueOnce({ stdout: "", stderr: "" })
+		const execFile = vi.fn().mockRejectedValueOnce(missing).mockResolvedValueOnce({ stdout: "", stderr: "" })
 		const deps = createDeps({
 			execFile,
 			stat: vi.fn().mockResolvedValue({ isFile: () => true, size: 8 }),
@@ -133,7 +114,7 @@ describe("captureScreenshotWithComment", () => {
 
 		await expect(captureScreenshotWithComment(deps)).resolves.toEqual({ status: "cancelled" })
 		expect(deps.showWarningMessage).not.toHaveBeenCalled()
-		expect(deps.showInputBox).not.toHaveBeenCalled()
+		expect(vscode.window.showInputBox).not.toHaveBeenCalled()
 	})
 
 	it("reports unavailable when no screenshot tool exists", async () => {
@@ -162,5 +143,31 @@ describe("captureScreenshotWithComment", () => {
 			["-i", "-t", "png", "/tmp/deeptask-screenshot-123.png"],
 			expect.any(Object),
 		)
+	})
+})
+
+describe("promptScreenshotComment", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+	})
+
+	it("returns a trimmed comment", async () => {
+		vi.mocked(vscode.window.showInputBox).mockResolvedValue("  focus the red button  ")
+
+		await expect(promptScreenshotComment()).resolves.toBe("focus the red button")
+		expect(vscode.window.showInputBox).toHaveBeenCalledWith(
+			expect.objectContaining({
+				ignoreFocusOut: true,
+				title: "common:screenshot.commentTitle",
+			}),
+		)
+	})
+
+	it("drops blank or cancelled comments", async () => {
+		vi.mocked(vscode.window.showInputBox).mockResolvedValueOnce("   ")
+		await expect(promptScreenshotComment()).resolves.toBeUndefined()
+
+		vi.mocked(vscode.window.showInputBox).mockResolvedValueOnce(undefined)
+		await expect(promptScreenshotComment()).resolves.toBeUndefined()
 	})
 })

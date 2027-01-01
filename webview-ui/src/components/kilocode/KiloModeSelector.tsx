@@ -143,7 +143,7 @@ export const KiloModeSelector = ({
 		)
 
 		return opts
-	}, [organizationModes, otherModes, modeShortcutText, t])
+	}, [organizationModes, otherModes, modeShortcutText, t, currentMode])
 
 	return (
 		<SelectDropdown

@@ -1,4 +1,5 @@
 import fs from "fs"
+import { stripShellControlCodes } from "../kilocode/agent-manager/ShellOutput"
 
 /**
  * Parse a live child pid from fork-and-exit command output.
@@ -108,10 +109,7 @@ export function parseDetachedPid(
 	if (!text) {
 		return undefined
 	}
-	const stripped = text
-		.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "")
-		.replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, "")
-		.replace(/\u001b./g, "")
+	const stripped = stripShellControlCodes(text)
 	// Negative lookbehind: killed_old_pid= has '_' before pid=, so it is skipped.
 	// `(?=\s*$)` rejects `pid=<n> ppid=...` process-table lines from ordinary
 	// diagnostic commands that reprint an already-tracked daemon.

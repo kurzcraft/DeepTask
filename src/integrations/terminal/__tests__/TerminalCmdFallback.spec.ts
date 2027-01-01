@@ -77,7 +77,6 @@ describe("Terminal cmd fallback", () => {
 	let originalPlatform: NodeJS.Platform
 	let originalTimeout: number
 	let configValues: Record<string, unknown>
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	let getConfigurationSpy: any
 
 	beforeEach(() => {
@@ -85,17 +84,17 @@ describe("Terminal cmd fallback", () => {
 		originalTimeout = BaseTerminal.getShellIntegrationTimeout()
 		configValues = {}
 
-		getConfigurationSpy = vi.spyOn(vscode.workspace, "getConfiguration").mockImplementation(
-			((section?: string) => ({
-				get: (key: string, defaultValue?: unknown) => {
-					if (section === "terminal.integrated") {
-						return configValues[key] ?? defaultValue
-					}
+		getConfigurationSpy = vi.spyOn(vscode.workspace, "getConfiguration").mockImplementation(((
+			section?: string,
+		) => ({
+			get: (key: string, defaultValue?: unknown) => {
+				if (section === "terminal.integrated") {
+					return configValues[key] ?? defaultValue
+				}
 
-					return defaultValue
-				},
-			})) as never,
-		)
+				return defaultValue
+			},
+		})) as never)
 	})
 
 	afterEach(() => {
@@ -240,35 +239,31 @@ describe("Terminal cmd fallback", () => {
 	describe("echo terminal visibility (pty mirror)", () => {
 		function mockPtyCreate(openImmediately = false) {
 			const writes: string[] = []
-			// eslint-disable-next-line @typescript-eslint/no-explicit-any
 			const creations: any[] = []
-			// eslint-disable-next-line @typescript-eslint/no-explicit-any
 			let capturedPty: any
-			// eslint-disable-next-line @typescript-eslint/no-explicit-any
 			let createdTerminal: any
-			const createSpy = vi.spyOn(vscode.window, "createTerminal").mockImplementation(
-				((options: unknown) => {
-					creations.push(options)
-					capturedPty = (options as { pty?: { onDidWrite?: (cb: (chunk: string) => void) => void; open?: () => void } })
-						.pty
-					createdTerminal = {
-						name: "Deeptask",
-						processId: Promise.resolve(2),
-						creationOptions: options,
-						exitStatus: undefined,
-						state: { isInteractedWith: true },
-						dispose: vi.fn(),
-						hide: vi.fn(),
-						show: vi.fn(),
-						sendText: vi.fn(),
-					}
-					if (openImmediately) {
-						capturedPty?.onDidWrite?.((chunk: string) => writes.push(chunk))
-						capturedPty?.open?.()
-					}
-					return createdTerminal as vscode.Terminal
-				}) as never,
-			)
+			const createSpy = vi.spyOn(vscode.window, "createTerminal").mockImplementation(((options: unknown) => {
+				creations.push(options)
+				capturedPty = (
+					options as { pty?: { onDidWrite?: (cb: (chunk: string) => void) => void; open?: () => void } }
+				).pty
+				createdTerminal = {
+					name: "Deeptask",
+					processId: Promise.resolve(2),
+					creationOptions: options,
+					exitStatus: undefined,
+					state: { isInteractedWith: true },
+					dispose: vi.fn(),
+					hide: vi.fn(),
+					show: vi.fn(),
+					sendText: vi.fn(),
+				}
+				if (openImmediately) {
+					capturedPty?.onDidWrite?.((chunk: string) => writes.push(chunk))
+					capturedPty?.open?.()
+				}
+				return createdTerminal as vscode.Terminal
+			}) as never)
 			const attachPanel = () => {
 				capturedPty?.onDidWrite?.((chunk: string) => writes.push(chunk))
 				capturedPty?.open?.()
@@ -372,24 +367,21 @@ describe("Terminal cmd fallback", () => {
 			const terminal = new Terminal(1, vsceTerminal, "C:\\test")
 			TerminalRegistry["terminals"].push(terminal)
 
-			// eslint-disable-next-line @typescript-eslint/no-explicit-any
 			const creations: any[] = []
-			const createSpy = vi.spyOn(vscode.window, "createTerminal").mockImplementation(
-				((options: unknown) => {
-					creations.push(options)
-					return {
-						name: "Deeptask",
-						processId: Promise.resolve(2),
-						creationOptions: options,
-						exitStatus: undefined,
-						state: { isInteractedWith: true },
-						dispose: vi.fn(),
-						hide: vi.fn(),
-						show: vi.fn(),
-						sendText: vi.fn(),
-					} as unknown as vscode.Terminal
-				}) as never,
-			)
+			const createSpy = vi.spyOn(vscode.window, "createTerminal").mockImplementation(((options: unknown) => {
+				creations.push(options)
+				return {
+					name: "Deeptask",
+					processId: Promise.resolve(2),
+					creationOptions: options,
+					exitStatus: undefined,
+					state: { isInteractedWith: true },
+					dispose: vi.fn(),
+					hide: vi.fn(),
+					show: vi.fn(),
+					sendText: vi.fn(),
+				} as unknown as vscode.Terminal
+			}) as never)
 
 			try {
 				const first = makeCallbacks()
@@ -414,24 +406,21 @@ describe("Terminal cmd fallback", () => {
 			const terminal = makeTerminal(undefined)
 			TerminalRegistry["terminals"].push(terminal)
 
-			// eslint-disable-next-line @typescript-eslint/no-explicit-any
 			const creations: any[] = []
-			const createSpy = vi.spyOn(vscode.window, "createTerminal").mockImplementation(
-				((options: unknown) => {
-					creations.push(options)
-					return {
-						name: "Deeptask",
-						processId: Promise.resolve(2),
-						creationOptions: options,
-						exitStatus: undefined,
-						state: { isInteractedWith: true },
-						dispose: vi.fn(),
-						hide: vi.fn(),
-						show: vi.fn(),
-						sendText: vi.fn(),
-					} as unknown as vscode.Terminal
-				}) as never,
-			)
+			const createSpy = vi.spyOn(vscode.window, "createTerminal").mockImplementation(((options: unknown) => {
+				creations.push(options)
+				return {
+					name: "Deeptask",
+					processId: Promise.resolve(2),
+					creationOptions: options,
+					exitStatus: undefined,
+					state: { isInteractedWith: true },
+					dispose: vi.fn(),
+					hide: vi.fn(),
+					show: vi.fn(),
+					sendText: vi.fn(),
+				} as unknown as vscode.Terminal
+			}) as never)
 
 			try {
 				const { callbacks, events } = makeCallbacks()

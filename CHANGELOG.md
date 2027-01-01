@@ -2,7 +2,11 @@
 
 ## 9.6.1
 
-- Paperclip `@` menu now includes **Screenshot and comment**: capture a screen region, optionally annotate it, and attach both the image and comment to the composer.
+- Paperclip `@` menu now includes **Screenshot and comment**: capture a screen region, annotate it on a canvas overlay (pen, rectangle, ellipse, arrow, text box, move/resize), optionally type a prompt, and attach the edited image with **Add to chat**. The native InputBox comment prompt is no longer used.
+- Native `execute_command` now requires `purpose` as a JSON string (`cwd` stays `string | null`). Background commands still need a non-empty purpose before they can appear on the left rail.
+- Folder-rail background rows use the same id + description tooltip as conversation rows, instead of the native square `title` bubble.
+- Cancel/pause no longer re-injects the last already-persisted user turn. Rehydration stays on `resume_task` instead of painting a duplicate user message and restarting inference.
+- Left-rail session and conversation titles only reserve button padding on hover, or when a cancelled row keeps Resume visible. Idle titles fill the row.
 
 ## 9.6.0
 

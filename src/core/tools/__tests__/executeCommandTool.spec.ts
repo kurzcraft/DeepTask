@@ -241,7 +241,7 @@ describe("executeCommandTool", () => {
 			expect(mockTerminal.runCommand).not.toHaveBeenCalled()
 		})
 
-		it("rejects python3 \"$SW\" start wrapper before approval", async () => {
+		it('rejects python3 "$SW" start wrapper before approval', async () => {
 			const fs = await import("fs/promises")
 			vi.mocked(fs.default.readFile).mockResolvedValue(
 				'SW=/home/kurz/.deeptask/skills/deeptask-self-wake/scripts/self_wake.py\npython3 "$SW" start --on text-editor\n',
@@ -265,21 +265,28 @@ describe("executeCommandTool", () => {
 
 		it("does not open a command card for background start without purpose while streaming", async () => {
 			mockToolUse.partial = true
-			await executeCommandTool.handlePartial(mockCline as Task, {
-				...mockToolUse,
-				params: {
-					command: "python3 ~/.deeptask/skills/deeptask-self-wake/scripts/self_wake.py start --on text-editor",
-				},
-			} as any)
+			await executeCommandTool.handlePartial(
+				mockCline as Task,
+				{
+					...mockToolUse,
+					params: {
+						command:
+							"python3 ~/.deeptask/skills/deeptask-self-wake/scripts/self_wake.py start --on text-editor",
+					},
+				} as any,
+			)
 			expect(mockCline.ask).not.toHaveBeenCalled()
 		})
 
 		it("opens a command card for a streamed bash prefix without purpose", async () => {
 			mockToolUse.partial = true
-			await executeCommandTool.handlePartial(mockCline as Task, {
-				...mockToolUse,
-				params: { command: "bash" },
-			} as any)
+			await executeCommandTool.handlePartial(
+				mockCline as Task,
+				{
+					...mockToolUse,
+					params: { command: "bash" },
+				} as any,
+			)
 			expect(mockCline.ask).toHaveBeenCalled()
 		})
 
@@ -1170,6 +1177,7 @@ describe("executeCommandTool", () => {
 			const resultPromise = executeCommandModule.executeCommandInTerminal(task, {
 				executionId: "exec-1",
 				command: "bash EXTRA/bash/run_attached_bg.sh",
+				purpose: "Keep the attached background process on the rail",
 				terminalShellIntegrationDisabled: true,
 			})
 
@@ -1186,6 +1194,7 @@ describe("executeCommandTool", () => {
 					"backgrounded",
 					expect.any(String),
 					livePid,
+					"Keep the attached background process on the rail",
 				)
 			})
 
@@ -1246,6 +1255,7 @@ describe("executeCommandTool", () => {
 			const resultPromise = executeCommandModule.executeCommandInTerminal(task, {
 				executionId: "exec-continue-pid",
 				command: "sleep 30",
+				purpose: "Keep the long-running sleep on the rail",
 				terminalShellIntegrationDisabled: true,
 			})
 
@@ -1261,6 +1271,7 @@ describe("executeCommandTool", () => {
 					"backgrounded",
 					expect.any(String),
 					livePid,
+					"Keep the long-running sleep on the rail",
 				)
 			})
 			expect(continueFn).toHaveBeenCalled()
@@ -1313,6 +1324,7 @@ describe("executeCommandTool", () => {
 			const resultPromise = executeCommandModule.executeCommandInTerminal(task, {
 				executionId: "exec-si",
 				command: "bash EXTRA/bash/bg_rail_probe.sh",
+				purpose: "Keep the background rail probe on the rail",
 				terminalShellIntegrationDisabled: false,
 			})
 
@@ -1329,6 +1341,7 @@ describe("executeCommandTool", () => {
 					"backgrounded",
 					expect.any(String),
 					livePid,
+					"Keep the background rail probe on the rail",
 				)
 			})
 
@@ -1388,6 +1401,7 @@ describe("executeCommandTool", () => {
 			const resultPromise = executeCommandModule.executeCommandInTerminal(task, {
 				executionId: "exec-5s",
 				command: "python3 self_wake.py start",
+				purpose: "Keep the self-wake start on the rail",
 				terminalShellIntegrationDisabled: true,
 			})
 
@@ -1408,6 +1422,7 @@ describe("executeCommandTool", () => {
 					"backgrounded",
 					expect.any(String),
 					livePid,
+					"Keep the self-wake start on the rail",
 				)
 			})
 
@@ -1469,6 +1484,7 @@ describe("executeCommandTool", () => {
 			const resultPromise = executeCommandModule.executeCommandInTerminal(task, {
 				executionId: "exec-5s-output",
 				command: "echo hello",
+				purpose: "Echo a short foreground command",
 				terminalShellIntegrationDisabled: false,
 			})
 
@@ -1490,6 +1506,7 @@ describe("executeCommandTool", () => {
 				"task-1",
 				"exec-5s-output",
 				"exited",
+				undefined,
 				undefined,
 				undefined,
 			)

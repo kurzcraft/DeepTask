@@ -103,7 +103,11 @@ export const DynamicVendorModelSettings = ({
 	// as soon as the settings panel mounts (public /models endpoints answer
 	// without auth). Typing a key later upgrades to authenticated discovery
 	// via the debounced queryKey change.
-	const { data: accountModels, refetch, isFetching, isError } = useRouterModels(requestOptions, {
+	const {
+		data: accountModels,
+		isFetching,
+		isError,
+	} = useRouterModels(requestOptions, {
 		provider,
 	})
 	const detectedModels = accountModels?.[provider] ?? remoteModels
@@ -136,7 +140,9 @@ export const DynamicVendorModelSettings = ({
 	const hasManualOverride = hasBoundOverride && apiConfiguration.apiModelInfoSource === "manual"
 	const displayedContextWindow = hasBoundOverride
 		? apiConfiguration.apiModelInfo?.contextWindow
-		: detectedInfo?.contextWindow ?? staticInfo?.contextWindow ?? (debouncedApiKey ? VENDOR_CONTEXT_FALLBACK : undefined)
+		: (detectedInfo?.contextWindow ??
+			staticInfo?.contextWindow ??
+			(debouncedApiKey ? VENDOR_CONTEXT_FALLBACK : undefined))
 
 	// kilocode_change (defect U, 9.2.8): persist the auto-tracked latest id so
 	// the backend actually uses it. Rules:
@@ -200,7 +206,7 @@ export const DynamicVendorModelSettings = ({
 			const value = Number.parseInt((event.target as HTMLInputElement).value, 10)
 			setApiConfigurationField("apiModelInfoModelId", selectedModelId)
 			setApiConfigurationField("apiModelInfo", {
-				...(hasBoundOverride ? apiConfiguration.apiModelInfo : detectedInfo ?? staticInfo ?? {}),
+				...(hasBoundOverride ? apiConfiguration.apiModelInfo : (detectedInfo ?? staticInfo ?? {})),
 				contextWindow: Number.isFinite(value) && value > 0 ? value : VENDOR_CONTEXT_FALLBACK,
 			})
 			setApiConfigurationField("apiModelInfoSource", "manual")
