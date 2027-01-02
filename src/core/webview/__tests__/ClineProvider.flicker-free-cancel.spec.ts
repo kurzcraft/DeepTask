@@ -197,6 +197,9 @@ describe("ClineProvider flicker-free cancel", () => {
 		mockTask1 = {
 			taskId: "task-1",
 			instanceId: "instance-1",
+			taskNumber: 1,
+			cwd: "/test/workspace",
+			clineMessages: [{ ts: 1, type: "say", say: "text", text: "keep this user turn" }],
 			emit: vi.fn(),
 			abortTask: vi.fn().mockResolvedValue(undefined),
 			cancelCurrentRequest: vi.fn(),
@@ -209,6 +212,8 @@ describe("ClineProvider flicker-free cancel", () => {
 		mockTask2 = {
 			taskId: "task-1", // Same ID for rehydration scenario
 			instanceId: "instance-2", // Different instance
+			clineMessages: [],
+			overwriteClineMessages: vi.fn().mockResolvedValue(undefined),
 			emit: vi.fn(),
 			on: vi.fn(),
 			off: vi.fn(),
@@ -335,43 +340,49 @@ describe("ClineProvider flicker-free cancel", () => {
 		await cancelPromise
 	})
 
-	it("clears a half-created task without a red error when persistence is missing", async () => {
+	it("rehydrates the same taskId without a plus-button ghost chat when persistence is missing", async () => {
 		;(provider as any).clineStack = [mockTask1]
 		provider.getTaskWithId = vi.fn().mockRejectedValue(new Error("Task not found"))
 		provider.postMessageToWebview = vi.fn().mockResolvedValue(undefined)
-		const removeClineFromStack = vi.spyOn(provider, "removeClineFromStack").mockImplementation(async () => {
-			;(provider as any).clineStack = []
-		})
+		const createTaskWithHistoryItem = vi
+			.spyOn(provider, "createTaskWithHistoryItem")
+			.mockResolvedValue(undefined as any)
 
 		await expect(provider.cancelTask()).resolves.toBeUndefined()
 
 		expect(mockTask1.abortReason).toBe("user_cancelled")
 		expect(mockTask1.cancelCurrentRequest).toHaveBeenCalledTimes(1)
-		expect(removeClineFromStack).toHaveBeenCalledTimes(1)
-		expect(provider.postStateToWebview).toHaveBeenCalledTimes(1)
-		expect(provider.postMessageToWebview).toHaveBeenCalledWith({
+		expect(createTaskWithHistoryItem).toHaveBeenCalledTimes(1)
+		expect(createTaskWithHistoryItem.mock.calls[0][0].id).toBe("task-1")
+		expect(provider.postMessageToWebview).not.toHaveBeenCalledWith({
 			type: "action",
 			action: "chatButtonClicked",
 		})
 		expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
 	})
 
-	it("re-parks a human message when cancellation cannot read task history", async () => {
+	it("re-parks a human message on the cancelled taskId when history cannot be read", async () => {
 		;(provider as any).clineStack = [mockTask1]
 		provider.getTaskWithId = vi.fn().mockRejectedValue(new Error("history unavailable"))
 		provider.postMessageToWebview = vi.fn().mockResolvedValue(undefined)
 		const createTask = vi.spyOn(provider, "createTask").mockResolvedValue(mockTask2 as any)
-		vi.spyOn(provider, "removeClineFromStack").mockImplementation(async () => {
-			;(provider as any).clineStack = []
-		})
+		const createTaskWithHistoryItem = vi
+			.spyOn(provider, "createTaskWithHistoryItem")
+			.mockResolvedValue(undefined as any)
 		provider.setPendingCancelledTaskContinuation("message must reach the model", ["image-data"])
 
 		await expect(provider.cancelTask()).resolves.toBeUndefined()
 
 		expect(createTask).not.toHaveBeenCalled()
+		expect(createTaskWithHistoryItem).toHaveBeenCalledTimes(1)
+		expect(createTaskWithHistoryItem.mock.calls[0][0].id).toBe("task-1")
 		expect((provider as any).pendingCancelledTaskContinuation?.text).toBe("message must reach the model")
 		expect((provider as any).pendingCancelledTaskContinuation?.taskId).toBe("task-1")
 		expect(provider.postMessageToWebview).not.toHaveBeenCalledWith({ type: "invoke", invoke: "newChat" })
+		expect(provider.postMessageToWebview).not.toHaveBeenCalledWith({
+			type: "action",
+			action: "chatButtonClicked",
+		})
 	})
 
 	it("rolls back the exact half-created task when its owned startup promise rejects", async () => {

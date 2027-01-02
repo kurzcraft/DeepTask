@@ -3525,6 +3525,7 @@ describe("Queued message processing after condense", () => {
 		const overwriteSpy = vi.spyOn(task as any, "overwriteClineMessages").mockResolvedValue(undefined)
 		vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
 		vi.spyOn(task as any, "say").mockResolvedValue(undefined)
+		vi.spyOn(task as any, "ask").mockResolvedValue({ response: "messageResponse", text: "", images: [] })
 		vi.spyOn(task as any, "initiateTaskLoop").mockResolvedValue(undefined)
 
 		await task.resumeTaskFromHistory()

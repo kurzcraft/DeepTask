@@ -142,4 +142,14 @@ describe("ClineProvider.getTaskWithId", () => {
 		expect(fs.readFile).toHaveBeenCalledWith("/test/task/path/api_conversation_history.json", "utf8")
 		expect(downloadTask).toHaveBeenCalledWith(123, [{ role: "user", content: "full history" }])
 	})
+
+	it("rehydrates from the history item when api_conversation_history is missing", async () => {
+		vi.mocked(fileExistsAtPath).mockResolvedValue(false)
+
+		const result = await provider.getTaskWithId("task-1", true, { includeApiConversationHistory: true })
+
+		expect(result.historyItem).toEqual(historyItem)
+		expect(result.apiConversationHistory).toEqual([])
+		expect(fs.readFile).not.toHaveBeenCalled()
+	})
 })

@@ -3531,12 +3531,19 @@ export class ClineProvider
 				}
 			} else {
 				// kilocode_change start
-				// Missing persistence can occur while a newly-created task is still being
-				// written or after an interrupted write. Keep this an internal diagnostic:
-				// callers such as cancelTask must remain usable as recovery paths and must
-				// never expose storage paths as a red user-facing error.
+				// Missing API history is common when the user cancels before the first
+				// model round-trip. The history item (and uiMessages) is enough to
+				// rehydrate; throwing here made cancelTask evict the chat and open an
+				// empty plus-button conversation, which deleted the last user turn.
 				if (kilo_withMessage) {
 					this.log(`Task persistence missing for task ${id}: ${apiConversationHistoryFilePath}`)
+				}
+				return {
+					historyItem,
+					taskDirPath,
+					apiConversationHistoryFilePath,
+					uiMessagesFilePath,
+					apiConversationHistory: [],
 				}
 				// kilocode_change end
 			}
@@ -6130,6 +6137,27 @@ export class ClineProvider
 		task.abortReason = "user_cancelled"
 		task.abandoned = true
 		const originalInstanceId = task.instanceId
+		// Capture identity and UI transcript before abort zeros in-memory
+		// messages. Cancel must rehydrate THIS taskId even when taskHistory
+		// has not been written yet; opening plus-button chat here spawned a
+		// ghost conversation and made the last user turn look deleted.
+		const snapshotMessages = Array.isArray(task.clineMessages) ? [...task.clineMessages] : []
+		const lastUserText = [...snapshotMessages]
+			.reverse()
+			.find((message) => message.say === "text" && message.text)
+			?.text?.slice(0, 500)
+		const fallbackHistoryItem: HistoryItem = {
+			id: task.taskId,
+			number: task.taskNumber ?? 0,
+			ts: Date.now(),
+			task: lastUserText || task.taskId,
+			tokensIn: 0,
+			tokensOut: 0,
+			totalCost: 0,
+			workspace: task.cwd,
+			rootTaskId: task.rootTaskId,
+			parentTaskId: task.parentTaskId,
+		}
 		task.cancelCurrentRequest()
 		await task.abortTask()
 		this.invalidatePostedClineMessagesCursor()
@@ -6147,30 +6175,7 @@ export class ClineProvider
 			this.log(
 				`[cancelTask] Task ${task.taskId} could not be rehydrated after cancellation: ${error instanceof Error ? error.message : String(error)}`,
 			)
-
-			// Persistence failure must not turn a real human message into a no-op,
-			// but createTask() here binds a new chat to this window's cwd (RSI)
-			// and resends the cancelled conversation's last turn. Re-park on the
-			// cancelled taskId and evict only that instance.
-			const pendingContinuation = this.consumePendingCancelledTaskContinuation(task.taskId)
-			if (pendingContinuation) {
-				this.setPendingCancelledTaskContinuation(
-					pendingContinuation.text,
-					pendingContinuation.images,
-					pendingContinuation.options,
-					pendingContinuation.taskId ?? task.taskId,
-				)
-			}
-			if (this.getCurrentTask() === task) {
-				await this.removeClineFromStack()
-			} else {
-				this.removeBackgroundClineFromStack(task.taskId)
-			}
-			await this.postStateToWebview()
-			if (!pendingContinuation) {
-				await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
-			}
-			return
+			historyItem = fallbackHistoryItem
 		}
 		// kilocode_change end
 
@@ -6234,6 +6239,19 @@ export class ClineProvider
 
 		// Clears task again, so we need to abortTask manually above.
 		await this.createTaskWithHistoryItem({ ...historyItem, rootTask, parentTask })
+
+		// If abort timed out before the UI snapshot hit disk, the rehydrated
+		// task would otherwise come back empty. Restore the pre-cancel
+		// transcript onto the new instance so the last user turn stays.
+		const rehydrated = this.clineStack.find((stacked) => stacked.taskId === task.taskId)
+		const restoredLength = rehydrated?.clineMessages?.length ?? 0
+		if (
+			rehydrated &&
+			snapshotMessages.length > restoredLength &&
+			typeof rehydrated.overwriteClineMessages === "function"
+		) {
+			await rehydrated.overwriteClineMessages(snapshotMessages, { force: true })
+		}
 	}
 
 	// Clear the current task without treating it as a subtask.

@@ -2,6 +2,7 @@
 
 ## 9.6.1
 
+- Cancel no longer deletes the last user turn or opens a plus-button ghost chat. Failed rehydration stays on the same `taskId` (live HistoryItem fallback) instead of `chatButtonClicked` / plus-button empty conversation. Missing `api_conversation_history.json` is treated as empty API history when the history item still exists. Abort persists the UI snapshot before dispose, then restores that snapshot onto the rehydrated instance if disk was still empty.
 - Switching live chats no longer drops Cancel when a transcript page and `currentTaskItem` arrive out of order. A mismatched page keeps Cancel only from its own live (`partial`) rows; an omitted transcript does not inherit the new shell's running flag.
 - The chat footer provider/profile selector stays available during streaming so you can switch providers at any time.
 - Stale self-wake payloads are dropped by file mtime without parsing or sending the leftover prompt. An expired `createdAt` is still stale; a just-written payload that omits `createdAt` is kept when the file mtime is still fresh.

@@ -4605,16 +4605,10 @@ ${protocolHint}
 
 		this.emit(RooCodeEventName.TaskAborted)
 
-		try {
-			this.dispose() // Call the centralized dispose method
-		} catch (error) {
-			console.error(`Error during task ${this.taskId}.${this.instanceId} disposal:`, error)
-			// Don't rethrow - we want abort to always succeed
-		}
-		// kilocode_change start: bounded persistence during abort.
-		// Preserve the final UI snapshot and already-queued API writes before
-		// freezing this instance. A branch replacement already froze its history;
-		// never force a cancellation snapshot over its explicitly rewound prefix.
+		// kilocode_change start: persist BEFORE dispose.
+		// Saving after dispose can time out (closed handles / torn-down
+		// controllers). The finally block then zeros in-memory messages, so
+		// cancel looked like it deleted the last user turn.
 		const ABORT_SAVE_TIMEOUT_MS = 5_000
 		let saveTimeout: ReturnType<typeof setTimeout> | undefined
 		try {
@@ -4636,19 +4630,23 @@ ${protocolHint}
 			if (saveTimeout !== undefined) {
 				clearTimeout(saveTimeout)
 			}
-			// Fence new writes before releasing buffers, even on timeout. Unlike a
-			// branch replacement, ordinary cancellation must still commit snapshots
-			// already queued before this fence (including the final UI snapshot).
-			// Never reopen a branch-replacement barrier or a repeated cancellation.
 			if (!this.historyPersistenceFrozen) {
 				this.allowPendingHistoryWritesAfterAbort = true
 				this.historyPersistenceFrozen = true
 				this.apiConversationHistoryRevision++
 			}
-			this.clineMessages.length = 0
-			this.apiConversationHistory.length = 0
-			this.clineMessagesEpoch += 1
 		}
+
+		try {
+			this.dispose() // Call the centralized dispose method
+		} catch (error) {
+			console.error(`Error during task ${this.taskId}.${this.instanceId} disposal:`, error)
+			// Don't rethrow - we want abort to always succeed
+		}
+
+		this.clineMessages.length = 0
+		this.apiConversationHistory.length = 0
+		this.clineMessagesEpoch += 1
 		// kilocode_change end
 	}
 
