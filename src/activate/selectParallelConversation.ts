@@ -85,6 +85,7 @@ export async function sendParallelConversationMessage(
 	const manager = provider.parallelManager
 	const target = (await manager.getConversation(conversationId)) ?? manager.conversationForSession(conversationId)
 	if (isEmptySiblingConversation(target)) {
+		await selectParallelConversation(provider, conversationId)
 		const { webviewMessageHandler } = await import("../core/webview/webviewMessageHandler")
 		await webviewMessageHandler(provider, { type: "newTask", text: trimmed })
 		return
@@ -100,7 +101,37 @@ export async function sendParallelConversationMessage(
 	})
 }
 
-export type SendPayload = { id?: string; text: string; token?: string }
+export type SendPayload = {
+	id?: string
+	text: string
+	token?: string
+	createdAt?: number
+	trigger?: string
+}
+
+/** Auto-consume leftover wake files only while they are still a close-window edge. */
+export const WAKE_PAYLOAD_MAX_AGE_MS = 90_000
+
+export function isFreshWakePayload(payload: SendPayload, now = Date.now(), mtimeMs?: number): boolean {
+	const createdAt = payload.createdAt
+	if (typeof createdAt === "number" && Number.isFinite(createdAt) && createdAt > 0) {
+		const age = now - createdAt
+		if (age < -5_000) {
+			return false
+		}
+		return age <= WAKE_PAYLOAD_MAX_AGE_MS
+	}
+	// Older skill copies omit createdAt. Trust a still-fresh file mtime instead of
+	// discarding a just-written close-window payload.
+	if (typeof mtimeMs === "number" && Number.isFinite(mtimeMs) && mtimeMs > 0) {
+		const age = now - mtimeMs
+		if (age < -5_000) {
+			return false
+		}
+		return age <= WAKE_PAYLOAD_MAX_AGE_MS
+	}
+	return false
+}
 
 export function parseSendPayloadBody(body: string): SendPayload {
 	const raw = body.trim()
@@ -109,11 +140,26 @@ export function parseSendPayloadBody(body: string): SendPayload {
 	}
 	if (raw.startsWith("{")) {
 		try {
-			const obj = JSON.parse(raw) as { id?: unknown; text?: unknown; token?: unknown }
+			const obj = JSON.parse(raw) as {
+				id?: unknown
+				text?: unknown
+				token?: unknown
+				createdAt?: unknown
+				trigger?: unknown
+			}
 			if (obj && typeof obj === "object" && typeof obj.text === "string") {
 				const id = typeof obj.id === "string" ? obj.id.trim() : ""
 				const token = typeof obj.token === "string" ? obj.token.trim() : ""
-				return { id: id || undefined, text: obj.text, token: token || undefined }
+				const trigger = typeof obj.trigger === "string" ? obj.trigger.trim() : ""
+				const createdAt =
+					typeof obj.createdAt === "number" && Number.isFinite(obj.createdAt) ? obj.createdAt : undefined
+				return {
+					id: id || undefined,
+					text: obj.text,
+					token: token || undefined,
+					createdAt,
+					trigger: trigger || undefined,
+				}
 			}
 		} catch {
 			// Fall through: treat the body as the message.
@@ -175,6 +221,17 @@ export async function consumeDefaultSendPayload(): Promise<SendPayload> {
 		return { text: "" }
 	}
 	return parseSendPayloadBody(body)
+}
+
+/** Drop a leftover wake file without parsing its prompt body. */
+export async function discardDefaultSendPayload(): Promise<boolean> {
+	const filePath = defaultSendPayloadPath()
+	try {
+		await fs.unlink(filePath)
+		return true
+	} catch {
+		return false
+	}
 }
 
 async function waitForVisibleWakeProvider(
@@ -257,13 +314,47 @@ export async function consumeWakePayloadAfterSidebarReady(
 	if (!visible) {
 		return false
 	}
+
+	const filePath = defaultSendPayloadPath()
+	let mtimeMs: number | undefined
+	try {
+		const stat = await fs.stat(filePath)
+		if (!stat.isFile()) {
+			return false
+		}
+		mtimeMs = stat.mtimeMs
+		const ageMs = Date.now() - stat.mtimeMs
+		if (ageMs > WAKE_PAYLOAD_MAX_AGE_MS) {
+			outputChannel?.appendLine(`consumeWakePayload: stale mtime ${Math.round(ageMs)}ms; unlink without parse`)
+			await discardDefaultSendPayload()
+			return false
+		}
+	} catch {
+		return false
+	}
+
 	const peeked = await readDefaultSendPayload()
 	const peekId = peeked.id?.trim() ?? ""
 	const peekText = peeked.text?.trim() ?? ""
 	if (!peekId || !peekText) {
 		return false
 	}
-	const provider = (await resolveProviderForConversation(peekId, visible)) ?? visible
+	if (!isFreshWakePayload(peeked, Date.now(), mtimeMs)) {
+		outputChannel?.appendLine(`consumeWakePayload: discard stale payload id=${peekId}`)
+		await discardDefaultSendPayload()
+		return false
+	}
+	let provider = await resolveProviderForConversation(peekId)
+	if (!provider) {
+		const owned =
+			(await visible?.parallelManager?.getConversation(stripCvPrefix(peekId))) ??
+			visible?.parallelManager?.conversationForSession(stripCvPrefix(peekId))
+		if (!owned || !visible) {
+			outputChannel?.appendLine(`consumeWakePayload: conversation not found: ${peekId}; leave payload file`)
+			return false
+		}
+		provider = visible
+	}
 	const target =
 		(await provider.parallelManager?.getConversation(stripCvPrefix(peekId))) ??
 		provider.parallelManager?.conversationForSession(stripCvPrefix(peekId))
@@ -284,7 +375,7 @@ export async function consumeWakePayloadAfterSidebarReady(
 
 export async function resolveProviderForConversation(
 	conversationId: string,
-	fallback?: ClineProvider,
+	_fallback?: ClineProvider,
 ): Promise<ClineProvider | undefined> {
 	const id = stripCvPrefix(conversationId)
 	const instances = ClineProvider.getActiveInstances()
@@ -296,6 +387,10 @@ export async function resolveProviderForConversation(
 			matches.push({ provider, folderPath: conv.folderPath ?? conv.workspacePath })
 		}
 	}
+	if (matches.length === 0) {
+		// Never inject into the currently visible chat when the sibling is missing.
+		return undefined
+	}
 	if (matches.length === 1) {
 		return matches[0]!.provider
 	}
@@ -304,5 +399,5 @@ export async function resolveProviderForConversation(
 		return byFolder.provider
 	}
 	const visible = matches.find(({ provider }) => provider.isViewVisible)
-	return visible?.provider ?? fallback ?? ClineProvider.getVisibleInstance()
+	return visible?.provider ?? matches[0]!.provider
 }

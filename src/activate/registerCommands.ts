@@ -20,7 +20,7 @@ import { t } from "../i18n"
 import { getAppUrl } from "@roo-code/types" // kilocode_change
 import { generateTerminalCommand } from "../utils/terminalCommandGenerator" // kilocode_change
 import { AgentManagerProvider } from "../core/kilocode/agent-manager/AgentManagerProvider" // kilocode_change
-import { resolveRailFolderPath } from "./resolveRailFolder" // kilocode_change: live left-rail folder click
+import { resolveOrRegisterRailFolderPath } from "./resolveRailFolder" // kilocode_change: live left-rail folder click
 import {
 	consumeDefaultSendPayload,
 	readSendPayload,
@@ -329,8 +329,9 @@ const getCommandsMap = ({ context, outputChannel }: RegisterCommandOptions): Rec
 				outputChannel.appendLine("selectConversation: sidebar webview not visible")
 				return
 			}
-			const provider = (await resolveProviderForConversation(raw, visibleProvider)) ?? visibleProvider
+			const provider = await resolveProviderForConversation(raw)
 			if (!provider) {
+				outputChannel.appendLine(`selectConversation: conversation not found: ${raw}`)
 				return
 			}
 			// Same payload as clicking data-testid="parallel-rail-conversation".
@@ -372,8 +373,9 @@ const getCommandsMap = ({ context, outputChannel }: RegisterCommandOptions): Rec
 				outputChannel.appendLine("sendConversationMessage requires a message or file path")
 				return
 			}
-			const provider = (await resolveProviderForConversation(raw, visibleProvider)) ?? visibleProvider
+			const provider = await resolveProviderForConversation(raw)
 			if (!provider) {
+				outputChannel.appendLine(`sendConversationMessage: conversation not found: ${raw}; leave payload file`)
 				return
 			}
 			if (ackPayload?.token) {
@@ -404,14 +406,26 @@ const getCommandsMap = ({ context, outputChannel }: RegisterCommandOptions): Rec
 				return
 			}
 			const manager = visibleProvider.parallelManager
+			if (!manager) {
+				outputChannel.appendLine("newConversation: parallelManager unavailable")
+				return
+			}
 			const folders = await manager.getFolders()
 			const currentTask = visibleProvider.getCurrentTask()
 			const currentBound = currentTask ? manager.conversationForSession(currentTask.taskId) : undefined
 			const hint = typeof folderHint === "string" ? folderHint.trim() : ""
-			const folderPath = resolveRailFolderPath(folders, hint, {
-				folderPath: currentBound?.folderPath,
-				cwd: currentTask?.cwd ?? visibleProvider.cwd,
-			})
+			const folderPath = await resolveOrRegisterRailFolderPath(
+				folders,
+				hint,
+				{
+					folderPath: currentBound?.folderPath,
+					cwd: currentTask?.cwd ?? visibleProvider.cwd,
+				},
+				async (absPath) => {
+					outputChannel.appendLine(`newConversation: register main folder ${absPath}`)
+					return manager.registerMainFolder(absPath)
+				},
+			)
 			if (!folderPath) {
 				outputChannel.appendLine(
 					hint
@@ -438,6 +452,74 @@ const getCommandsMap = ({ context, outputChannel }: RegisterCommandOptions): Rec
 			return { id: created.id, folderPath: created.folderPath, workspacePath: created.workspacePath }
 		} catch (error) {
 			outputChannel.appendLine(`Error in newConversation: ${error}`)
+			return
+		}
+	},
+	createWorkspace: async (name?: string, folderHint?: string) => {
+		try {
+			const workspaceName = typeof name === "string" ? name.trim() : ""
+			if (!workspaceName) {
+				outputChannel.appendLine("createWorkspace: name is required")
+				return
+			}
+			await vscode.commands.executeCommand(`${ClineProvider.sideBarId}.focus`)
+			await delay(100)
+			let visibleProvider = getVisibleProviderOrLog(outputChannel)
+			if (!visibleProvider) {
+				const tabProvider = await openClineInNewTab({ context, outputChannel })
+				await delay(100)
+				visibleProvider = tabProvider
+			}
+			if (!visibleProvider) {
+				return
+			}
+			const manager = visibleProvider.parallelManager
+			if (!manager) {
+				outputChannel.appendLine("createWorkspace: parallelManager unavailable")
+				return
+			}
+			const folders = await manager.getFolders()
+			const currentTask = visibleProvider.getCurrentTask()
+			const currentBound = currentTask ? manager.conversationForSession(currentTask.taskId) : undefined
+			const hint = typeof folderHint === "string" ? folderHint.trim() : ""
+			const folderPath = await resolveOrRegisterRailFolderPath(
+				folders,
+				hint,
+				{
+					folderPath: currentBound?.folderPath,
+					cwd: currentTask?.cwd ?? visibleProvider.cwd,
+				},
+				async (absPath) => {
+					outputChannel.appendLine(`createWorkspace: register main folder ${absPath}`)
+					return manager.registerMainFolder(absPath)
+				},
+			)
+			if (!folderPath) {
+				outputChannel.appendLine(
+					hint
+						? `createWorkspace: no live left-rail folder matches ${hint}`
+						: "createWorkspace: no live left-rail folder (parallel-rail-folder-name)",
+				)
+				return
+			}
+			const { webviewMessageHandler } = await import("../core/webview/webviewMessageHandler")
+			await webviewMessageHandler(visibleProvider, {
+				type: "parallel.createWorkspace",
+				text: workspaceName,
+				values: { folderPath },
+			})
+			visibleProvider.postMessageToWebview({
+				type: "action",
+				action: "focusChatInput",
+			})
+			const created = visibleProvider.pendingNewConversation
+			if (!created?.id) {
+				outputChannel.appendLine("createWorkspace: created workspace but pending id is missing")
+				return
+			}
+			return { id: created.id, folderPath: created.folderPath, workspacePath: created.workspacePath }
+		} catch (error) {
+			outputChannel.appendLine(`Error in createWorkspace: ${error}`)
 			return
 		}
 	},

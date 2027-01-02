@@ -106,6 +106,7 @@ const FOLDERS_STORAGE_KEY = "parallelFolders"
 const CONVERSATIONS_STORAGE_KEY = "parallelConversations"
 const ACTIVE_CONVERSATION_STORAGE_KEY = "parallelActiveConversationId"
 const ARCHIVED_FOLDERS_STORAGE_KEY = "parallelArchivedFolders"
+const LAST_VIEWED_AT_MIGRATED_KEY = "parallelLastViewedAtMigrated"
 
 /** Direct-child glob under `.kilocode/worktrees`; never a slash-containing recursive glob. */
 export const WORKTREE_WATCH_GLOB = "*"
@@ -244,11 +245,7 @@ export class ParallelManager {
 
 	private findByTaskId(taskId: string): SessionState | undefined {
 		for (const state of this.sessions.values()) {
-			if (
-				state.task?.taskId === taskId ||
-				state.info.taskId === taskId ||
-				state.info.sessionId === taskId
-			) {
+			if (state.task?.taskId === taskId || state.info.taskId === taskId || state.info.sessionId === taskId) {
 				return state
 			}
 		}
@@ -359,7 +356,10 @@ export class ParallelManager {
 	}
 
 	/** Spawns a subagent Task; resolves when the subagent fully settles. */
-	spawn(parentTask: Task, spec: SubagentSpec): {
+	spawn(
+		parentTask: Task,
+		spec: SubagentSpec,
+	): {
 		sessionId: string
 		done: Promise<void>
 		/** Resolves after the child is on clineStack and the rail conversation exists. */
@@ -1231,18 +1231,31 @@ export class ParallelManager {
 	// covers cross-process data restored from the shared state file.
 	// kilocode_change end
 	private lastConversationTick = 0
+	private conversationWriteDepth = 0
 	private conversationNow(): number {
 		this.lastConversationTick = Math.max(Date.now(), this.lastConversationTick + 1)
 		return this.lastConversationTick
 	}
 
 	private enqueueConversationWrite<T>(fn: () => Promise<T>): Promise<T> {
-		const run = this.conversationWrite.then(fn, fn)
+		const run = this.conversationWrite.then(
+			() => this.runConversationWrite(fn),
+			() => this.runConversationWrite(fn),
+		)
 		this.conversationWrite = run.then(
 			() => undefined,
 			() => undefined,
 		)
 		return run
+	}
+
+	private async runConversationWrite<T>(fn: () => Promise<T>): Promise<T> {
+		this.conversationWriteDepth += 1
+		try {
+			return await fn()
+		} finally {
+			this.conversationWriteDepth -= 1
+		}
 	}
 
 	private migrateConversation(conversation: ParallelConversation): ParallelConversation {
@@ -1255,6 +1268,33 @@ export class ParallelManager {
 			return { ...conversation, folderPath: inferred, workspacePath: conversation.folderPath }
 		}
 		return { ...conversation, workspacePath: conversation.folderPath }
+	}
+
+	private async backfillHistoricalLastViewedAt(): Promise<void> {
+		try {
+			if (await this.stateStore.read<boolean>(LAST_VIEWED_AT_MIGRATED_KEY)) {
+				return
+			}
+		} catch (error) {
+			console.error("[ParallelManager] failed to read lastViewedAt migration flag:", error)
+		}
+		let changed = false
+		this.conversations = (this.conversations ?? []).map((conversation) => {
+			if (conversation.completedAt != null && conversation.lastViewedAt == null) {
+				changed = true
+				return { ...conversation, lastViewedAt: conversation.completedAt }
+			}
+			return conversation
+		})
+		try {
+			await this.stateStore.write(LAST_VIEWED_AT_MIGRATED_KEY, true)
+		} catch (error) {
+			console.error("[ParallelManager] failed to persist lastViewedAt migration flag:", error)
+		}
+		if (changed) {
+			this.conversationsDirty = true
+			await this.persistConversations()
+		}
 	}
 
 	private conversationScore(conversation: ParallelConversation): number {
@@ -1277,6 +1317,7 @@ export class ParallelManager {
 			completedAt: primary.completedAt ?? secondary.completedAt,
 			createdAt: Math.min(primary.createdAt, secondary.createdAt),
 			lastActiveAt: Math.max(primary.lastActiveAt, secondary.lastActiveAt),
+			lastViewedAt: Math.max(primary.lastViewedAt ?? 0, secondary.lastViewedAt ?? 0) || undefined,
 		}
 	}
 
@@ -1349,10 +1390,11 @@ export class ParallelManager {
 			this.conversations = this.dedupeConversations(
 				(this.conversations ?? []).map((conversation) => this.migrateConversation(conversation)),
 			)
+			await this.backfillHistoricalLastViewedAt()
 			if ((this.conversations ?? []).length !== beforeCount) {
 				this.conversationsDirty = true
 				await this.persistConversations()
-			} else {
+			} else if (!this.conversationsDirty) {
 				this.conversationsDirty = false
 			}
 		}
@@ -1374,6 +1416,18 @@ export class ParallelManager {
 	 * persisted moments ago (the round-16 cross-window clobber). Deletions use
 	 * mode "replace" so removed entries cannot resurrect from disk.
 	 */
+	private stampLastViewedAt(id: string, at = this.conversationNow()): void {
+		if (!this.conversations) {
+			return
+		}
+		this.conversations = this.conversations.map((conversation) =>
+			conversation.id === id
+				? { ...conversation, lastViewedAt: Math.max(conversation.lastViewedAt ?? 0, at) }
+				: conversation,
+		)
+		this.conversationsDirty = true
+	}
+
 	private async persistConversations(mode: "merge" | "replace" = "merge"): Promise<void> {
 		this.conversationsDirty = true
 		try {
@@ -1386,7 +1440,23 @@ export class ParallelManager {
 				for (const conversation of [...(current ?? []), ...memory]) {
 					const existing = byId.get(conversation.id)
 					if (!existing || (conversation.lastActiveAt ?? 0) >= (existing.lastActiveAt ?? 0)) {
-						byId.set(conversation.id, conversation)
+						byId.set(
+							conversation.id,
+							existing
+								? {
+										...conversation,
+										lastViewedAt:
+											Math.max(existing.lastViewedAt ?? 0, conversation.lastViewedAt ?? 0) ||
+											undefined,
+									}
+								: conversation,
+						)
+					} else {
+						byId.set(conversation.id, {
+							...existing,
+							lastViewedAt:
+								Math.max(existing.lastViewedAt ?? 0, conversation.lastViewedAt ?? 0) || undefined,
+						})
 					}
 				}
 				return [...byId.values()]
@@ -1428,6 +1498,7 @@ export class ParallelManager {
 				sessionId: init?.sessionId,
 				createdAt: now,
 				lastActiveAt: now,
+				...(init?.activate !== false ? { lastViewedAt: now } : {}),
 			}
 			this.conversations = [conversation, ...(this.conversations ?? [])]
 			this.conversationsDirty = true
@@ -1541,11 +1612,25 @@ export class ParallelManager {
 	}
 
 	async setActiveConversation(id: string | undefined): Promise<void> {
+		const previousId = this.activeConversationId
 		this.activeConversationId = id
+		if (previousId && previousId !== id) {
+			this.stampLastViewedAt(previousId)
+		}
+		if (id) {
+			this.stampLastViewedAt(id)
+		}
 		try {
 			await this.stateStore.write(ACTIVE_CONVERSATION_STORAGE_KEY, id)
 		} catch (error) {
 			console.error("[ParallelManager] failed to persist active conversation:", error)
+		}
+		// Persist lastViewedAt only when this is the outermost write. Nested
+		// callers such as createConversation already persist after activate.
+		if (this.conversationsDirty && this.conversationWriteDepth === 0) {
+			await this.enqueueConversationWrite(async () => {
+				await this.persistConversations()
+			})
 		}
 	}
 
@@ -1668,10 +1753,17 @@ export class ParallelManager {
 	async markConversationCompleted(sessionId: string): Promise<void> {
 		await this.enqueueConversationWrite(async () => {
 			await this.loadConversations()
-			const now = Date.now()
-			this.conversations = (this.conversations ?? []).map((c) =>
-				c.sessionId === sessionId ? { ...c, completedAt: now, lastActiveAt: now } : c,
-			)
+			const now = this.conversationNow()
+			this.conversations = (this.conversations ?? []).map((c) => {
+				if (c.sessionId !== sessionId) {
+					return c
+				}
+				const next = { ...c, completedAt: now, lastActiveAt: now }
+				if (c.id === this.activeConversationId) {
+					next.lastViewedAt = Math.max(c.lastViewedAt ?? 0, now)
+				}
+				return next
+			})
 			for (const state of this.sessions.values()) {
 				if (state.info.sessionId === sessionId || state.info.taskId === sessionId) {
 					if (state.info.status === "running") {
@@ -2106,7 +2198,11 @@ export class ParallelManager {
 			if (!liveMatch) {
 				continue
 			}
-			if (!liveRunningIds.has(liveMatch.taskId) && !this.isWaitingForChildren(liveMatch.taskId) && !session.waitingForChildren) {
+			if (
+				!liveRunningIds.has(liveMatch.taskId) &&
+				!this.isWaitingForChildren(liveMatch.taskId) &&
+				!session.waitingForChildren
+			) {
 				session.status = "completed"
 				session.endedAt = now
 				for (const state of this.sessions.values()) {

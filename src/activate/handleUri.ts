@@ -32,9 +32,16 @@ export const handleUri = async (uri: vscode.Uri) => {
 
 	// kilocode_change start: same as clicking data-testid="parallel-rail-folder-name".
 	if (path === "/newConversation" || path === "/newChat") {
-		const folder =
-			query.get("folder") ?? query.get("folderPath") ?? query.get("path") ?? query.get("name") ?? ""
+		const folder = query.get("folder") ?? query.get("folderPath") ?? query.get("path") ?? query.get("name") ?? ""
 		await vscode.commands.executeCommand(`${Package.name}.newConversation`, folder)
+		return
+	}
+
+	// kilocode_change start: create a parallel workspace then spawn an independent sibling.
+	if (path === "/createWorkspace" || path === "/newWorkspace") {
+		const name = query.get("name") ?? query.get("workspace") ?? query.get("workspaceName") ?? ""
+		const folder = query.get("folder") ?? query.get("folderPath") ?? query.get("path") ?? query.get("cwd") ?? ""
+		await vscode.commands.executeCommand(`${Package.name}.createWorkspace`, name, folder)
 		return
 	}
 

@@ -6,6 +6,7 @@ const getVisibleInstance = vi.fn()
 const getActiveInstances = vi.fn((): unknown[] => [])
 const readFile = vi.fn()
 const unlink = vi.fn()
+const stat = vi.fn()
 const mkdir = vi.fn()
 const writeFile = vi.fn()
 const rename = vi.fn()
@@ -24,6 +25,7 @@ vi.mock("../../core/webview/ClineProvider", () => ({
 vi.mock("fs/promises", () => ({
 	readFile: (filePath: string, encoding?: BufferEncoding) => readFile(filePath, encoding),
 	unlink: (filePath: string) => unlink(filePath),
+	stat: (filePath: string) => stat(filePath),
 	mkdir: (...args: unknown[]) => mkdir(...args),
 	writeFile: (...args: unknown[]) => writeFile(...args),
 	rename: (...args: unknown[]) => rename(...args),
@@ -31,8 +33,11 @@ vi.mock("fs/promises", () => ({
 
 import {
 	consumeWakePayloadAfterSidebarReady,
+	isFreshWakePayload,
+	discardDefaultSendPayload,
 	isEmptySiblingConversation,
 	parseSendPayloadBody,
+	resolveProviderForConversation,
 	selectParallelConversation,
 	selectSendPayloadForAck,
 	sendParallelConversationMessage,
@@ -84,11 +89,15 @@ describe("selectParallelConversation", () => {
 		} as unknown as ClineProvider
 
 		await sendParallelConversationMessage(provider, "cv-empty", "续1")
-		expect(webviewMessageHandler).toHaveBeenCalledTimes(1)
-		expect(webviewMessageHandler).toHaveBeenCalledWith(provider, {
+		expect(webviewMessageHandler).toHaveBeenNthCalledWith(1, provider, {
+			type: "parallel.selectConversation",
+			text: "cv-empty",
+		})
+		expect(webviewMessageHandler).toHaveBeenNthCalledWith(2, provider, {
 			type: "newTask",
 			text: "续1",
 		})
+		expect(webviewMessageHandler).toHaveBeenCalledTimes(2)
 		expect(provider.postMessageToWebview).not.toHaveBeenCalled()
 	})
 
@@ -403,13 +412,52 @@ describe("consumeWakePayloadAfterSidebarReady", () => {
 		getActiveInstances.mockReturnValue([])
 		readFile.mockReset()
 		unlink.mockReset()
+		stat.mockReset()
+		stat.mockResolvedValue({ isFile: () => true, mtimeMs: Date.now() })
 	})
 
 	it("does not consume the payload file when no provider is available", async () => {
-		readFile.mockResolvedValue(JSON.stringify({ id: "cv-empty", text: "你已被自动程序激活" }))
+		readFile.mockResolvedValue(
+			JSON.stringify({ id: "cv-empty", text: "你已被自动程序激活", createdAt: Date.now() }),
+		)
 		await expect(consumeWakePayloadAfterSidebarReady({ appendLine: vi.fn() }, 1)).resolves.toBe(false)
 		expect(unlink).not.toHaveBeenCalled()
 		expect(webviewMessageHandler).not.toHaveBeenCalled()
+	})
+
+	it("does not inject into the visible chat when the sibling is missing", async () => {
+		const visible = {
+			isViewVisible: true,
+			parallelManager: {
+				getConversation: vi.fn().mockResolvedValue(undefined),
+				conversationForSession: vi.fn().mockReturnValue(undefined),
+			},
+			showTaskWithId: vi.fn(),
+			postMessageToWebview: vi.fn(),
+		} as unknown as ClineProvider
+		getVisibleInstance.mockReturnValue(visible)
+		getActiveInstances.mockReturnValue([visible])
+		readFile.mockResolvedValue(
+			JSON.stringify({ id: "cv-missing", text: "不应打进本对话", token: "ghost-token", createdAt: Date.now() }),
+		)
+		await expect(consumeWakePayloadAfterSidebarReady({ appendLine: vi.fn() }, 1, visible)).resolves.toBe(false)
+		expect(webviewMessageHandler).not.toHaveBeenCalled()
+		expect(visible.postMessageToWebview).not.toHaveBeenCalled()
+		expect(unlink).not.toHaveBeenCalled()
+	})
+
+	it("resolveProviderForConversation does not fall back to the visible instance", async () => {
+		const visible = {
+			isViewVisible: true,
+			cwd: "/media/kurz/aleber/vscode/deeptask",
+			parallelManager: {
+				getConversation: vi.fn().mockResolvedValue(undefined),
+				conversationForSession: vi.fn().mockReturnValue(undefined),
+			},
+		} as unknown as ClineProvider
+		getVisibleInstance.mockReturnValue(visible)
+		getActiveInstances.mockReturnValue([visible])
+		await expect(resolveProviderForConversation("cv-missing", visible)).resolves.toBeUndefined()
 	})
 	it("sends immediately through a registered provider even if the sidebar is not yet visible", async () => {
 		const provider = {
@@ -425,7 +473,9 @@ describe("consumeWakePayloadAfterSidebarReady", () => {
 			showTaskWithId: vi.fn(),
 			postMessageToWebview: vi.fn(),
 		} as unknown as ClineProvider
-		readFile.mockResolvedValue(JSON.stringify({ id: "cv-empty", text: "你已被自动程序激活", token: "fast-wake" }))
+		readFile.mockResolvedValue(
+			JSON.stringify({ id: "cv-empty", text: "你已被自动程序激活", token: "fast-wake", createdAt: Date.now() }),
+		)
 		unlink.mockResolvedValue(undefined)
 		mkdir.mockResolvedValue(undefined)
 		writeFile.mockResolvedValue(undefined)
@@ -459,7 +509,9 @@ describe("consumeWakePayloadAfterSidebarReady", () => {
 		} as unknown as ClineProvider
 		getVisibleInstance.mockReturnValue(provider)
 		getActiveInstances.mockReturnValue([provider])
-		readFile.mockResolvedValue(JSON.stringify({ id: "cv-live", text: "wake", token: "busy-token" }))
+		readFile.mockResolvedValue(
+			JSON.stringify({ id: "cv-live", text: "wake", token: "busy-token", createdAt: Date.now() }),
+		)
 		unlink.mockResolvedValue(undefined)
 		mkdir.mockResolvedValue(undefined)
 		writeFile.mockResolvedValue(undefined)
@@ -526,7 +578,9 @@ describe("consumeWakePayloadAfterSidebarReady", () => {
 		} as unknown as ClineProvider
 		getVisibleInstance.mockReturnValue(provider)
 		getActiveInstances.mockReturnValue([provider])
-		readFile.mockResolvedValue(JSON.stringify({ id: "cv-empty", text: "wake", token: "failed-wake-token" }))
+		readFile.mockResolvedValue(
+			JSON.stringify({ id: "cv-empty", text: "wake", token: "failed-wake-token", createdAt: Date.now() }),
+		)
 		unlink.mockResolvedValue(undefined)
 		webviewMessageHandler.mockRejectedValueOnce(new Error("send failed"))
 
@@ -554,7 +608,12 @@ describe("consumeWakePayloadAfterSidebarReady", () => {
 		getVisibleInstance.mockReturnValue(provider)
 		getActiveInstances.mockReturnValue([provider])
 		readFile.mockResolvedValue(
-			JSON.stringify({ id: "cv-empty", text: "你已被自动程序激活", token: "wake-token-1" }),
+			JSON.stringify({
+				id: "cv-empty",
+				text: "你已被自动程序激活",
+				token: "wake-token-1",
+				createdAt: Date.now(),
+			}),
 		)
 		unlink.mockResolvedValue(undefined)
 		mkdir.mockResolvedValue(undefined)
@@ -578,5 +637,87 @@ describe("consumeWakePayloadAfterSidebarReady", () => {
 			type: "newTask",
 			text: "你已被自动程序激活",
 		})
+	})
+
+	it("treats missing createdAt as stale unless the file mtime is still fresh", () => {
+		const now = Date.now()
+		expect(isFreshWakePayload({ text: "wake" }, now)).toBe(false)
+		expect(isFreshWakePayload({ text: "wake" }, now, now)).toBe(true)
+		expect(isFreshWakePayload({ text: "wake" }, now, now - 120_000)).toBe(false)
+		expect(isFreshWakePayload({ text: "wake", createdAt: now }, now)).toBe(true)
+		expect(isFreshWakePayload({ text: "wake", createdAt: now - 120_000 }, now, now)).toBe(false)
+	})
+
+	it("unlinks a stale mtime payload without parsing the prompt body", async () => {
+		const appendLine = vi.fn()
+		const provider = {
+			isViewVisible: true,
+			parallelManager: { getConversation: vi.fn(), conversationForSession: vi.fn() },
+		} as unknown as ClineProvider
+		stat.mockResolvedValue({ isFile: () => true, mtimeMs: Date.now() - 120_000 })
+		unlink.mockResolvedValue(undefined)
+		readFile.mockRejectedValue(new Error("must not parse stale payload"))
+		getVisibleInstance.mockReturnValue(provider)
+		getActiveInstances.mockReturnValue([provider])
+
+		await expect(consumeWakePayloadAfterSidebarReady({ appendLine }, 20, provider)).resolves.toBe(false)
+
+		expect(unlink).toHaveBeenCalled()
+		expect(readFile).not.toHaveBeenCalled()
+		expect(webviewMessageHandler).not.toHaveBeenCalled()
+		expect(appendLine).toHaveBeenCalledWith(expect.stringContaining("unlink without parse"))
+	})
+
+	it("does not send a just-consumed payload whose createdAt is stale", async () => {
+		const provider = {
+			isViewVisible: true,
+			parallelManager: { getConversation: vi.fn(), conversationForSession: vi.fn() },
+		} as unknown as ClineProvider
+		stat.mockResolvedValue({ isFile: () => true, mtimeMs: Date.now() })
+		readFile.mockResolvedValue(
+			JSON.stringify({ id: "cv-stale", text: "stale wake", createdAt: Date.now() - 120_000 }),
+		)
+		unlink.mockResolvedValue(undefined)
+		getVisibleInstance.mockReturnValue(provider)
+		getActiveInstances.mockReturnValue([provider])
+
+		await expect(consumeWakePayloadAfterSidebarReady(undefined, 20, provider)).resolves.toBe(false)
+		expect(unlink).toHaveBeenCalled()
+		expect(webviewMessageHandler).not.toHaveBeenCalled()
+	})
+
+	it("sends a just-written payload that omits createdAt when the file mtime is still fresh", async () => {
+		const provider = {
+			isViewVisible: true,
+			parallelManager: {
+				getConversation: vi.fn().mockResolvedValue({
+					id: "cv-empty",
+					folderPath: "/media/kurz/aleber/vscode/deeptask",
+					workspacePath: "/media/kurz/aleber/vscode/deeptask",
+				}),
+				conversationForSession: vi.fn(),
+			},
+			showTaskWithId: vi.fn(),
+			postMessageToWebview: vi.fn(),
+		} as unknown as ClineProvider
+		stat.mockResolvedValue({ isFile: () => true, mtimeMs: Date.now() })
+		readFile.mockResolvedValue(JSON.stringify({ id: "cv-empty", text: "关窗后激活", token: "wake-mtime-1" }))
+		unlink.mockResolvedValue(undefined)
+		mkdir.mockResolvedValue(undefined)
+		writeFile.mockResolvedValue(undefined)
+		rename.mockResolvedValue(undefined)
+		getVisibleInstance.mockReturnValue(provider)
+		getActiveInstances.mockReturnValue([provider])
+
+		await expect(consumeWakePayloadAfterSidebarReady({ appendLine: vi.fn() }, 1000, provider)).resolves.toBe(true)
+		expect(webviewMessageHandler).toHaveBeenCalledWith(provider, {
+			type: "newTask",
+			text: "关窗后激活",
+		})
+		expect(writeFile).toHaveBeenCalledWith(
+			expect.stringContaining("send-ack-wake-mtime-1.json."),
+			expect.stringContaining('"token":"wake-mtime-1"'),
+			"utf8",
+		)
 	})
 })

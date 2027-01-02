@@ -851,7 +851,10 @@ describe("ExtensionStateContext", () => {
 			)
 		})
 
-		const after = JSON.parse(screen.getByTestId("cline-messages").textContent!) as Array<{ ts: number; text?: string }>
+		const after = JSON.parse(screen.getByTestId("cline-messages").textContent!) as Array<{
+			ts: number
+			text?: string
+		}>
 		expect(after.map((row) => row.ts)).toEqual([20, 21, 22, 23])
 		expect(after.some((row) => row.ts === 24 || row.ts === 25)).toBe(false)
 		expect(JSON.parse(screen.getByTestId("transcript-length").textContent!)).toBe(26)
@@ -1072,5 +1075,33 @@ describe("mergeExtensionState", () => {
 		const result = mergeExtensionState(prevState, newState)
 		expect(result.currentTaskItem).toMatchObject({ id: "task-a", task: "live prompt" })
 		expect(result.taskMessage).toEqual({ ts: 1, type: "say", say: "task", text: "live prompt" })
+	})
+
+	it("drops omitted isActivelyRunning when switching chats so a leftover true cannot leak", () => {
+		const prevState = {
+			version: "",
+			clineMessages: [{ ts: 1, type: "say", say: "text", text: "A", partial: true }],
+			currentTaskItem: { id: "task-a", number: 1, ts: 1, task: "A" },
+			isActivelyRunning: true,
+			apiConfiguration: { providerId: "openrouter" },
+			experiments: {},
+			customModePrompts: {},
+			customSupportPrompts: {},
+		} as unknown as ExtensionState
+		const newState = {
+			version: "",
+			clineMessages: [{ ts: 2, type: "say", say: "text", text: "B", partial: true }],
+			currentTaskItem: { id: "task-b", number: 2, ts: 2, task: "B" },
+			transcriptPageTaskId: "task-b",
+			transcriptPageInstanceId: "inst-b",
+			apiConfiguration: { providerId: "openrouter" },
+			experiments: {},
+			customModePrompts: {},
+			customSupportPrompts: {},
+		} as unknown as ExtensionState
+
+		const result = mergeExtensionState(prevState, newState)
+		expect(result.isActivelyRunning).toBeUndefined()
+		expect(result.currentTaskItem).toMatchObject({ id: "task-b" })
 	})
 })

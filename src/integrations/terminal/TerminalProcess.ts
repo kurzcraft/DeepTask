@@ -375,21 +375,21 @@ export class TerminalProcess extends BaseTerminalProcess {
 			}
 			// kilocode_change end
 
-		// Command output started, accumulate data without filtering.
-		// notice to future programmers: do not add escape sequence
-		// filtering here: fullOutput cannot change in length (see getUnretrievedOutput),
-		// and chunks may not be complete so you cannot rely on detecting or removing escape sequences mid-stream.
-		// kilocode_change: ring-cap fullOutput so a multi-gigabyte training log can
-		// never grow the extension host heap without bound. When old characters are
-		// evicted, pull lastRetrievedIndex back by the same amount so
-		// getUnretrievedOutput() keeps returning only the unseen tail.
-		const nextFullLength = this.fullOutput.length + data.length
-		if (nextFullLength > MAX_TERMINAL_BUFFER_CHARS) {
-			const evicted = nextFullLength - MAX_TERMINAL_BUFFER_CHARS
-			this.droppedOutputChars += evicted
-			this.lastRetrievedIndex = Math.max(0, this.lastRetrievedIndex - evicted)
-		}
-		this.fullOutput = appendBoundedBuffer(this.fullOutput, data)
+			// Command output started, accumulate data without filtering.
+			// notice to future programmers: do not add escape sequence
+			// filtering here: fullOutput cannot change in length (see getUnretrievedOutput),
+			// and chunks may not be complete so you cannot rely on detecting or removing escape sequences mid-stream.
+			// kilocode_change: ring-cap fullOutput so a multi-gigabyte training log can
+			// never grow the extension host heap without bound. When old characters are
+			// evicted, pull lastRetrievedIndex back by the same amount so
+			// getUnretrievedOutput() keeps returning only the unseen tail.
+			const nextFullLength = this.fullOutput.length + data.length
+			if (nextFullLength > MAX_TERMINAL_BUFFER_CHARS) {
+				const evicted = nextFullLength - MAX_TERMINAL_BUFFER_CHARS
+				this.droppedOutputChars += evicted
+				this.lastRetrievedIndex = Math.max(0, this.lastRetrievedIndex - evicted)
+			}
+			this.fullOutput = appendBoundedBuffer(this.fullOutput, data)
 
 			// The end marker is the command boundary. VS Code may keep the shared stream
 			// open and immediately emit the interactive prompt (including carriage-return
@@ -469,27 +469,12 @@ export class TerminalProcess extends BaseTerminalProcess {
 			const cleanedPreOutput = this.removeEscapeSequences(preOutput).trim()
 
 			if (cleanedPreOutput.length === 0) {
-				// The stream produced no usable data at all (dropped stream, competing
-				// consumer, or completion-before-stream ordering). Fall back to the
-				// visible terminal transcript for the last command so the executed
-				// command's output still reaches the model instead of an empty result.
-				let screenFallback = ""
-
-				try {
-					// Activate this process's own terminal before copying; the
-					// clipboard recovery otherwise reads whichever panel is focused.
-					screenFallback = (await Terminal.getTerminalContents(1, this.terminal.terminal)).trim()
-				} catch (error) {
-					console.warn("[TerminalProcess] Terminal screen fallback failed:", error)
-				}
-
-				this.fullOutput = screenFallback
-
-				this.emit(
-					"completed",
-					`${screenFallback}\n<VSCE shell integration start marker missing and stream data was empty; terminal screen content used as fallback output.>`,
-				)
-				this.continueAfterPidGrace(screenFallback)
+				// kilocode_change: empty streams start a 5s pid= grace. Never copy
+				// the visible buffer — getTerminalContents selects the terminal
+				// (blue jump). pid= is recovered only from in-memory fullOutput.
+				this.fullOutput = ""
+				this.emit("completed", "\n<VSCE shell integration start marker missing and stream data was empty.>")
+				this.continueAfterPidGrace("")
 				return
 			}
 
@@ -499,30 +484,22 @@ export class TerminalProcess extends BaseTerminalProcess {
 			// went straight to the terminal buffer. Preserving that echo as the
 			// "output" shows the model the command text instead of its results and
 			// made users report the output as swallowed. Strip the echo first; if
-			// nothing meaningful remains, recover the visible terminal transcript.
+			// nothing meaningful remains, complete without selecting the terminal.
 			const preservedRaw = this.removeEscapeSequences(preOutput).trim()
 			const strippedEcho = this.removeEscapeSequences(this.stripLeadingEchoAndPrompt(preOutput, command)).trim()
 
-			// A marker-less stream whose only real content was the command echo (or
-			// that carried no data at all) cannot satisfy any output requirement:
-			// recover from the visible terminal transcript instead.
+			// A marker-less stream whose only real content was the command echo
+			// (or that carried no data at all) cannot satisfy any output
+			// requirement. Do not copy the visible buffer here — that selects
+			// the terminal (blue jump) at command end. Echo-only completes
+			// immediately; delayed pid= recovery is only for empty streams.
 			if (preservedRaw.length === 0 || strippedEcho.length === 0) {
-				let screenFallback = ""
-
-				try {
-					screenFallback = (await Terminal.getTerminalContents(1, this.terminal.terminal)).trim()
-				} catch (error) {
-					console.warn("[TerminalProcess] Terminal screen fallback failed:", error)
-				}
-
-				const recovered = screenFallback.length > 0 ? screenFallback : preservedRaw
-				this.fullOutput = recovered
-
+				this.fullOutput = preservedRaw
 				this.emit(
 					"completed",
-					`${recovered}\n<VSCE shell integration start marker missing; stream carried only the command echo or no data; terminal screen content used to recover the command output.>`,
+					`${preservedRaw}\n<VSCE shell integration start marker missing; stream carried only the command echo or no data.>`,
 				)
-				this.continueAfterPidGrace(recovered)
+				this.continueAfterPidGrace(preservedRaw)
 				return
 			}
 			// kilocode_change end
@@ -550,32 +527,10 @@ export class TerminalProcess extends BaseTerminalProcess {
 		// so that api request stalls to let diagnostics catch up").
 		this.stopHotTimer()
 		let output = this.removeEscapeSequences(this.fullOutput)
-		// Capture emptiness *before* screen fallback. Fork-and-exit daemons
-		// close the parent shell with an empty stream, then print `pid=` a
-		// moment later. Fallback leftover text must not look like real output
-		// and immediately continue() — that tears down onLine too early.
-		const streamWasEmpty = output.trim().length === 0
-
-		// kilocode_change: a competing stream consumer (or a VS Code stream race)
-		// can leave fullOutput empty even though the C/D markers framed normally.
-		// An empty result would starve the model of the command output entirely,
-		// so recover from the visible terminal transcript as a last resort.
-		if (streamWasEmpty) {
-			let screenFallback = ""
-
-			try {
-				screenFallback = (await Terminal.getTerminalContents(1, this.terminal.terminal)).trim()
-			} catch (error) {
-				console.warn("[TerminalProcess] Terminal screen fallback failed:", error)
-			}
-
-			if (screenFallback.length > 0) {
-				this.fullOutput = screenFallback
-				output = screenFallback
-				output +=
-					"\n<VSCE command stream produced no data; terminal screen content used to recover the command output.>"
-			}
-		}
+		// kilocode_change: do not copy leftover prompt text from the visible
+		// terminal here — that select-all flash is the end-of-command blue jump.
+		// C/D-framed streams continue immediately; delayed pid= recovery is
+		// only for marker-less empty streams, and never via screen selection.
 
 		if (missingShellExecutionEndEvent) {
 			output +=
@@ -592,21 +547,26 @@ export class TerminalProcess extends BaseTerminalProcess {
 		}
 		this.hasCompleted = true
 		this.emit("completed", output)
-		const combined = this.removeEscapeSequences(`${this.fullOutput}\n${output}`)
-		if (/(?:^|\n)pid=\d+/.test(combined)) {
-			this.emit("continue")
-		} else {
-			this.continueAfterPidGrace(combined)
-		}
+		this.continue()
 	}
 
 	/**
-		* Keep the line listener for 5s after a marker-less / empty complete so a
-		* delayed `pid=` (fork-and-exit daemons) can still promote onto the rail.
-		*/
+	 * Keep the line listener for 5s after a marker-less / empty complete so a
+	 * delayed `pid=` (fork-and-exit daemons) can still promote onto the rail.
+	 * Poll in-memory output only. Selecting the terminal to copy the screen
+	 * every 50ms flashes the selection (blue jump) at the end of a command.
+	 */
 	private continueAfterPidGrace(seedOutput: string): void {
 		const pidRe = /(?:^|\n)pid=\d+/
-		if (pidRe.test(this.removeEscapeSequences(`${this.fullOutput}\n${seedOutput}`))) {
+		const combined = this.removeEscapeSequences(`${this.fullOutput}\n${seedOutput}`)
+		if (pidRe.test(combined)) {
+			this.continue()
+			return
+		}
+		// Real command output is already in hand. Do not stall 5s or select the
+		// terminal looking for a daemon pid= that will never appear. Echo-only
+		// callers pass "" so a delayed pid= can still be recovered at timeout.
+		if (seedOutput.trim().length > 0) {
 			this.continue()
 			return
 		}
@@ -616,24 +576,13 @@ export class TerminalProcess extends BaseTerminalProcess {
 			if (this.isReleased) {
 				return
 			}
-			let recovered = this.removeEscapeSequences(this.fullOutput)
-			if (!pidRe.test(recovered)) {
-				try {
-					// Last-command-only (1) drops a late pid= that landed on
-					// a later line / leftover prompt. Poll several commands.
-					const screen = (await Terminal.getTerminalContents(8, this.terminal.terminal)).trim()
-					if (pidRe.test(screen)) {
-						this.fullOutput = this.fullOutput ? `${this.fullOutput}\n${screen}` : screen
-						recovered = this.removeEscapeSequences(this.fullOutput)
-						if (this.isListening) {
-							this.emit("line", screen)
-						}
-					}
-				} catch {
-					// Screen poll is best-effort during the pid= grace.
-				}
-			}
-			if (pidRe.test(recovered) || Date.now() - startedAt >= graceMs) {
+			const recovered = this.removeEscapeSequences(this.fullOutput)
+			const timedOut = Date.now() - startedAt >= graceMs
+			// kilocode_change: never select the terminal. getTerminalContents
+			// (selectToPreviousCommand + copy) is the end-of-command blue jump,
+			// including a single timeout snapshot. pid= is recovered only from
+			// in-memory fullOutput.
+			if (pidRe.test(recovered) || timedOut) {
 				this.continue()
 				return
 			}

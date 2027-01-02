@@ -355,5 +355,50 @@ class OpenWindowServiceTests(unittest.TestCase):
         self.assertIn("send-payload.json", uri)
 
 
+class HostProtocolTests(unittest.TestCase):
+    def test_status_stdout_has_no_pid_equals(self) -> None:
+        args = Namespace(task_id="tid", on="")
+        state = MagicMock()
+        state.exists.return_value = True
+        state.read_text.return_value = '{"pid": 4242, "task_id": "tid"}'
+        state.__str__.return_value = "/tmp/state.json"
+        with (
+            patch.object(self_wake, "iter_hook_pid_files", return_value=[("all-windows-closed", Path("/tmp/x"))]),
+            patch.object(self_wake, "read_pid", return_value=4242),
+            patch.object(self_wake, "pid_path", return_value=Path("/tmp/x")),
+            patch.object(self_wake, "STATE_FILE", state),
+            patch("builtins.print") as printed,
+        ):
+            self.assertEqual(self_wake.cmd_status(args), 0)
+        stdout = "\n".join(str(call.args[0]) for call in printed.call_args_list if call.args)
+        self.assertNotIn("pid=", stdout)
+        self.assertIn("daemon=4242", stdout)
+        self.assertIn('"daemon": 4242', stdout)
+
+    def test_already_running_start_stdout_has_no_pid_equals(self) -> None:
+        args = Namespace(
+            task_id="tid",
+            on=self_wake.TRIGGER_ALL_CLOSED,
+            every=0,
+            delay=0,
+            message="wake",
+            workspace="/tmp/workspace",
+            title_substr="",
+            workspace_hint="",
+        )
+        with (
+            patch.object(self_wake, "refuse_close_window_service", return_value=""),
+            patch.object(self_wake, "stop_foreign_daemons", return_value=[]),
+            patch.object(self_wake, "read_pid", return_value=4242),
+            patch.object(self_wake, "read_cmdline", return_value=["python", "self_wake.py", "--task-id", "tid"]),
+            patch.object(self_wake, "cmdline_task_id", return_value="tid"),
+            patch("builtins.print") as printed,
+        ):
+            self.assertEqual(self_wake.cmd_start(args), 0)
+        stdout = "\n".join(str(call.args[0]) for call in printed.call_args_list if call.args)
+        self.assertNotIn("pid=", stdout)
+        self.assertIn("already_running daemon=4242", stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

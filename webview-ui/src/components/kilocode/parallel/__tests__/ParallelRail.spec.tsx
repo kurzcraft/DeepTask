@@ -866,6 +866,7 @@ describe("ParallelRail", () => {
 						sessionId: "task-2",
 						title: "Background chat",
 						lastActiveAt: 2,
+						lastViewedAt: 1,
 					}),
 				]}
 				activeConversationId="cv-1"
@@ -885,6 +886,7 @@ describe("ParallelRail", () => {
 						title: "Background chat",
 						lastActiveAt: 2,
 						completedAt: 3,
+						lastViewedAt: 1,
 					}),
 				]}
 				activeConversationId="cv-1"
@@ -892,6 +894,54 @@ describe("ParallelRail", () => {
 			/>,
 		)
 		expect(screen.getByTestId("parallel-conversation-unread")).toBeInTheDocument()
+	})
+
+	test("shows an unread dot when a background conversation completes in a single frame", () => {
+		render(
+			<ParallelRail
+				sessions={[]}
+				workspaces={[]}
+				folders={[makeFolder()]}
+				conversations={[
+					makeConversation(),
+					makeConversation({
+						id: "cv-2",
+						sessionId: "task-2",
+						title: "Background chat",
+						lastActiveAt: 2,
+						completedAt: 5,
+						lastViewedAt: 2,
+					}),
+				]}
+				activeConversationId="cv-1"
+				onSelect={onSelect}
+			/>,
+		)
+		expect(screen.getByTestId("parallel-conversation-unread")).toBeInTheDocument()
+	})
+
+	test("does not mark a historical completed conversation as unread after it was viewed", () => {
+		render(
+			<ParallelRail
+				sessions={[]}
+				workspaces={[]}
+				folders={[makeFolder()]}
+				conversations={[
+					makeConversation(),
+					makeConversation({
+						id: "cv-2",
+						sessionId: "task-2",
+						title: "Old chat",
+						lastActiveAt: 2,
+						completedAt: 3,
+						lastViewedAt: 4,
+					}),
+				]}
+				activeConversationId="cv-1"
+				onSelect={onSelect}
+			/>,
+		)
+		expect(screen.queryByTestId("parallel-conversation-unread")).not.toBeInTheDocument()
 	})
 
 	test("does not keep a completed background conversation spinning when a stale running session remains", () => {
@@ -1007,8 +1057,30 @@ describe("ParallelRail", () => {
 				sessions={[]}
 				workspaces={[]}
 				folders={[makeFolder()]}
-				conversations={[makeConversation({ sessionId: "task-1", completedAt: 3 })]}
+				conversations={[makeConversation({ sessionId: "task-1", completedAt: 3, lastViewedAt: 1 })]}
 				activeConversationId="cv-1"
+				onSelect={onSelect}
+			/>,
+		)
+		expect(screen.queryByTestId("parallel-conversation-unread")).not.toBeInTheDocument()
+	})
+
+	test("does not show an unread dot after leaving a completed conversation that was viewed", () => {
+		render(
+			<ParallelRail
+				sessions={[]}
+				workspaces={[]}
+				folders={[makeFolder()]}
+				conversations={[
+					makeConversation({ sessionId: "task-1", completedAt: 3, lastViewedAt: 3 }),
+					makeConversation({
+						id: "cv-2",
+						sessionId: "task-2",
+						title: "Other chat",
+						lastActiveAt: 4,
+					}),
+				]}
+				activeConversationId="cv-2"
 				onSelect={onSelect}
 			/>,
 		)

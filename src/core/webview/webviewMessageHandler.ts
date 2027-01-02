@@ -1162,6 +1162,15 @@ export const webviewMessageHandler = async (
 					folderPath,
 					workspacePath: workspace.path,
 				}
+				try {
+					writeLastNewConversation({
+						id: conversation.id,
+						folderPath,
+						workspacePath: workspace.path,
+					})
+				} catch {
+					// URI callers cannot read the command return; disk is best-effort.
+				}
 				await provider.postStateToWebview()
 				await manager.broadcast()
 				await provider.postMessageToWebview({ type: "invoke", invoke: "newChat" })

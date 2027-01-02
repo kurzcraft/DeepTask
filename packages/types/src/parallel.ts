@@ -101,6 +101,10 @@ export const parallelConversationSchema = z.object({
 	archivedAt: z.number().optional(),
 	/** Set when a green completion_result is persisted for this conversation. */
 	completedAt: z.number().optional(),
+	// kilocode_change start
+	/** Last time the user actually viewed this conversation in the rail. */
+	lastViewedAt: z.number().optional(),
+	// kilocode_change end
 })
 
 export type ParallelConversation = z.infer<typeof parallelConversationSchema>

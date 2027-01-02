@@ -282,11 +282,6 @@ export const ParallelRail = ({
 	const [collapsedHtmlApps, setCollapsedHtmlApps] = useState<Set<string>>(new Set())
 	const [unreadConversationIds, setUnreadConversationIds] = useState<Set<string>>(new Set())
 	const didStartupCollapse = useRef(false)
-	// kilocode_change: conversations stay "seen as running" until their completedAt
-	// marker actually arrives (possibly in a later broadcast frame), so the
-	// running→completed transition can never be lost between two prop updates.
-	const seenRunningRef = useRef<Set<string>>(new Set())
-	const notifiedCompletedRef = useRef<Set<string>>(new Set())
 	const [railWidth, setRailWidth] = useState(() => {
 		try {
 			const stored = Number(window.localStorage.getItem(RAIL_WIDTH_KEY))
@@ -510,35 +505,25 @@ export const ParallelRail = ({
 	useEffect(() => {
 		setUnreadConversationIds((prev) => {
 			const next = new Set(prev)
-			for (const conversation of conversations) {
-				const wasRunning = seenRunningRef.current.has(conversation.id)
-				const isRunning = runningConversationIds.has(conversation.id)
-				if (isRunning) {
-					// Remember the conversation as having run; do not drop this
-					// marker when the running session disappears — completedAt may
-					// arrive in a later broadcast frame.
-					seenRunningRef.current.add(conversation.id)
-					notifiedCompletedRef.current.delete(conversation.id)
-				}
-				if (
-					wasRunning &&
-					!isRunning &&
-					conversation.completedAt &&
-					conversation.id !== activeConversationId &&
-					// Consume the transition exactly once per completion run.
-					!notifiedCompletedRef.current.has(conversation.id)
-				) {
-					notifiedCompletedRef.current.add(conversation.id)
-					next.add(conversation.id)
-					seenRunningRef.current.delete(conversation.id)
+			const ids = new Set(conversations.map((conversation) => conversation.id))
+			for (const id of next) {
+				if (!ids.has(id)) {
+					next.delete(id)
 				}
 			}
-			if (activeConversationId) {
-				next.delete(activeConversationId)
+			for (const conversation of conversations) {
+				const completedAt = conversation.completedAt ?? 0
+				const lastViewedAt = conversation.lastViewedAt ?? 0
+				const unread = completedAt > lastViewedAt && conversation.id !== activeConversationId
+				if (unread) {
+					next.add(conversation.id)
+				} else {
+					next.delete(conversation.id)
+				}
 			}
 			return next
 		})
-	}, [activeConversationId, conversations, runningConversationKey, runningConversationIds])
+	}, [activeConversationId, conversations])
 
 	useEffect(() => {
 		const onMove = (event: MouseEvent) => {

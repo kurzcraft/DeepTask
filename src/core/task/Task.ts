@@ -3998,7 +3998,14 @@ ${protocolHint}
 			}
 		}
 
-		const modifiedClineMessages = await this.getSavedClineMessages()
+		const savedClineMessages = await this.getSavedClineMessages()
+		const inMemoryClineMessages = this.clineMessages ?? []
+		const lastSavedTs = savedClineMessages.at(-1)?.ts ?? 0
+		const lastInMemoryTs = inMemoryClineMessages.at(-1)?.ts ?? 0
+		const modifiedClineMessages =
+			inMemoryClineMessages.length > savedClineMessages.length || lastInMemoryTs > lastSavedTs
+				? [...inMemoryClineMessages]
+				: savedClineMessages
 
 		// Remove any resume messages that may have been added before.
 		const lastRelevantMessageIndex = findLastIndex(
@@ -4042,7 +4049,13 @@ ${protocolHint}
 		}
 
 		await this.overwriteClineMessages(modifiedClineMessages)
-		this.clineMessages = await this.getSavedClineMessages()
+		const reloadedClineMessages = await this.getSavedClineMessages()
+		const lastReloadedTs = reloadedClineMessages.at(-1)?.ts ?? 0
+		const lastModifiedTs = modifiedClineMessages.at(-1)?.ts ?? 0
+		this.clineMessages =
+			reloadedClineMessages.length >= modifiedClineMessages.length && lastReloadedTs >= lastModifiedTs
+				? reloadedClineMessages
+				: modifiedClineMessages
 		// kilocode_change start
 		// Rehydrate the persisted checklist before a resumed user message establishes
 		// its model-judged work turn. The existing file is read for context; native

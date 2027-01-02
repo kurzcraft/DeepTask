@@ -1473,6 +1473,7 @@ export const useExtensionState = (): ExtensionStateContextType => {
 			transcriptWindowStartIndex: messages.transcriptWindowStartIndex,
 			transcriptHasPreviousPage: messages.transcriptHasPreviousPage,
 			transcriptHasNextPage: messages.transcriptHasNextPage,
+			transcriptTaskInstance: messages.transcriptTaskInstance,
 			parallelSessionMessages: messages.parallelSessionMessages,
 			// kilocode_change: bounded transcript diagnostics
 			clineMessagesTombstoned: messages.clineMessagesTombstoned,

@@ -50,6 +50,26 @@ describe("handleUri", () => {
 		)
 	})
 
+	it("creates a parallel workspace then spawns an independent sibling", async () => {
+		const vscodeApi = await import("vscode")
+		await handleUri(uri("/createWorkspace", "name=ws-live&folder=Scientist"))
+		expect(vscodeApi.commands.executeCommand).toHaveBeenCalledWith(
+			"deeptask.createWorkspace",
+			"ws-live",
+			"Scientist",
+		)
+	})
+
+	it("accepts workspaceName and folderPath on /newWorkspace", async () => {
+		const vscodeApi = await import("vscode")
+		await handleUri(uri("/newWorkspace", "workspaceName=ws-live&folderPath=/media/kurz/aleber/vscode/Scientist"))
+		expect(vscodeApi.commands.executeCommand).toHaveBeenCalledWith(
+			"deeptask.createWorkspace",
+			"ws-live",
+			"/media/kurz/aleber/vscode/Scientist",
+		)
+	})
+
 	it("forwards file= as the payload path for sendConversationMessage to read", async () => {
 		const vscodeApi = await import("vscode")
 		await handleUri(uri("/sendConversationMessage", "id=cv-empty&file=/tmp/continue.txt"))

@@ -116,13 +116,13 @@ describe("TerminalProcess multi-line stuck-command regression (9.1.4)", () => {
 		// stays open forever.
 		const chunks: Chunk[] = [
 			"\x1b]633;A\x07\x1b]633;B\x07",
-			"python3 -c \"\n",
+			'python3 -c "\n',
 			"import json\n",
 			"d = json.load(open('tools.json'))\n",
 			"print(json.dumps(d)[:120])\n",
-			"\"\n",
+			'"\n',
 			'{"tools": {"readFile": {"linesRange"',
-			": \" (lines {{start}}-{{end}})\"}}\n",
+			': " (lines {{start}}-{{end}})"}}\n',
 			"\x1b]633;A\x07\x1b]633;B\x07",
 		]
 
@@ -227,11 +227,10 @@ describe("TerminalProcess multi-line stuck-command regression (9.1.4)", () => {
 	}, 8_000)
 
 	// kilocode_change start: 9.1.4 stage-4b swallowed-output recovery
-	it("recovers output from the terminal screen when a marker-less stream carried only the bare command echo", async () => {
-		// No OSC markers at all: the stream only carried the echoed command line
-		// while the real output went straight to the terminal buffer. After the
-		// shell completion deadline the process must recover via the screen
-		// transcript instead of returning the bare echo as the "output".
+	it("does not copy the terminal screen when a marker-less stream carried only the bare command echo", async () => {
+		// No OSC markers at all: the stream only carried the echoed command line.
+		// Copying the visible buffer here is the end-of-command blue jump, so
+		// echo-only streams complete without a screen snapshot.
 		const chunks: Chunk[] = ["grep -rn 'match' src\n"]
 
 		const { process, mockTerminal } = setupTerminal(createNeverClosingStream(chunks))
@@ -253,28 +252,22 @@ describe("TerminalProcess multi-line stuck-command regression (9.1.4)", () => {
 		])
 
 		expect(output).toBeDefined()
-		expect(output).toContain("src/foo.ts:42:const match = 7")
-		expect(output).toContain("terminal screen content used to recover the command output")
+		expect(output).toContain("stream carried only the command echo or no data")
+		expect(output).not.toContain("terminal screen content used")
 		expect(output).not.toContain("raw terminal output preserved")
-		expect(screenSpy).toHaveBeenCalledWith(1, mockTerminal)
+		expect(screenSpy).not.toHaveBeenCalled()
 		screenSpy.mockRestore()
 	}, 8_000)
 
-	it("recovers output from the terminal screen when C/D markers framed an empty stream", async () => {
-		// Markers framed normally but no data ever arrived between C and D
-		// (competing consumer / stream race). The empty result must be replaced
-		// with the visible terminal transcript.
-		const chunks: Chunk[] = [
-			"\x1b]633;A\x07\x1b]633;B\x07",
-			"\x1b]633;C\x07",
-			"\x1b]633;D\x07",
-		]
+	it("does not copy the terminal screen when C/D markers framed an empty stream", async () => {
+		// Markers framed normally but no data ever arrived between C and D.
+		// Immediate screen copy is the end-of-command blue jump; empty C/D
+		// streams complete without selecting the terminal.
+		const chunks: Chunk[] = ["\x1b]633;A\x07\x1b]633;B\x07", "\x1b]633;C\x07", "\x1b]633;D\x07"]
 
 		const { process, mockTerminal } = setupTerminal(createNeverClosingStream(chunks))
 
-		const screenSpy = vi
-			.spyOn(Terminal, "getTerminalContents")
-			.mockResolvedValue("user@host:~/proj$ echo hi\nhi")
+		const screenSpy = vi.spyOn(Terminal, "getTerminalContents").mockResolvedValue("user@host:~/proj$ echo hi\nhi")
 
 		const completed = new Promise<string | undefined>((resolve) => {
 			process.once("completed", (output) => resolve(output))
@@ -288,9 +281,8 @@ describe("TerminalProcess multi-line stuck-command regression (9.1.4)", () => {
 		])
 
 		expect(output).toBeDefined()
-		expect(output).toContain("hi")
-		expect(output).toContain("terminal screen content used to recover the command output")
-		expect(screenSpy).toHaveBeenCalledWith(1, mockTerminal)
+		expect(output).not.toContain("terminal screen content used")
+		expect(screenSpy).not.toHaveBeenCalled()
 		screenSpy.mockRestore()
 	}, 8_000)
 	// kilocode_change end

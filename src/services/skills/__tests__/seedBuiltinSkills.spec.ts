@@ -86,6 +86,17 @@ describe("seedBuiltinSkills", () => {
 		)
 	})
 
+	it("ships universe-memory with show --id and search --query", async () => {
+		const skillRoot = path.resolve(__dirname, "../../../defaults/skills/universe-memory")
+		const script = await fs.readFile(path.join(skillRoot, "universe_memory.py"), "utf8")
+		const skill = await fs.readFile(path.join(skillRoot, "SKILL.md"), "utf8")
+		expect(script).toContain('subparsers.add_parser("show")')
+		expect(script).toContain('show_parser.add_argument("--id"')
+		expect(script).toContain('search_parser.add_argument("--query"')
+		expect(skill).toContain("show --id")
+		expect(skill).toContain("search --query")
+	})
+
 	it("ships chrome-devtools-mcp-cli without machine-local paths", async () => {
 		const skillRoot = path.resolve(__dirname, "../../../defaults/skills/chrome-devtools-mcp-cli")
 		const forbidden = ["/home/kurz", "/media/kurz", "AgentMCPS", "kurz@", "chrome-takeover"]
@@ -97,5 +108,19 @@ describe("seedBuiltinSkills", () => {
 				expect(body.includes(needle), `${rel} leaked ${needle}`).toBe(false)
 			}
 		}
+	})
+
+	it("ships deeptask-spawn-agent as a sibling-conversation skill, not a subagent", async () => {
+		const skillRoot = path.resolve(__dirname, "../../../defaults/skills/deeptask-spawn-agent")
+		const skill = await fs.readFile(path.join(skillRoot, "SKILL.md"), "utf8")
+		const script = await fs.readFile(path.join(skillRoot, "scripts", "spawn_agent.py"), "utf8")
+		expect(skill).toContain("deeptask.newConversation")
+		expect(skill).toContain("sendConversationMessage")
+		expect(skill).toContain("registerMainFolder")
+		expect(skill).toContain("dispatch_subagents")
+		expect(skill).toMatch(/不是[\s\S]*dispatch_subagents|不要[\s\S]*dispatch_subagents/)
+		expect(script).toContain("/newConversation?")
+		expect(script).toContain("/sendConversationMessage?")
+		expect(script).toContain("refusing --new-window")
 	})
 })

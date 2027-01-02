@@ -913,9 +913,26 @@ export class ClineProvider
 		}
 	}
 
+	private parkedContinuationMatchesLastUser(
+		task: Task,
+		parked: { text: string; options?: UserContinuationOptions },
+	): boolean {
+		if (parked.options?.kind === "edited_resend") {
+			return false
+		}
+		const lastUserFeedback = [...(task.clineMessages ?? [])]
+			.reverse()
+			.find((message) => message.type === "say" && message.say === "user_feedback")
+		return lastUserFeedback !== undefined && lastUserFeedback.text === parked.text
+	}
+
 	private async deliverParkedContinuationAfterSkippedRehydrate(task: Task): Promise<void> {
 		const parked = this.consumePendingCancelledTaskContinuation(task.taskId)
 		if (!parked) {
+			return
+		}
+		if (this.parkedContinuationMatchesLastUser(task, parked)) {
+			this.log(`[cancelTask] Discarding parked last-user continuation after skipped rehydrate on ${task.taskId}`)
 			return
 		}
 		this.log(`[cancelTask] Delivering parked continuation after skipped rehydrate on ${task.taskId}`)
@@ -2011,13 +2028,15 @@ export class ClineProvider
 
 		// Listen for when the panel becomes visible.
 		// https://github.com/microsoft/vscode-discussions/discussions/840
+		// Do not consume leftover wake payloads on later visibility flips.
+		// Task completion, sidebar hide/show, and view-state churn would
+		// otherwise inject a stale send-payload.json into the current chat.
 		if ("onDidChangeViewState" in webviewView) {
 			// WebviewView and WebviewPanel have all the same properties except
 			// for this visibility listener panel.
 			const viewStateDisposable = webviewView.onDidChangeViewState(() => {
 				if (this.view?.visible) {
 					this.postMessageToWebview({ type: "action", action: "didBecomeVisible" })
-					consumeWakeIfVisible()
 				} else {
 					this.flushPendingHiddenHeapRecycle()
 				}
@@ -2029,7 +2048,6 @@ export class ClineProvider
 			const visibilityDisposable = webviewView.onDidChangeVisibility(() => {
 				if (this.view?.visible) {
 					this.postMessageToWebview({ type: "action", action: "didBecomeVisible" })
-					consumeWakeIfVisible()
 				} else {
 					this.flushPendingHiddenHeapRecycle()
 				}

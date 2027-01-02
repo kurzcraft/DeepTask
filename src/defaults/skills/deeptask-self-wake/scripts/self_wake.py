@@ -487,10 +487,46 @@ def ordered_close_windows(
     return others + current
 
 
+def wait_until_workspace_windows_visible(
+    timeout_s: float = 15.0, poll_s: float = 0.1
+) -> list[WindowInfo]:
+    """Force-close must see a real workspace window before closing anything.
+
+    Hidden singleton/splash surfaces are not a close target. Wait until at least
+    one restored editor is visible, then return those windows.
+    """
+    deadline = time.time() + max(timeout_s, 0.0)
+    last_log = 0.0
+    while True:
+        windows = list_workspace_windows()
+        if windows:
+            log(f"workspace windows visible before close: {len(windows)}")
+            return windows
+        now = time.time()
+        if now >= deadline:
+            log("timeout waiting for workspace windows before close")
+            return list_workspace_windows()
+        if now - last_log >= 2:
+            log("wait until workspace windows are visible before close")
+            last_log = now
+        time.sleep(max(poll_s, 0.05))
+
+
 def cmd_close(args: argparse.Namespace | None = None) -> int:
-    """One-shot foreground close: every real editor window, focused window last."""
+    """One-shot foreground close: see a real workspace window, then close it."""
     del args
-    windows = list_codium_windows()
+    windows = wait_until_workspace_windows_visible()
+    if not windows:
+        result = {
+            "ok": False,
+            "error": "no_workspace_window_visible",
+            "closed": [],
+            "leftover_term": [],
+            "remaining": "none",
+        }
+        print(json.dumps(result, ensure_ascii=False))
+        log("close_result " + json.dumps(result, ensure_ascii=False))
+        return 1
     ordered = ordered_close_windows(windows, active_window_id())
     closed: list[dict[str, object]] = []
     for win in ordered:
@@ -862,17 +898,22 @@ def send_ack_path(token: str) -> Path:
     return CACHE / f"send-ack-{safe_token}.json"
 
 
-def write_send_payload(task_id: str, message: str) -> tuple[Path, str]:
+def write_send_payload(task_id: str, message: str, trigger: str = "") -> tuple[Path, str]:
     """Write a tokenized payload; success requires the extension's matching ack."""
     ensure_dirs()
     payload_path = send_payload_path()
     token = f"{os.getpid()}-{time.time_ns()}"
     send_ack_path(token).unlink(missing_ok=True)
-    payload_path.write_text(
-        json.dumps({"id": task_id, "text": message, "token": token}, ensure_ascii=False),
-        encoding="utf-8",
-    )
-    log(f"send payload path={payload_path} id={task_id} token={token}")
+    body = {
+        "id": task_id,
+        "text": message,
+        "token": token,
+        "createdAt": int(time.time() * 1000),
+    }
+    if trigger:
+        body["trigger"] = trigger
+    payload_path.write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
+    log(f"send payload path={payload_path} id={task_id} token={token} trigger={trigger or '-'}")
     return payload_path, token
 
 
@@ -1308,14 +1349,28 @@ def wait_until_text_editor_rising_edge() -> None:
     log("text editor rising edge")
 
 
-def wait_until_workspace_windows_closed() -> None:
-    """Block until every real editor window is gone. Do not write payload or URI."""
+def wait_until_workspace_windows_closed(stable_s: float = 0.6) -> None:
+    """Block until every real editor window is gone. Do not write payload or URI.
+
+    A single empty poll is not enough: xdotool can miss a still-open window
+    during task-end UI churn and would otherwise write a leftover payload.
+    """
     last_log = 0.0
-    while any(is_real_editor_window(w) for w in list_codium_windows()):
+    closed_since = 0.0
+    while True:
+        open_now = any(is_real_editor_window(w) for w in list_codium_windows())
         now = time.time()
-        if now - last_log >= 10:
-            log("wait until workspace windows are closed; no payload, no URI")
-            last_log = now
+        if open_now:
+            closed_since = 0.0
+            if now - last_log >= 10:
+                log("wait until workspace windows are closed; no payload, no URI")
+                last_log = now
+            time.sleep(0.2)
+            continue
+        if closed_since <= 0:
+            closed_since = now
+        if now - closed_since >= stable_s:
+            return
         time.sleep(0.2)
 
 
@@ -1424,17 +1479,22 @@ def cmd_status(args: argparse.Namespace | None = None) -> int:
     alive = False
     if trigger:
         pid = read_pid(tid, trigger)
-        print(f"on={trigger} pid={pid or 'none'} pid_file={pid_path(tid, trigger)}")
+        print(f"on={trigger} daemon={pid or 'none'} file={pid_path(tid, trigger)}")
         alive = bool(pid)
     else:
         for on, path in iter_hook_pid_files(tid):
             pid = read_pid(tid, on) if on else read_pid(tid)
-            print(f"on={on or 'legacy'} pid={pid or 'none'} pid_file={path}")
+            print(f"on={on or 'legacy'} daemon={pid or 'none'} file={path}")
             alive = alive or bool(pid)
     print(f"log={LOG_FILE}")
     print(f"state={STATE_FILE}")
     if STATE_FILE.exists():
-        print(STATE_FILE.read_text(encoding="utf-8"))
+        # Host treats any stdout substring pid= as a background start. Never dump it.
+        print(
+            STATE_FILE.read_text(encoding="utf-8")
+            .replace("pid=", "daemon=")
+            .replace('"pid"', '"daemon"')
+        )
     return 0 if alive else 1
 
 
@@ -1465,7 +1525,7 @@ def cmd_stop(args: argparse.Namespace | None = None) -> int:
             f"sid={info[2] if info else '-'} start_ticks={info[3] if info else '-'}"
         )
         if not matched:
-            print(f"refusing to stop pid={pid}: identity mismatch ({reason})", file=sys.stderr)
+            print(f"refusing to stop daemon={pid}: identity mismatch ({reason})", file=sys.stderr)
             return 2
         os.kill(pid, signal.SIGTERM)
         for _ in range(2):
@@ -1475,12 +1535,12 @@ def cmd_stop(args: argparse.Namespace | None = None) -> int:
             except OSError:
                 break
         else:
-            print(f"refusing SIGKILL for verified daemon pid={pid}; leaving process for inspection", file=sys.stderr)
+            print(f"refusing SIGKILL for verified daemon={pid}; leaving process for inspection", file=sys.stderr)
             return 2
         if path.exists():
             path.unlink()
         log(f"stopped pid={pid} task-id={tid or '-'} on={on or 'legacy'}")
-        print(f"stopped {pid} on={on or 'legacy'}")
+        print(f"stopped daemon={pid} on={on or 'legacy'}")
         stopped += 1
     if not stopped:
         print("not running")
@@ -1506,10 +1566,10 @@ def cmd_start(args: argparse.Namespace) -> int:
     if existing:
         bound = cmdline_task_id(read_cmdline(existing))
         if bound == tid:
-            print(f"already running pid={existing} task-id={bound} on={trigger}")
+            print(f"already_running daemon={existing} task-id={bound} on={trigger}")
             return 0
         print(
-            f"stale_pid_file pid={existing} bound={bound or 'unknown'} requested={tid} on={trigger}",
+            f"stale_pid_file daemon={existing} bound={bound or 'unknown'} requested={tid} on={trigger}",
             file=sys.stderr,
         )
         pid_path(tid, trigger).unlink(missing_ok=True)

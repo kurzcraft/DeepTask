@@ -12,6 +12,7 @@
 	"command.selectConversation.title": "按 ID 切换对话",
 	"command.sendConversationMessage.title": "向对话发送消息",
 	"command.newConversation.title": "在文件夹中开新对话",
+	"command.createWorkspace.title": "创建平行工作区",
 	"command.setCustomStoragePath.title": "设置自定义存储路径",
 	"command.importSettings.title": "导入设置",
 	"command.terminal.addToContext.title": "将终端内容添加到上下文",

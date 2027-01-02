@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 SCHEMA_VERSION = 1
+DEFAULT_SHOW_MAX_CHARS = 8000
 DEFAULT_MEMORY_DIR = Path(os.environ.get(
     "UNIVERSE_MEMORY_DIR", str(Path.home() / "Obsidian" / "宇宙" / "记忆")
 ))
@@ -316,6 +317,71 @@ def rebuild(memory_root: Path, db_path: Path) -> int:
     return 1 if errors else 0
 
 
+def cap_output(text: str, max_chars: int) -> str:
+    if max_chars <= 0 or len(text) <= max_chars:
+        return text
+    marker = "\n[output truncated; raise --max-chars only if necessary]\n"
+    keep = max(0, max_chars - len(marker))
+    return text[:keep] + marker
+
+
+def find_memory(connection: sqlite3.Connection, memory_id: str) -> Optional[sqlite3.Row]:
+    connection.row_factory = sqlite3.Row
+    row = connection.execute(
+        "SELECT * FROM memories WHERE memory_id = ?", (memory_id,)
+    ).fetchone()
+    if row is not None:
+        return row
+    return connection.execute(
+        "SELECT * FROM memories WHERE path = ?", (memory_id,)
+    ).fetchone()
+
+
+def show_memory(db_path: Path, memory_id: str, max_chars: int) -> int:
+    if not db_path.exists():
+        print(f"index does not exist: {db_path}; run rebuild", file=sys.stderr)
+        return 2
+    try:
+        connection = sqlite3.connect(db_path)
+        connection.row_factory = sqlite3.Row
+    except sqlite3.Error as exc:
+        print(f"cannot open index: {exc}; run rebuild", file=sys.stderr)
+        return 2
+    try:
+        row = find_memory(connection, memory_id)
+        if row is None:
+            print(f"memory not found: {memory_id}", file=sys.stderr)
+            return 2
+        root_row = connection.execute(
+            "SELECT value FROM meta WHERE key = ?", ("memory_root",)
+        ).fetchone()
+        body = row["content"] or ""
+        source_path = None
+        if root_row is not None:
+            candidate = (Path(root_row["value"]) / row["path"]).resolve()
+            if candidate.is_file():
+                source_path = candidate
+                body = candidate.read_text(encoding="utf-8")
+        header = [
+            f"id:\t{row['memory_id']}",
+            f"path:\t{row['path']}",
+            f"title:\t{row['title']}",
+            f"kind:\t{row['kind']}",
+            f"status:\t{row['status']}",
+            f"confidence:\t{'' if row['confidence'] is None else row['confidence']}",
+            f"created:\t{row['created'] or ''}",
+            f"updated:\t{row['updated'] or ''}",
+            f"tags:\t{row['tags'] or ''}",
+        ]
+        if source_path is not None:
+            header.append(f"file:\t{source_path}")
+        text = "\n".join(header) + "\n\n" + body.rstrip() + "\n"
+        sys.stdout.write(cap_output(text, max_chars))
+        return 0
+    finally:
+        connection.close()
+
+
 def query(connection: sqlite3.Connection, text: str, include_inactive: bool, limit: int) -> List[sqlite3.Row]:
     connection.row_factory = sqlite3.Row
     latin_terms = re.findall(r"[A-Za-z0-9_-]+", text)
@@ -362,7 +428,10 @@ def search(db_path: Path, text: str, include_inactive: bool, limit: int, as_json
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
         for item in result:
-            print(f"{item['score']:.4f}\t{item['status']}\t{item['confidence'] or '-'}\t{item['path']}\t{item['title']}")
+            print(
+                f"{item['id']}\t{item['score']:.4f}\t{item['status']}\t"
+                f"{item['confidence'] or '-'}\t{item['path']}\t{item['title']}"
+            )
     return 0
 
 
@@ -434,10 +503,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     subparsers.add_parser("init")
     subparsers.add_parser("rebuild")
     search_parser = subparsers.add_parser("search")
-    search_parser.add_argument("text")
+    search_parser.add_argument("text", nargs="?", default=None)
+    search_parser.add_argument("--query", dest="query", default=None)
     search_parser.add_argument("--limit", type=int, default=10)
     search_parser.add_argument("--include-inactive", action="store_true")
     search_parser.add_argument("--json", action="store_true")
+    show_parser = subparsers.add_parser("show")
+    show_parser.add_argument("--id", required=True, help="memory_id from search, or exact note path")
+    show_parser.add_argument(
+        "--max-chars",
+        type=int,
+        default=DEFAULT_SHOW_MAX_CHARS,
+        help="cap stdout so a single note cannot poison the session",
+    )
     subparsers.add_parser("verify")
     args = parser.parse_args(argv)
     memory_dir = args.memory_dir.expanduser().resolve()
@@ -447,7 +525,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.command == "rebuild":
         return rebuild(memory_dir, db_path)
     if args.command == "search":
-        return search(db_path, args.text, args.include_inactive, max(1, args.limit), args.json)
+        text = args.query or args.text
+        if not text:
+            parser.error("search requires TEXT or --query")
+        return search(db_path, text, args.include_inactive, max(1, args.limit), args.json)
+    if args.command == "show":
+        max_chars = args.max_chars if args.max_chars > 0 else DEFAULT_SHOW_MAX_CHARS
+        return show_memory(db_path, args.id, max_chars)
     return verify(db_path, memory_dir)
 
 

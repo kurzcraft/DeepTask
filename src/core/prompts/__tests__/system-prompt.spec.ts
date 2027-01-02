@@ -377,6 +377,7 @@ describe("SYSTEM_PROMPT", () => {
 		expect(prompt).toContain("universe-memory")
 		expect(prompt).toContain("defaults/skills/universe-memory")
 		expect(prompt).toContain("universe_memory.py search")
+		expect(prompt).toContain("universe_memory.py show --id")
 		expect(prompt).toContain("absence of that copy is not absence of the skill")
 	})
 

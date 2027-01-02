@@ -297,6 +297,11 @@
 				"category": "%configuration.title%"
 			},
 			{
+				"command": "deeptask.createWorkspace",
+				"title": "%command.createWorkspace.title%",
+				"category": "%configuration.title%"
+			},
+			{
 				"command": "deeptask.acceptInput",
 				"title": "%command.acceptInput.title%",
 				"category": "%configuration.title%"

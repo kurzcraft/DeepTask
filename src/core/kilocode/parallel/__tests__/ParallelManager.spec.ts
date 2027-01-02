@@ -162,6 +162,29 @@ describe("ParallelManager conversations", () => {
 		expect(ensured.completedAt).toBeUndefined()
 		expect((await manager.getConversation(created.id))?.completedAt).toBeUndefined()
 	})
+
+	test("background completion leaves lastViewedAt behind completedAt", async () => {
+		const { manager } = setup()
+		const foreground = await manager.createConversation("/repo", { sessionId: "fg", title: "foreground" })
+		const background = await manager.createConversation("/repo", { sessionId: "bg", title: "background" })
+		await manager.setActiveConversation(foreground.id)
+		const viewed = (await manager.getConversation(background.id))?.lastViewedAt
+		expect(viewed).toBeTruthy()
+		await manager.markConversationCompleted("bg")
+		const completed = await manager.getConversation(background.id)
+		expect(completed?.completedAt).toBeGreaterThan(completed?.lastViewedAt ?? 0)
+		const active = await manager.getConversation(foreground.id)
+		expect(active?.completedAt).toBeUndefined()
+	})
+
+	test("foreground completion stamps lastViewedAt so the green dot stays off", async () => {
+		const { manager } = setup()
+		const created = await manager.createConversation("/repo", { sessionId: "fg", title: "foreground" })
+		await manager.markConversationCompleted("fg")
+		const completed = await manager.getConversation(created.id)
+		expect(completed?.completedAt).toBeTruthy()
+		expect(completed?.lastViewedAt).toBeGreaterThanOrEqual(completed?.completedAt ?? 0)
+	})
 	// kilocode_change end
 
 	// kilocode_change start: the no-attempt_completion fallback must keep the
@@ -988,8 +1011,9 @@ describe("ParallelManager conversations", () => {
 		const stacked = new Promise<void>((resolve) => {
 			releaseStack = resolve
 		})
-		;(manager as unknown as { provider: { addBackgroundClineToStack: (task: Task) => Promise<void> } }).provider
-			.addBackgroundClineToStack = () => stacked
+		;(
+			manager as unknown as { provider: { addBackgroundClineToStack: (task: Task) => Promise<void> } }
+		).provider.addBackgroundClineToStack = () => stacked
 		const createSpy = vi.spyOn(Task, "create").mockImplementation((options) => {
 			const subagent = (options as { subagent?: { sessionId: string } }).subagent
 			return [{ taskId: "child-ready", subagent } as Task, Promise.resolve()]
@@ -1175,20 +1199,20 @@ describe("ParallelManager conversations", () => {
 		})
 		const child = {
 			taskId: "stuck-child",
-				abort: false,
-				abortTask: vi.fn(async () => {
-					child.abort = true
-				}),
+			abort: false,
+			abortTask: vi.fn(async () => {
+				child.abort = true
+			}),
 		} as unknown as Task
 		const createSpy = vi.spyOn(Task, "create").mockReturnValue([child, runPromise])
 		const parent = {
 			taskId: "parent-task",
-				cwd: "/repo",
-				apiConfiguration: { apiProvider: "openai" },
-				enableCheckpoints: false,
-				diffEnabled: false,
-				checkpointTimeout: 42,
-				subagent: undefined,
+			cwd: "/repo",
+			apiConfiguration: { apiProvider: "openai" },
+			enableCheckpoints: false,
+			diffEnabled: false,
+			checkpointTimeout: 42,
+			subagent: undefined,
 		} as unknown as Task
 
 		try {
@@ -1197,12 +1221,15 @@ describe("ParallelManager conversations", () => {
 			await vi.advanceTimersByTimeAsync(3_000)
 			await spawned.done
 			expect(manager.getSession("stuck-child")?.info.status).toBe("cancelled")
-			expect(posted.some((message) =>
-				message.type === "parallelSessionsUpdated" &&
-				message.parallelSessions?.some(
-					(session) => session.taskId === "stuck-child" && session.status === "cancelled",
+			expect(
+				posted.some(
+					(message) =>
+						message.type === "parallelSessionsUpdated" &&
+						message.parallelSessions?.some(
+							(session) => session.taskId === "stuck-child" && session.status === "cancelled",
+						),
 				),
-			)).toBe(true)
+			).toBe(true)
 
 			const resumedTask = { taskId: "stuck-child" } as Task
 			manager.markSessionRunning("stuck-child", resumedTask)
@@ -1245,7 +1272,7 @@ describe("ParallelManager conversations", () => {
 	// interrupted placeholders. Children now keep running; waitForChildrenOf
 	// lets the parent resume inject the durable inbox result.
 	test("parent task abort leaves a still-running child session running", async () => {
-			const { manager, posted } = setup()
+		const { manager, posted } = setup()
 		await manager.registerMainFolder("/repo")
 		let settleChild: () => void = () => undefined
 		const runPromise = new Promise<void>((resolve) => {
@@ -1508,9 +1535,7 @@ describe("ParallelManager conversations", () => {
 
 		const lastActiveAt = moved?.lastActiveAt
 		await manager.moveConversationsToWorkspace("/repo", "/repo")
-		const afterMove = (await manager.listConversations(true)).find(
-			(conversation) => conversation.id === created.id,
-		)
+		const afterMove = (await manager.listConversations(true)).find((conversation) => conversation.id === created.id)
 		expect(afterMove?.archivedAt).toBe(moved?.archivedAt)
 		expect(afterMove?.lastActiveAt).toBe(lastActiveAt)
 		expect((await manager.listConversations()).map((conversation) => conversation.id)).not.toContain(created.id)
@@ -1813,9 +1838,7 @@ describe("ParallelManager live parent settlement push", () => {
 				createdAt: Date.now(),
 			},
 		})
-		;(manager as any).conversations = [
-			{ id: "cv-grandchild", sessionId: "grandchild-task" },
-		]
+		;(manager as any).conversations = [{ id: "cv-grandchild", sessionId: "grandchild-task" }]
 		;(manager as any).activeConversationId = "cv-grandchild"
 
 		await manager.notifyLiveParentOfChildSettlement("child-task", "parent-task", "child finished work")
@@ -1861,9 +1884,7 @@ describe("ParallelManager live parent settlement push", () => {
 				createdAt: Date.now(),
 			},
 		})
-		;(manager as any).conversations = [
-			{ id: "cv-grandchild", sessionId: "grandchild-task" },
-		]
+		;(manager as any).conversations = [{ id: "cv-grandchild", sessionId: "grandchild-task" }]
 		;(manager as any).activeConversationId = "cv-grandchild"
 
 		await manager.notifyLiveParentOfChildSettlement("child-task", "parent-task", "child finished work")
