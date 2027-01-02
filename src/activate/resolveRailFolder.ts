@@ -1,4 +1,6 @@
 // kilocode_change - new file
+import * as fs from "fs"
+import * as path from "path"
 import type { ParallelFolder } from "@roo-code/types"
 
 function stripSlash(value: string): string {
@@ -65,4 +67,35 @@ export function resolveRailFolderPath(
 	}
 
 	return undefined
+}
+
+export function isExistingAbsoluteDir(value: string): boolean {
+	const hint = value.trim()
+	if (!path.isAbsolute(hint)) {
+		return false
+	}
+	try {
+		return fs.statSync(hint).isDirectory()
+	} catch {
+		return false
+	}
+}
+
+/** Match a live left-rail folder, or register an existing absolute directory. */
+export async function resolveOrRegisterRailFolderPath(
+	folders: ParallelFolder[],
+	folderHint: string | undefined,
+	current: { folderPath?: string; cwd?: string } | undefined,
+	registerMainFolder: (absPath: string) => Promise<unknown>,
+): Promise<string | undefined> {
+	const hint = typeof folderHint === "string" ? folderHint.trim() : ""
+	if (isExistingAbsoluteDir(hint)) {
+		const liveMatch = resolveRailFolderPath(folders, hint)
+		if (liveMatch && stripSlash(liveMatch) === stripSlash(hint)) {
+			return liveMatch
+		}
+		await registerMainFolder(hint)
+		return hint
+	}
+	return resolveRailFolderPath(folders, folderHint, current)
 }

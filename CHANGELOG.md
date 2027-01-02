@@ -2,13 +2,22 @@
 
 ## 9.6.1
 
-- Switching live chats no longer drops Cancel when a transcript page and `currentTaskItem` arrive out of order. A mismatched page keeps Cancel only from its own live (`partial`) rows; an omitted transcript does not inherit the new shell's running flag. The API config selector stays locked while that stream is live.
+- Switching live chats no longer drops Cancel when a transcript page and `currentTaskItem` arrive out of order. A mismatched page keeps Cancel only from its own live (`partial`) rows; an omitted transcript does not inherit the new shell's running flag.
+- The chat footer provider/profile selector stays available during streaming so you can switch providers at any time.
+- Stale self-wake payloads are dropped by file mtime without parsing or sending the leftover prompt. An expired `createdAt` is still stale; a just-written payload that omits `createdAt` is kept when the file mtime is still fresh.
+- Force-close waits for a real visible editor window before sending `windowclose`.
+- Bundled `deeptask-spawn-agent` skill opens a left-rail sibling conversation and injects a prompt (not a subagent). An unregistered existing directory is registered on the rail first. `--workspace` creates a parallel workspace via `deeptask.createWorkspace` / `/createWorkspace` then injects into that independent sibling.
+- Spawn `--folder` with an existing absolute path (for example `/media/kurz/aleber/D/paper`) registers that directory on the left rail first instead of falling back to the currently visible chat folder. Parallel worktrees are created under that folder, not under the host cwd.
+- Spawn no longer uses `gio open` / `xdg-open` for `vscode://` (those land in a different Code ghost window). It attaches the live instance with `codium --reuse-window --open-url`. Sending into a missing sibling is fail-closed and does not inject into the currently visible chat. An empty sibling is selected on the left rail before `newTask`.
+- `self_wake.py status`/`stop` stdout no longer contains the substring `pid=` (the host would treat a foreground command as a background start). Only a real forked `start` may print a leading `pid=`.
 - Paperclip `@` menu now includes **Screenshot and comment**: capture a screen region, annotate it on a canvas overlay (pen, rectangle, ellipse, arrow, text box, move/resize), optionally type a prompt, and attach the edited image with **Add to chat**. The native InputBox comment prompt is no longer used.
 - Native `execute_command` now requires `purpose` as a JSON string (`cwd` stays `string | null`). Background commands still need a non-empty purpose before they can appear on the left rail.
 - Folder-rail background rows use the same id + description tooltip as conversation rows, instead of the native square `title` bubble.
 - Cancel/pause no longer re-injects the last already-persisted user turn. Rehydration stays on `resume_task` instead of painting a duplicate user message and restarting inference.
+- Cancel rehydration keeps the latest in-memory user prompt: it prefers live `clineMessages` over a rewind snapshot, and an unfinished `api_req_started` is dropped as a single row instead of truncating later `user_feedback`.
 - Left-rail session and conversation titles only reserve button padding on hover, or when a cancelled row keeps Resume visible. Idle titles fill the row.
 - Command output no longer flashes or jumps at the end of a run: live output is a plain `<pre>` (not CodeBlock/Shiki), pinned to an independent 12rem scroller.
+- Command-end no longer selects the integrated terminal. Empty / echo-only / C-D-empty completes and the 5s `pid=` grace never call `getTerminalContents` (`selectToPreviousCommand` + copy), including at timeout. `pid=` is recovered only from in-memory output.
 - Bundled `chrome-devtools-mcp-cli` skill ships without machine-local paths or private data.
 
 ## 9.6.0

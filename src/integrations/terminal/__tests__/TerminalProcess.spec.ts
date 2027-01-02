@@ -324,11 +324,12 @@ describe("TerminalProcess", () => {
 		})
 
 		// kilocode_change start: echo-only stream recovery
-		it("recovers real output from the terminal screen when the marker-less stream carried only the command echo", async () => {
+		it("does not copy the terminal screen when the marker-less stream carried only the command echo", async () => {
 			let completedOutput = ""
 			const continueSpy = vi.fn()
 			// Stream contains the pre-command prompt (A/B) plus only the echoed
-			// command line; the actual grep results never reached the stream.
+			// command line; copying the visible buffer here is the end-of-command
+			// blue jump, so echo-only streams complete without a screen snapshot.
 			const echoOnlyStream = (async function* () {
 				yield "\x1b]633;A\x1b\\user@host:~/proj\x1b]633;B\x1b\\"
 				yield "grep -rn 'match' src\n"
@@ -352,12 +353,38 @@ describe("TerminalProcess", () => {
 			const runPromise = terminalProcess.run("grep -rn 'match' src")
 			await expect(runPromise).resolves.toBeUndefined()
 
-			expect(screenContentsSpy).toHaveBeenCalledWith(1, mockTerminal)
-			expect(completedOutput).toContain("src/foo.ts:42:const match = 7")
-			expect(completedOutput).toContain("terminal screen content used to recover the command output")
+			expect(screenContentsSpy).not.toHaveBeenCalled()
+			expect(completedOutput).toContain("stream carried only the command echo or no data")
+			expect(completedOutput).not.toContain("terminal screen content used")
 			expect(completedOutput).not.toContain("raw terminal output preserved")
 			expect(continueSpy).toHaveBeenCalledTimes(1)
 			screenContentsSpy.mockRestore()
+		})
+
+		it("does not poll terminal selection while waiting for a delayed pid= marker", async () => {
+			vi.useFakeTimers()
+			const continueSpy = vi.fn()
+			const emptyStream = (async function* () {
+				yield ""
+				terminalProcess.emit("shell_execution_complete", { exitCode: 0 })
+			})()
+			terminalProcess.on("continue", continueSpy)
+			const screenContentsSpy = vi.spyOn(Terminal, "getTerminalContents").mockResolvedValue("prompt$ ")
+			mockTerminal.shellIntegration.executeCommand.mockReturnValue({
+				read: vi.fn().mockReturnValue(emptyStream),
+			})
+
+			const runPromise = terminalProcess.run("bash EXTRA/bash/start.sh")
+			await vi.advanceTimersByTimeAsync(4_900)
+			expect(screenContentsSpy).not.toHaveBeenCalled()
+			expect(continueSpy).not.toHaveBeenCalled()
+
+			await vi.advanceTimersByTimeAsync(200)
+			await expect(runPromise).resolves.toBeUndefined()
+			expect(screenContentsSpy).not.toHaveBeenCalled()
+			expect(continueSpy).toHaveBeenCalledTimes(1)
+			screenContentsSpy.mockRestore()
+			vi.useRealTimers()
 		})
 		// kilocode_change end
 

@@ -3801,7 +3801,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					inputValue={inputValue}
 					setInputValue={setInputValue}
 					sendingDisabled={disableChatSubmit}
-					selectApiConfigDisabled={isStreaming}
+					selectApiConfigDisabled={false} // kilocode_change: keep provider switching available while streaming
 					placeholderText={placeholderText}
 					selectedImages={selectedImages}
 					setSelectedImages={setSelectedImages}

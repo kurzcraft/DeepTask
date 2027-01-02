@@ -3505,6 +3505,35 @@ describe("Queued message processing after condense", () => {
 		expect(persisted).not.toContain("previous user prompt that must not be resent")
 	})
 
+	it("keeps the cancelled user_feedback bubble in clineMessages after resume", async () => {
+		const provider = createProvider()
+		const task = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "initial task",
+			startTask: false,
+			context: provider.context,
+		})
+		;(provider as any).clineStack = [task]
+		;(task as any).abortReason = "user_cancelled"
+		const saved = [
+			{ ts: 1, type: "say", say: "text", text: "assistant reply" },
+			{ ts: 2, type: "say", say: "user_feedback", text: "keep this cancelled prompt" },
+		]
+		vi.spyOn(task as any, "getSavedClineMessages").mockResolvedValue(saved)
+		vi.spyOn(task as any, "getSavedApiConversationHistory").mockResolvedValue([])
+		const overwriteSpy = vi.spyOn(task as any, "overwriteClineMessages").mockResolvedValue(undefined)
+		vi.spyOn(task, "overwriteApiConversationHistory").mockResolvedValue(undefined)
+		vi.spyOn(task as any, "say").mockResolvedValue(undefined)
+		vi.spyOn(task as any, "initiateTaskLoop").mockResolvedValue(undefined)
+
+		await task.resumeTaskFromHistory()
+
+		const kept = JSON.stringify(overwriteSpy.mock.calls.at(-1)?.[0] ?? task.clineMessages)
+		expect(kept).toContain("keep this cancelled prompt")
+		expect(kept).toContain("user_feedback")
+	})
+
 	it("keeps the latest in-memory history when injected resend storage is stale", async () => {
 		const provider = createProvider()
 		const task = new Task({
@@ -3532,6 +3561,42 @@ describe("Queued message processing after condense", () => {
 		expect(preservedHistory).toContain("latest preserved response")
 		expect(preservedHistory).not.toContain("stale short snapshot")
 		expect(request).toContain("latest resend")
+	})
+
+	it("keeps the latest in-memory user_feedback when saved history is a rewind snapshot", async () => {
+		const provider = createProvider()
+		const task = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "initial task",
+			startTask: false,
+			context: provider.context,
+		})
+		;(provider as any).clineStack = [task]
+		;(task as any).clineMessages = [
+			{ type: "say", say: "task", ts: 1, text: "Historical task" },
+			{ type: "say", say: "user_feedback", ts: 3, text: "keep this prompt" },
+			{ type: "say", say: "api_req_started", ts: 4, text: JSON.stringify({ request: "streaming" }) },
+		]
+		vi.spyOn(task as any, "getSavedClineMessages").mockResolvedValue([
+			{ type: "say", say: "task", ts: 1, text: "Historical task" },
+			{ type: "say", say: "api_req_started", ts: 2, text: JSON.stringify({ request: "older" }) },
+		])
+		vi.spyOn(task as any, "getSavedApiConversationHistory").mockResolvedValue([])
+		const overwriteSpy = vi.spyOn(task as any, "overwriteClineMessages").mockResolvedValue(undefined)
+		vi.spyOn(task as any, "ask").mockResolvedValue({
+			response: "messageResponse",
+			text: "continue after cancel",
+			images: [],
+		})
+		vi.spyOn(task as any, "say").mockResolvedValue(undefined)
+		vi.spyOn(task as any, "initiateTaskLoop").mockResolvedValue(undefined)
+
+		await task.resumeTaskFromHistory()
+
+		const persisted = (overwriteSpy.mock.calls.at(-1)?.[0] ?? []) as Array<{ say?: string; text?: string }>
+		expect(JSON.stringify(persisted)).toContain("keep this prompt")
+		expect(persisted.some((m) => m.say === "user_feedback")).toBe(true)
 	})
 
 	it("drops completed attempt_completion tool context before applying continuation feedback", async () => {

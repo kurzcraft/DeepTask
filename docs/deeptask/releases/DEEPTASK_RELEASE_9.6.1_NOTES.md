@@ -1,14 +1,6 @@
 # Deeptask 9.6.1
 
-## Command output
-
-Live command output no longer flashes blue or jumps the chat list near the end of a run. Output is a plain `<pre>` (not CodeBlock/Shiki), pinned to an independent 12rem scroller, and wheel events inside that scroller no longer release sticky follow.
-
-## Built-in Chrome skill
-
-`chrome-devtools-mcp-cli` is now a bundled builtin skill. Machine-local paths, private profiles, and one-off test scripts are stripped. The client resolves Chrome, MCP SDK, and display/X11 from environment variables (`CHROME_BIN`, `CHROME_DEVTOOLS_MCP_ROOT`, `DISPLAY`, `XAUTHORITY`) instead of hardcoded home directories.
-
-## Also in 9.6.1
-
-- Paperclip `@` attach menu: screenshot, multi-select paste, drag-in images and files
-- Left-rail titles only reserve button padding on hover, or when a cancelled row keeps Resume visible
+- Spawn `--folder` with an existing absolute path registers that directory on the left rail first instead of falling back to the currently visible chat folder.
+- Parallel `--workspace` worktrees are created under that folder (for example `/media/kurz/aleber/D/paper`), not under the host cwd.
+- Cancel/pause resume parks the last user turn in API history only; the cancelled `user_feedback` bubble stays in the chat UI.
+- Bundled `deeptask-spawn-agent` injects into a left-rail sibling conversation, not a subagent.

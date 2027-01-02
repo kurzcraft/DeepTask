@@ -1304,7 +1304,7 @@ describe("ChatView - Sound Playing Tests", () => {
 		})
 	})
 
-	it("keeps the API config selector locked during a live successful request", async () => {
+	it("keeps the API config selector available during a live successful request", async () => {
 		const { getByTestId } = renderChatView()
 		const taskTs = Date.now() - 2000
 
@@ -1329,7 +1329,7 @@ describe("ChatView - Sound Playing Tests", () => {
 
 		await waitFor(() => {
 			const input = getByTestId("chat-textarea").querySelector("input")!
-			expect(input.getAttribute("data-select-api-config-disabled")).toBe("true")
+			expect(input.getAttribute("data-select-api-config-disabled")).toBe("false")
 		})
 	})
 

@@ -21,13 +21,16 @@ Agent 应从已加载的 skill 文件位置解析工具目录，并始终将实�
 ```bash
 python3 "$SKILL_DIR/universe_memory.py" --memory-dir "/path/to/Obsidian/宇宙/记忆" init
 python3 "$SKILL_DIR/universe_memory.py" --memory-dir "/path/to/Obsidian/宇宙/记忆" rebuild
+python3 "$SKILL_DIR/universe_memory.py" --memory-dir "/path/to/Obsidian/宇宙/记忆" search --query "相关任务关键词"
 python3 "$SKILL_DIR/universe_memory.py" --memory-dir "/path/to/Obsidian/宇宙/记忆" search "相关任务关键词" --json
+python3 "$SKILL_DIR/universe_memory.py" --memory-dir "/path/to/Obsidian/宇宙/记忆" show --id "<memory_id>"
 python3 "$SKILL_DIR/universe_memory.py" --memory-dir "/path/to/Obsidian/宇宙/记忆" verify
 ```
 
 - FTS5/BM25 按标题、别名、标签、正文召回；中文使用字符二元组辅助检索。BM25 分数越低越相关。
 - 默认排除 `retracted` 和 `archived`；排查历史、冲突或错误演变时使用 `--include-inactive`。
 - 查询结果必须保留 ID、状态、置信度和原文路径；摘要或决策需能追溯到原始 Markdown。
+- `search --query` 与位置参数等价。文本输出第一列是 `memory_id`；`show --id` 按该 ID（或精确 path）读取单条笔记，默认截断 stdout。
 - `verify` 检查数据库、来源文件哈希与索引状态；内容修改后执行 `rebuild`。若 FTS5 不可用或索引损坏，删除 `.memory/index.sqlite3` 后继续用 Obsidian/文件搜索，不能影响笔记。
 
 ### 记忆生命周期与治理
@@ -142,6 +145,7 @@ obsidian vault=Obsidian <command> [options]
 ## 触发条件
 
 ### 写记忆触发（自动）
+
 - 完成非平凡任务后（解决问题、发现新知识、修正错误）
 - 用户明确要求"记住这个"、"保存经验"
 - 发现推理错误并修正后
@@ -150,6 +154,7 @@ obsidian vault=Obsidian <command> [options]
 - 验证了某个假设或原理
 
 ### 读记忆触发（自动）
+
 - 任务开始时，检索相关领域知识
 - 遇到错误时，检索历史解决方案 and 否证库
 - 设计决策前，检索过往模式和反思
@@ -177,18 +182,18 @@ obsidian vault=Obsidian <command> [options]
 
 ### 目录选择规则
 
-| 记忆类型 | 目标目录 | 示例 |
-|----------|----------|------|
+| 记忆类型   | 目标目录                | 示例                   |
+| ---------- | ----------------------- | ---------------------- |
 | 方法论经验 | `宇宙/记忆/方法论记忆/` | 问题解决策略、决策方法 |
-| 技术经验 | `宇宙/记忆/技术记忆/` | 编程技巧、工具使用 |
-| 项目经验 | `宇宙/记忆/项目记忆/` | 项目配置、架构决策 |
-| 错误/否证 | `宇宙/记忆/错误记忆/` | 已证伪的假设、错误方案 |
+| 技术经验   | `宇宙/记忆/技术记忆/`   | 编程技巧、工具使用     |
+| 项目经验   | `宇宙/记忆/项目记忆/`   | 项目配置、架构决策     |
+| 错误/否证  | `宇宙/记忆/错误记忆/`   | 已证伪的假设、错误方案 |
 
 **高级选择**：如果记忆与宇宙知识库的某个特定领域强相关，可以考虑直接保存在该领域目录下（如 `宇宙/06-文明/技术/`），但需确保与该目录的现有内容保持一致。
 
 ### 命令格式（已验证可用）
 
-```bash
+````bash
 # 创建笔记（自动创建不存在的文件夹）
 obsidian vault=Obsidian create path="宇宙/记忆/技术记忆/YYYY-MM-DD-主题.md" content="---
 title: 主题
@@ -237,11 +242,12 @@ falsifiable: 什么观测能推翻这条记忆
 
 ## 修订历史
 - YYYY-MM-DD: 初始版本 (置信度: 0.XX)
-```
+````
 
 ## 读记忆操作
 
 ### 原则
+
 1. **先搜索，再行动** - 任何任务开始前先检索相关记忆
 2. **多关键词检索** - 使用同义词和相关概念扩大搜索范围
 3. **检查置信度** - 优先使用高置信度记忆
@@ -277,6 +283,7 @@ obsidian vault=Obsidian backlinks file="宇宙/记忆/技术记忆/特定主题"
 ## 记忆分类
 
 ### 按置信度
+
 - 🔴 **公理性记忆** (p ≈ 1.0) - 不证自明的真理
 - 🟠 **高置信度记忆** (p > 0.9) - 多次验证的原理
 - 🟡 **工作记忆** (0.7-0.9) - 有用但可能有边界情况
@@ -285,6 +292,7 @@ obsidian vault=Obsidian backlinks file="宇宙/记忆/技术记忆/特定主题"
 - ⚫ **否证库** (已证伪) - 记录错误及其原因
 
 ### 按领域（对应宇宙目录）
+
 - 方法论记忆 → `宇宙/记忆/方法论记忆/`
 - 技术记忆 → `宇宙/记忆/技术记忆/`
 - 项目记忆 → `宇宙/记忆/项目记忆/`
@@ -293,6 +301,7 @@ obsidian vault=Obsidian backlinks file="宇宙/记忆/技术记忆/特定主题"
 ## 记忆维护
 
 ### 定期审核
+
 ```bash
 # 搜索所有记忆文件
 obsidian vault=Obsidian search query="记忆" limit=100
@@ -305,6 +314,7 @@ obsidian vault=Obsidian tags counts
 ```
 
 ### 更新流程
+
 1. 新证据出现时更新置信度
 2. 发现边界条件时补充证伪条件
 3. 发现新关联时添加双链
@@ -316,6 +326,7 @@ obsidian vault=Obsidian tags counts
 - **宇宙记忆**：结构化的知识库记忆，支持双链和检索
 
 两者互补：
+
 - kilo 记忆用于快速检索任务级经验
 - 宇宙记忆用于深度知识积累和概念关联
 
@@ -323,7 +334,7 @@ obsidian vault=Obsidian tags counts
 
 ### 完整写入流程示例
 
-```
+````
 // 步骤1：读取宇宙顶层目录
 list_files path="/home/kurz/Obsidian/宇宙" recursive=false
 // 结果：01-元基础/, 02-物理实在/, ..., 记忆/
@@ -347,7 +358,7 @@ obsidian vault=Obsidian search:context query="Python 异步"
 
 # 读取特定记忆
 obsidian vault=Obsidian read file="宇宙/记忆/技术记忆/2026-03-25-Python异步最佳实践"
-```
+````
 
 ## 文件定位
 
@@ -365,4 +376,3 @@ obsidian vault=Obsidian read file="宇宙/记忆/技术记忆/2026-03-25-Python�
 5. **及时更新** - 发现新证据时及时更新置信度
 6. **记录失败** - 错误和失败也是高价值记忆
 7. **选择正确目录** - 根据记忆类型和系统一致性选择合适的子目录
-
